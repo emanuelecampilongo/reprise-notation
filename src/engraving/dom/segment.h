@@ -67,13 +67,15 @@ enum class SegmentType {
     //--
     All                   = -1,   ///< Includes all barline types
     /// Alias for `BeginBarLine | StartRepeatBarLine | BarLine | EndBarLine`
-    BarLineType           = BeginBarLine | StartRepeatBarLine | BarLine | EndBarLine,
-    CourtesyTimeSigType   = TimeSigAnnounce | TimeSigRepeatAnnounce | TimeSigStartRepeatAnnounce,
-    CourtesyKeySigType    = KeySigAnnounce | KeySigRepeatAnnounce | KeySigStartRepeatAnnounce,
-    CourtesyClefType      = ClefRepeatAnnounce | ClefStartRepeatAnnounce,
-    TimeSigType           = TimeSig | CourtesyTimeSigType,
-    KeySigType            = KeySig | CourtesyKeySigType,
-    ClefType              = Clef | HeaderClef | CourtesyClefType,
+    BarLineTypes           = BeginBarLine | StartRepeatBarLine | BarLine | EndBarLine,
+    CourtesyTimeSigTypes   = TimeSigAnnounce | TimeSigRepeatAnnounce | TimeSigStartRepeatAnnounce,
+    CourtesyKeySigTypes    = KeySigAnnounce | KeySigRepeatAnnounce | KeySigStartRepeatAnnounce,
+    CourtesyClefTypes      = ClefRepeatAnnounce | ClefStartRepeatAnnounce,
+    TimeSigTypes           = TimeSig | CourtesyTimeSigTypes,
+    KeySigTypes            = KeySig | CourtesyKeySigTypes,
+    ClefTypes              = Clef | HeaderClef | CourtesyClefTypes,
+    // Only types with non-null duration
+    Duration              = TimeTick | ChordRest,
     ///\}
 };
 
@@ -126,7 +128,7 @@ public:
 
     ~Segment();
 
-    void setParent(Measure* parent);
+    void setOwnershipParent(DummyParentOr<Measure> parent);
 
     Segment* clone() const override { return new Segment(*this); }
 
@@ -180,8 +182,8 @@ public:
     void setElement(track_idx_t track, EngravingItem* el);
     void scanElements(std::function<void(EngravingItem*)> func) override;
 
-    Measure* measure() const { return toMeasure(explicitParent()); }
-    System* system() const { return toSystem(explicitParent()->explicitParent()); }
+    Measure* measure() const { return toMeasure(ownershipParent()); }
+    System* system() const;
     double x() const override { return ldata()->pos().x(); }
 
     void insertStaff(staff_idx_t staff);
@@ -227,6 +229,7 @@ public:
     void clearAnnotations();
     void removeAnnotation(EngravingItem* e);
     bool hasAnnotationOrElement(ElementType type, track_idx_t minTrack, track_idx_t maxTrack) const;
+    bool hasAnnotationOrElement(staff_idx_t staffIdx) const;
     EngravingItem* findAnnotation(ElementType type, track_idx_t minTrack, track_idx_t maxTrack) const;
     std::vector<EngravingItem*> findAnnotations(ElementType type, track_idx_t minTrack, track_idx_t maxTrack) const;
     bool hasElements() const;
@@ -318,15 +321,12 @@ public:
     bool isTimeSigAnnounceType() const { return m_segmentType == SegmentType::TimeSigAnnounce; }
     bool isCourtesySegment() const
     {
-        return m_segmentType & (SegmentType::CourtesyTimeSigType | SegmentType::CourtesyKeySigType | SegmentType::CourtesyClefType);
+        return m_segmentType & (SegmentType::CourtesyTimeSigTypes | SegmentType::CourtesyKeySigTypes | SegmentType::CourtesyClefTypes);
     }
 
     bool isTimeTickType() const { return m_segmentType == SegmentType::TimeTick; }
     bool isRightAligned() const { return isClefType() || isBreathType(); }
     bool isMMRestSegment() const { return isChordRestType() && m_elist.front() && m_elist.front()->isMMRest(); }
-
-    static constexpr SegmentType CHORD_REST_OR_TIME_TICK_TYPE = SegmentType::ChordRest | SegmentType::TimeTick;
-    static constexpr SegmentType durationSegmentsMask = CHORD_REST_OR_TIME_TICK_TYPE; // segment types which may have non-zero tick length
 
     bool canWriteSpannerStartEnd(track_idx_t track, const Spanner* spanner) const;
 
@@ -353,8 +353,8 @@ private:
     void addArticulationsToShape(const Chord* chord, Shape& shape);
 
     friend class Factory;
-    Segment(Measure* m = 0);
-    Segment(Measure*, SegmentType, const Fraction&);
+    Segment(DummyParentOr<Measure> m);
+    Segment(DummyParentOr<Measure>, SegmentType, const Fraction&);
     Segment(const Segment&);
 
     void init();

@@ -19,9 +19,13 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "abstractstyledialogmodel.h"
 
 #include "engraving/style/style.h"
+
+#include "notation/inotation.h"
+#include "notation/utilities/offsetutilities.h"
 
 using namespace mu::notation;
 using namespace mu::engraving;
@@ -71,8 +75,22 @@ StyleItem* AbstractStyleDialogModel::buildStyleItem(StyleId id) const
 
 QVariant AbstractStyleDialogModel::toUiValue(StyleId id, const PropertyValue& logicalValue) const
 {
-    if (mu::engraving::MStyle::valueType(id) == P_TYPE::SPATIUM) {
-        return logicalValue.value<mu::engraving::Spatium>().val();
+    P_TYPE type = mu::engraving::MStyle::valueType(id);
+
+    if (type == P_TYPE::SPATIUM) {
+        double value = logicalValue.value<mu::engraving::Spatium>().val();
+        if (id == StyleId::measureRepeatNumberPos) {
+            // Displayed: positive = up, negative = down
+            // Internal:  negative = up, positive = down
+            value = OffsetUtils::flipSign(value);
+        }
+        return value;
+    }
+
+    if (type == P_TYPE::POINT) {
+        // Displayed: positive = up, negative = down
+        // Internal:  negative = up, positive = down
+        return OffsetUtils::flipYSign(logicalValue.value<PointF>()).toQPointF();
     }
 
     return logicalValue.toQVariant();
@@ -80,9 +98,23 @@ QVariant AbstractStyleDialogModel::toUiValue(StyleId id, const PropertyValue& lo
 
 PropertyValue AbstractStyleDialogModel::fromUiValue(StyleId id, const QVariant& uiValue) const
 {
-    if (mu::engraving::MStyle::valueType(id) == P_TYPE::SPATIUM) {
-        return mu::engraving::Spatium(uiValue.toDouble());
+    P_TYPE type = mu::engraving::MStyle::valueType(id);
+
+    if (type == P_TYPE::SPATIUM) {
+        double value = uiValue.toDouble();
+        if (id == StyleId::measureRepeatNumberPos) {
+            // Displayed: positive = up, negative = down
+            // Internal:  negative = up, positive = down
+            value = OffsetUtils::flipSign(value);
+        }
+        return mu::engraving::Spatium(value);
     }
 
-    return PropertyValue::fromQVariant(uiValue, mu::engraving::MStyle::valueType(id));
+    if (type == P_TYPE::POINT) {
+        // Displayed: positive = up, negative = down
+        // Internal:  negative = up, positive = down
+        return OffsetUtils::flipYSign(PointF::fromQPointF(uiValue.value<QPointF>()));
+    }
+
+    return PropertyValue::fromQVariant(uiValue, type);
 }

@@ -19,11 +19,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef MU_ENGRAVING_LAYOUTCONTEXT_DEV_H
-#define MU_ENGRAVING_LAYOUTCONTEXT_DEV_H
+
+#pragma once
 
 #include <vector>
 #include <set>
+#include <unordered_set>
 
 #include "../../types/fraction.h"
 #include "../../types/types.h"
@@ -54,8 +55,8 @@
 #endif
 
 namespace mu::engraving {
+class DummyParent;
 class EngravingItem;
-class RootItem;
 class MeasureBase;
 class Part;
 class Page;
@@ -63,21 +64,18 @@ class Score;
 class Spanner;
 class SpannerMap;
 class System;
-class SystemLocks;
+class RangeLocks;
 class Staff;
 class Measure;
 class ChordRest;
 class Segment;
+class BracketItem;
 struct PaddingTable;
 
-class UndoCommand;
+class UndoableCommand;
 class EditData;
 
 class Selection;
-}
-
-namespace mu::engraving::compat {
-class DummyElement;
 }
 
 namespace mu::engraving::rendering::score {
@@ -117,7 +115,7 @@ public:
 
     const PropertyValue& styleV(Sid idx) const { return style().styleV(idx); }
     Spatium styleS(Sid idx) const { return style().styleS(idx); }
-    Millimetre styleMM(Sid idx) const { return style().styleMM(idx); }
+    double styleAbsolute(Sid idx) const { return style().styleAbsolute(idx); }
     String styleSt(Sid idx) const { return style().styleSt(idx); }
     bool styleB(Sid idx) const { return style().styleB(idx); }
     double styleD(Sid idx) const { return style().styleD(idx); }
@@ -149,6 +147,7 @@ public:
     // Const access
     const std::vector<Part*>& parts() const;
     size_t visiblePartCount() const;
+    std::vector<Part*> visibleParts() const;
 
     size_t npages() const;
     const std::vector<Page*>& pages() const;
@@ -156,6 +155,7 @@ public:
     const std::vector<System*>& systems() const;
 
     size_t nstaves() const;
+    size_t visibleStaffCount() const;
     const std::vector<Staff*>& staves() const;
     const Staff* staff(staff_idx_t idx) const;
     bool allStavesInvisible() const;
@@ -176,9 +176,12 @@ public:
 
     const ChordRest* findCR(Fraction tick, track_idx_t track) const;
 
-    const SystemLocks* systemLocks() const;
+    const RangeLocks* systemLocks() const;
+    const RangeLocks* pageLocks() const;
 
     const PaddingTable& paddingTable() const;
+
+    const std::vector<BracketItem*>& brackets(staff_idx_t staffIdx) const;
 
     // Mutable access
     std::vector<Page*>& pages();
@@ -194,24 +197,23 @@ public:
     ChordRest* findCR(Fraction tick, track_idx_t track);
 
     // Create/Remove
-    RootItem* rootItem() const;
-    compat::DummyElement* dummyParent() const;
+    const Score* score() const;
+    Score* score();
+    DummyParent* dummyParent() const;
     void doUndoAddElement(EngravingItem*);
     void undoAddElement(EngravingItem* item, bool addToLinkedStaves = true, bool ctrlModifier = false);
     void doUndoRemoveElement(EngravingItem* item);
     void undoRemoveElement(EngravingItem* item);
-    void undo(UndoCommand* cmd, EditData* ed = nullptr) const;
+    void undo(UndoableCommand* cmd) const;
     void addElement(EngravingItem* item);
     void removeElement(EngravingItem* item);
-    void updateSystemLocksOnCreateMMRest(Measure* first, Measure* last);
+    void updateLocksOnCreateMMRest(Measure* first, Measure* last);
+    void undoChangeParent(EngravingItem* element, EngravingItem* parent, staff_idx_t staff, bool changeLinksParents = true);
 
     void addUnmanagedSpanner(Spanner* s);
     const std::set<Spanner*>& unmanagedSpanners() const;
 
 private:
-    const Score* score() const;
-    Score* score();
-
     IGetScoreInternal* m_getScore = nullptr;
 };
 
@@ -241,9 +243,11 @@ public:
     const MeasureBase* nextMeasure() const { return m_nextMeasure; }
     const MeasureBase* systemOldMeasure() const { return m_systemOldMeasure; }
     const MeasureBase* pageOldMeasure() const { return m_pageOldMeasure; }
-    int measureNo() const { return m_measureNo; }
+    int measureNumber() const { return m_measureNumber; }
 
     bool rangeDone() const { return m_rangeDone; }
+
+    const std::unordered_set<System*>& systemsNeedingCentering() const { return m_systemsNeedingCentering; }
 
     bool mustRecomputeHeadersFooters() const { return m_mustRecomputeHeadersFooters; }
 
@@ -278,11 +282,13 @@ public:
     void setNextMeasure(MeasureBase* m) { m_nextMeasure = m; }
     void setSystemOldMeasure(MeasureBase* m) { m_systemOldMeasure = m; }
     void setPageOldMeasure(MeasureBase* m) { m_pageOldMeasure = m; }
-    void setMeasureNo(int no) { m_measureNo = no; }
-
-    std::set<Spanner*>& processedSpanners() { return m_processedSpanners; }
+    void setMeasureNumber(int n) { m_measureNumber = n; }
 
     void setRangeDone(bool val) { m_rangeDone = val; }
+
+    void addSystemNeedingCentering(System* s) { m_systemsNeedingCentering.insert(s); }
+    void removeSystemNeedingCentering(System* s) { m_systemsNeedingCentering.erase(s); }
+    void clearSystemsNeedingCentering() { m_systemsNeedingCentering.clear(); }
 
     void setMustRecomputeHeadersFooters(bool val) { m_mustRecomputeHeadersFooters = val; }
 
@@ -311,11 +317,11 @@ private:
     MeasureBase* m_nextMeasure = nullptr;
     MeasureBase* m_systemOldMeasure = nullptr;
     MeasureBase* m_pageOldMeasure = nullptr;
-    int m_measureNo = 0;
-
-    std::set<Spanner*> m_processedSpanners;
+    int m_measureNumber = 0;
 
     bool m_rangeDone = false;
+
+    std::unordered_set<System*> m_systemsNeedingCentering; // systems which have been laid out and still need SystemLayout::centerElementsBetweenStaves
 
     bool m_mustRecomputeHeadersFooters = false; // we may need to re-compute headers/footers after laying out all pages if they contained a page count
 
@@ -420,5 +426,3 @@ private:
     LayoutState m_state;
 };
 }
-
-#endif // MU_ENGRAVING_LAYOUTCONTEXT_DEV_H

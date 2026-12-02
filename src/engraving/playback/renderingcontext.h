@@ -33,8 +33,6 @@
 
 namespace mu::engraving {
 struct RenderingContext {
-    RenderingContext() = default;
-
     muse::mpe::timestamp_t nominalTimestamp = 0;
     muse::mpe::duration_t nominalDuration = 0;
     muse::mpe::dynamic_level_t nominalDynamicLevel = 0;
@@ -75,7 +73,7 @@ inline RenderingContext buildRenderingCtx(const Chord* chord, const int tickPosi
 
     auto chordTnD = timestampAndDurationFromStartAndDurationTicks(score, chordPosTick, chordDurationTicks, tickPositionOffset);
 
-    BeatsPerSecond bps = score->tempomap()->multipliedTempo(chordPosTick);
+    BeatsPerSecond bps = score->multipliedTempoAtUtick(chordPosTickWithOffset);
     TimeSigFrac timeSignatureFraction = score->sigmap()->timesig(chordPosTick).timesig();
 
     RenderingContext ctx{ chordTnD.timestamp,

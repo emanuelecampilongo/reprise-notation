@@ -50,6 +50,7 @@ public:
     Fermata& operator=(const Fermata&) = delete;
 
     Fermata* clone() const override { return new Fermata(*this); }
+    void setOwnershipParent(DummyParentOr<Segment> parent) { EngravingItem::setOwnershipParent(parent); }
 
     double mag() const override;
 
@@ -67,7 +68,7 @@ public:
     PropertyValue propertyDefault(Pid) const override;
     void resetProperty(Pid id) override;
 
-    Segment* segment() const { return toSegment(explicitParent()); }
+    Segment* segment() const { return toSegment(ownershipParent()); }
     Measure* measure() const;
     System* system() const;
     Page* page() const;
@@ -80,16 +81,12 @@ public:
 
     String accessibleInfo() const override;
 
-protected:
-    void added() override;
-    void removed() override;
+    Sid defaultPosSid() const override;
 
 private:
 
     friend class Factory;
-    Fermata(EngravingItem* parent);
-
-    Sid getPropertyStyle(Pid) const override;
+    Fermata(DummyParentOr<Segment> parent);
 
     SymId m_symId = SymId::noSym;
     double m_timeStretch = -1.0;

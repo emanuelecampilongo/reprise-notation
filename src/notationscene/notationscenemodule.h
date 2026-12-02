@@ -28,22 +28,33 @@
 namespace mu::notation {
 class NotationSceneConfiguration;
 class NotationActionController;
-class NotationUiActions;
 class MidiInputOutputController;
 class NotationSceneModule : public muse::modularity::IModuleSetup
 {
 public:
     std::string moduleName() const override;
+    void registerExports() override;
+    void resolveImports() override;
+    void onInit(const muse::IApplication::RunMode& mode) override;
+
+    muse::modularity::IContextSetup* newContext(const muse::modularity::ContextPtr& ctx) const override;
+
+private:
+    std::shared_ptr<NotationSceneConfiguration> m_configuration;
+};
+
+class NotationSceneContext : public muse::modularity::IContextSetup
+{
+public:
+    NotationSceneContext(const muse::modularity::ContextPtr& ctx)
+        : muse::modularity::IContextSetup(ctx) {}
 
     void registerExports() override;
     void resolveImports() override;
     void onInit(const muse::IApplication::RunMode& mode) override;
-    void onAllInited(const muse::IApplication::RunMode& mode) override;
 
 private:
-    std::shared_ptr<NotationSceneConfiguration> m_configuration;
     std::shared_ptr<NotationActionController> m_actionController;
-    std::shared_ptr<NotationUiActions> m_notationUiActions;
     std::shared_ptr<MidiInputOutputController> m_midiInputOutputController;
 };
 }

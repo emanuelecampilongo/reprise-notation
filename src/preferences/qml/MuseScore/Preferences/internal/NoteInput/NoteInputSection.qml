@@ -36,10 +36,13 @@ BaseSection {
     property int defaultNoteInputMethod: 0
 
     property bool addAccidentalDotsArticulationsToNextNoteEntered: true
+    property alias tupletCommandsSelectedDurationAsOptions: tupletCommandsSelectedDurationAsDropdown.model
+    property int tupletCommandsSelectedDurationAs: 0
     property bool useNoteInputCursorInInputByDuration: false
 
     signal defaultNoteInputMethodChangeRequested(int method)
     signal addAccidentalDotsArticulationsToNextNoteEnteredChangeRequested(bool add)
+    signal tupletCommandsSelectedDurationAsChangeRequested(int selectedDurationAs)
     signal useNoteInputCursorInInputByDurationChangeRequested(bool use)
 
     ComboBoxWithTitle {
@@ -49,9 +52,9 @@ BaseSection {
 
         currentIndex: defaultNoteInputMethodDropdown.indexOfValue(root.defaultNoteInputMethod)
 
-        navigation.name: "DefaultNoteInputMethodDropdown"
-        navigation.panel: root.navigation
-        navigation.row: 0
+        navigationName: "DefaultNoteInputMethodDropdown"
+        navigationPanel: root.navigation
+        navigationRow: 0
 
         onValueEdited: function(newIndex, newValue) {
             root.defaultNoteInputMethodChangeRequested(newValue)
@@ -61,9 +64,9 @@ BaseSection {
     ComboBoxWithTitle {
         title: qsTrc("preferences", "Apply accidentals, augmentation dots, and articulations")
 
-        navigation.name: "AddAccidentalDotsArticulationsToNextNoteEnteredDropdown"
-        navigation.panel: root.navigation
-        navigation.row: 1
+        navigationName: "AddAccidentalDotsArticulationsToNextNoteEnteredDropdown"
+        navigationPanel: root.navigation
+        navigationRow: 1
 
         model: [
             { text: qsTrc("preferences", "To next note entered"), value: 0 },
@@ -78,11 +81,27 @@ BaseSection {
     }
 
     ComboBoxWithTitle {
+        id: tupletCommandsSelectedDurationAsDropdown
+
+        title: qsTrc("preferences", "For tuplet entry, use selected duration as")
+
+        navigationName: "TupletCommandsSelectedDurationAsDropdown"
+        navigationPanel: root.navigation
+        navigationRow: 2
+
+        currentIndex: tupletCommandsSelectedDurationAsDropdown.indexOfValue(root.tupletCommandsSelectedDurationAs)
+
+        onValueEdited: function(newIndex, newValue) {
+            root.tupletCommandsSelectedDurationAsChangeRequested(newValue)
+        }
+    }
+
+    ComboBoxWithTitle {
         title: qsTrc("preferences", "Input by duration mode cursor")
 
-        navigation.name: "InputByDurationModeCursorDropdown"
-        navigation.panel: root.navigation
-        navigation.row: 2
+        navigationName: "InputByDurationModeCursorDropdown"
+        navigationPanel: root.navigation
+        navigationRow: 3
 
         model: [
             { text: qsTrc("preferences", "Above staff"), value: 0 },

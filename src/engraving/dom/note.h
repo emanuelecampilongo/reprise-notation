@@ -34,17 +34,19 @@
 #include "tiejumppointlist.h"
 
 namespace mu::engraving {
-class Factory;
-class Tie;
-class Chord;
-class Text;
-class Score;
-class AccidentalState;
 class Accidental;
+class AccidentalState;
+class Chord;
+class Factory;
+class JianpuOctaveDot;
 class NoteDot;
+class NoteEditData;
+class Score;
 class Spanner;
 class StaffType;
-class NoteEditData;
+class Text;
+class Tie;
+class Transaction;
 enum class AccidentalType : unsigned char;
 enum class NoteType : unsigned char;
 struct NoteParenthesisInfo;
@@ -83,10 +85,11 @@ class NoteHead final : public Symbol
     DECLARE_CLASSOF(ElementType::NOTEHEAD)
 
 public:
-    NoteHead(Note* parent = 0);
+    NoteHead(DummyParentOr<Note> parent);
     NoteHead(const NoteHead&) = default;
     NoteHead& operator=(const NoteHead&) = delete;
     NoteHead* clone() const override { return new NoteHead(*this); }
+    void setOwnershipParent(DummyParentOr<Note> parent) { EngravingItem::setOwnershipParent(parent); }
 
     NoteHeadGroup headGroup() const;
 };
@@ -156,8 +159,8 @@ public:
     Note& operator=(const Note&) = delete;
     virtual Note* clone() const override { return new Note(*this, false); }
 
-    Chord* chord() const { return (Chord*)explicitParent(); }
-    void setParent(Chord* ch);
+    Chord* chord() const { return (Chord*)ownershipParent(); }
+    void setOwnershipParent(DummyParentOr<Chord> ch);
 
     void undoUnlink() override;
 
@@ -166,6 +169,8 @@ public:
 
     void scanElements(std::function<void(EngravingItem*)> func) override;
     void setTrack(track_idx_t val) override;
+
+    staff_idx_t vStaffIdx() const override;
 
     int playTicks() const;
     Fraction playTicksFraction() const;
@@ -264,6 +269,11 @@ public:
     bool fretConflict() const { return m_fretConflict; }
     void setFretConflict(bool val) { m_fretConflict = val; }
 
+    String jianpuDigit() const { return m_jianpuDigit; }
+    void setJianpuDigit(const String& s) { m_jianpuDigit = s; }
+    String jianpuAccidental() const { return m_jianpuAccidental; }
+    void setJianpuAccidental(const String& s) { m_jianpuAccidental = s; }
+
     void add(EngravingItem*) override;
     void remove(EngravingItem*) override;
 
@@ -296,7 +306,7 @@ public:
     void setupAfterRead(const Fraction& tick, bool pasteMode);
 
     bool acceptDrop(EditData&) const override;
-    EngravingItem* drop(EditData&) override;
+    EngravingItem* drop(Transaction& tx, EditData&) override;
 
     bool hidden() const { return m_hidden; }
     void setHidden(bool val) { m_hidden = val; }
@@ -335,7 +345,6 @@ public:
     const std::vector<NoteDot*>& dots() const { return m_dots; }
     std::vector<NoteDot*>& dots() { return m_dots; }
 
-    int qmlDotsCount();
     void updateAccidental(AccidentalState*);
     void updateLine();
     void setNval(const NoteVal&, Fraction = { -1, 1 });
@@ -376,7 +385,6 @@ public:
     bool mark() const { return m_mark; }
     void setMark(bool v) const { m_mark = v; }
     void setScore(Score* s) override;
-    void setDotRelativeLine(int);
 
     static SymId noteHead(int direction, NoteHeadGroup, NoteHeadType, int tpc, Key key, NoteHeadScheme scheme);
     static SymId noteHead(int direction, NoteHeadGroup, NoteHeadType);
@@ -386,7 +394,7 @@ public:
     EngravingItem* prevInEl(EngravingItem* e);
     EngravingItem* nextElement() override;
     EngravingItem* prevElement() override;
-    virtual EngravingItem* lastElementBeforeSegment();
+    EngravingItem* lastElementBeforeSegment();
     EngravingItem* nextSegmentElement() override;
     EngravingItem* prevSegmentElement() override;
 
@@ -451,6 +459,12 @@ public:
     TieJumpPointList* tieJumpPoints() { return &m_jumpPoints; }
     const TieJumpPointList* tieJumpPoints() const { return &m_jumpPoints; }
 
+    bool isExactUnison(Note* other);
+
+    const std::vector<JianpuOctaveDot*>& jianpuOctaveDots() const { return m_jianpuOctaveDots; }
+    std::vector<JianpuOctaveDot*>& jianpuOctaveDots() { return m_jianpuOctaveDots; }
+    void setJianpuOctaveDotCount(size_t count);
+
     struct LayoutData : public EngravingItem::LayoutData {
         ld_field<bool> useTablature = { "[Note] useTablature", false };
         ld_field<SymId> cachedNoteheadSym = { "[Note] cachedNoteheadSym", SymId::noSym };    // use in draw to avoid recomputing at every update
@@ -463,7 +477,7 @@ public:
 private:
 
     friend class Factory;
-    Note(Chord* ch = 0);
+    Note(DummyParentOr<Chord> ch);
     Note(const Note&, bool link = false);
 
     void startDrag(EditData&) override;
@@ -555,6 +569,9 @@ private:
     std::vector<Spanner*> m_spannerBack;
 
     String m_fretString;
+    String m_jianpuDigit;
+    String m_jianpuAccidental;
+    std::vector<JianpuOctaveDot*> m_jianpuOctaveDots;
 
     std::vector<LineAttachPoint> m_lineAttachPoints;
     TieJumpPointList m_jumpPoints { this };

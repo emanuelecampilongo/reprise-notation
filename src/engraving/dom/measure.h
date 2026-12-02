@@ -43,6 +43,10 @@ namespace mu::engraving::read460 {
 class MeasureRead;
 }
 
+namespace mu::engraving::read500 {
+class MeasureRead;
+}
+
 namespace mu::engraving::write {
 class MeasureWrite;
 }
@@ -61,6 +65,7 @@ class Spacer;
 class Staff;
 class System;
 class TieMap;
+class Transaction;
 
 //---------------------------------------------------------
 //   MeasureNumberMode
@@ -154,8 +159,6 @@ public:
 
     ~Measure();
 
-    void setParent(System* s);
-
     Measure* clone() const override { return new Measure(*this); }
     void setScore(Score* s) override;
     Measure* cloneMeasure(Score*, const Fraction& tick, TieMap*);
@@ -168,7 +171,6 @@ public:
     void change(EngravingItem* o, EngravingItem* n) override;
     void spatiumChanged(double oldValue, double newValue) override;
 
-    System* system() const { return toSystem(explicitParent()); }
     bool hasVoices(staff_idx_t staffIdx, Fraction stick, Fraction len, bool considerInvisible = false) const;
     bool hasVoices(staff_idx_t staffIdx) const;
     void setHasVoices(staff_idx_t staffIdx, bool v);
@@ -193,16 +195,44 @@ public:
 
     void createStaves(staff_idx_t);
 
-    MeasureNumberMode measureNumberMode() const { return m_measureNumberMode; }
-    void setMeasureNumberMode(MeasureNumberMode v) { m_measureNumberMode = v; }
-
     Fraction timesig() const { return m_timesig; }
     void setTimesig(const Fraction& f) { m_timesig = f; }
 
     Fraction stretchedLen(const Staff*) const;
     bool isIrregular() const { return m_timesig != m_len; }
 
-    int size() const { return m_segments.size(); }
+    int measureNumber() const { return m_measureNumber; }
+    void setMeasureNumber(int n) { m_measureNumber = n; }
+    int measureNumberOffset() const { return m_measureNumberOffset; }
+    void setMeasureNumberOffset(int n) { m_measureNumberOffset = n; }
+
+    bool excludeFromNumbering() const { return flag(ElementFlag::EXCLUDE_FROM_NUMBERING); }
+    void setExcludeFromNumbering(bool v) { setFlag(ElementFlag::EXCLUDE_FROM_NUMBERING, v); }
+
+    MeasureNumberMode measureNumberMode() const { return m_measureNumberMode; }
+    void setMeasureNumberMode(MeasureNumberMode v) { m_measureNumberMode = v; }
+
+    bool repeatEnd() const { return flag(ElementFlag::REPEAT_END); }
+    void setRepeatEnd(bool v) { setFlag(ElementFlag::REPEAT_END, v); }
+
+    bool repeatStart() const { return flag(ElementFlag::REPEAT_START); }
+    void setRepeatStart(bool v) { setFlag(ElementFlag::REPEAT_START, v); }
+
+    bool repeatJump() const { return flag(ElementFlag::REPEAT_JUMP); }
+    void setRepeatJump(bool v) { setFlag(ElementFlag::REPEAT_JUMP, v); }
+
+    bool hasCourtesyKeySig() const { return flag(ElementFlag::COURTESY_KEYSIG); }
+    void setHasCourtesyKeySig(bool v) { setFlag(ElementFlag::COURTESY_KEYSIG, v); }
+
+    bool hasCourtesyTimeSig() const { return flag(ElementFlag::COURTESY_TIMESIG); }
+    void setHasCourtesyTimeSig(bool v) const { setFlag(ElementFlag::COURTESY_TIMESIG, v); }
+
+    bool hasCourtesyClef() const { return flag(ElementFlag::COURTESY_CLEF); }
+    void setHasCourtesyClef(bool v) const { setFlag(ElementFlag::COURTESY_CLEF, v); }
+
+    bool endOfMeasureChange() const { return flag(ElementFlag::END_OF_MEASURE_CHANGE); }
+    void setEndOfMeasureChange(bool val) const { setFlag(ElementFlag::END_OF_MEASURE_CHANGE, val); }
+
     Segment* first() const { return m_segments.first(); }
     Segment* first(SegmentType t) const { return m_segments.first(t); }
     Segment* firstEnabled() const { return m_segments.first(ElementFlag::ENABLED); }
@@ -250,7 +280,7 @@ public:
     void sortStaves(std::vector<staff_idx_t>& dst);
 
     bool acceptDrop(EditData&) const override;
-    EngravingItem* drop(EditData&) override;
+    EngravingItem* drop(Transaction& tx, EditData&) override;
 
     int repeatCount() const { return m_repeatCount; }
     void setRepeatCount(int val) { m_repeatCount = val; }
@@ -275,9 +305,8 @@ public:
     void createVoice(int track);
     void adjustToLen(Fraction, bool appendRestsIfNecessary = true);
 
-    AccidentalVal findAccidental(Note*) const;
-    AccidentalVal findAccidental(Segment* s, staff_idx_t staffIdx, int line, bool& error) const;
-    void exchangeVoice(track_idx_t voice1, track_idx_t voice2, staff_idx_t staffIdx);
+    AccidentalVal findAccidental(const Note*) const;
+    AccidentalVal findAccidental(const Segment* s, staff_idx_t staffIdx, int line, bool& error) const;
     void checkMultiVoices(staff_idx_t staffIdx);
     bool hasVoice(track_idx_t track) const;
     bool isEmpty(staff_idx_t staffIdx) const;
@@ -297,7 +326,7 @@ public:
 
     bool empty() const;
     bool isOnlyRests(track_idx_t track) const;
-    bool isOnlyDeletedRests(track_idx_t track) const;
+    bool isOnlyGapRests(track_idx_t track) const;
 
     int playbackCount() const { return m_playbackCount; }
     void setPlaybackCount(int val) { m_playbackCount = val; }
@@ -369,15 +398,20 @@ public:
     bool canAddStringTunings(staff_idx_t staffIdx) const;
     bool canAddStaffTypeChange(staff_idx_t staffIdx) const;
 
+    struct LayoutData : public MeasureBase::LayoutData {
+    private:
+        bool m_needLayout = true;
+    public:
+        bool needLayout() const { return m_needLayout; }
+        void setNeedLayout(bool v) { m_needLayout = v; }
+    };
+    DECLARE_LAYOUTDATA_METHODS(Measure)
+
 private:
 
     friend class Factory;
-    friend class read400::MeasureRead;
-    friend class read410::MeasureRead;
-    friend class read460::MeasureRead;
-    friend class write::MeasureWrite;
 
-    Measure(System* parent = 0);
+    Measure(Score* parent);
     Measure(const Measure&);
 
     void push_back(Segment* e);
@@ -395,15 +429,15 @@ private:
 
     Fraction m_timesig;
 
-    int m_mmRestCount = 0;      // > 0 if this is a multimeasure rest
-                                // 0 if this is the start of am mmrest (m_mmRest != 0)
-                                // < 0 if this measure is covered by an mmrest
+    int m_mmRestCount = 0;      // number of measures an mmrest spans
 
     int m_playbackCount = 0;    // temp. value used in RepeatList
                                 // counts how many times this measure was already played
 
     int m_repeatCount = 0;      // end repeat marker and repeat count
 
+    int m_measureNumber = 0;    // counting from zero
+    int m_measureNumberOffset = 0;
     MeasureNumberMode m_measureNumberMode = MeasureNumberMode::AUTO;
     bool m_breakMultiMeasureRest = false;
 };

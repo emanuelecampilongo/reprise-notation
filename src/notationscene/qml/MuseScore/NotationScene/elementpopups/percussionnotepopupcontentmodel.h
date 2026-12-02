@@ -26,9 +26,14 @@
 #include <qqmlintegration.h>
 
 #include "modularity/ioc.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 
 #include "async/asyncable.h"
+
+namespace mu::engraving {
+class Drumset;
+class ShadowNote;
+}
 
 namespace mu::notation {
 class PercussionNotePopupContentModel : public QObject, public muse::Contextable, public muse::async::Asyncable
@@ -40,7 +45,7 @@ class PercussionNotePopupContentModel : public QObject, public muse::Contextable
     Q_PROPERTY(QString percussionNoteName READ percussionNoteName NOTIFY percussionNoteNameChanged)
     Q_PROPERTY(QString keyboardShortcut READ keyboardShortcut NOTIFY keyboardShortcutChanged)
 
-    muse::ContextInject<mu::context::IGlobalContext> globalContext = { this };
+    muse::ContextInject<mu::project::IProjectSession> projectSession = { this };
 
 public:
     explicit PercussionNotePopupContentModel(QObject* parent = nullptr);
@@ -63,8 +68,8 @@ private:
     INotationInteractionPtr interaction() const;
     INotationNoteInputPtr noteInput() const;
 
-    const mu::engraving::ShadowNote* currentShadowNote() const;
-    const Drumset* currentDrumset() const;
+    const engraving::ShadowNote* currentShadowNote() const;
+    const engraving::Drumset* currentDrumset() const;
 
     int currentDrumPitch() const;
 };

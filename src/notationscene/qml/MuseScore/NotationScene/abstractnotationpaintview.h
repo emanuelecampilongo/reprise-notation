@@ -22,29 +22,24 @@
 #pragma once
 
 #include <QTimer>
+#include <QElapsedTimer>
 #include <qqmlintegration.h>
 
-#include "modularity/ioc.h"
-
-#include "notation/inotationconfiguration.h"
-
-#include "actions/actionable.h"
-#include "actions/iactionsdispatcher.h"
-#include "async/asyncable.h"
-#include "context/iglobalcontext.h"
-#include "playback/iplaybackcontroller.h"
-#include "ui/imainwindow.h"
-#include "ui/iuiactionsregister.h"
-#include "ui/iuiconfiguration.h"
-#include "ui/iuicontextresolver.h"
 #include "uicomponents/qml/Muse/UiComponents/quickpaintedview.h"
+
+#include "async/asyncable.h"
+
+#include "modularity/ioc.h"
+#include "notation/inotationconfiguration.h"
+#include "notation/inotationcontextconfiguration.h"
+#include "project/iprojectsession.h"
+#include "ui/imainwindow.h"
+#include "ui/iuiconfiguration.h"
+#include "playback/iplaybackcontroller.h"
 
 #include "notationscene/inotationsceneconfiguration.h"
 #include "notationviewinputcontroller.h"
-#include "reprisetoolmodel.h"
-#include "notationscene/reprise/reprisepointersequence.h"
-#include <functional>
-#include <QPointer>
+#include "notationautomationcontroller.h"
 #include "noteinputcursor.h"
 #include "notationruler.h"
 #include "playbackcursor.h"
@@ -53,8 +48,10 @@
 #include "abstractelementpopupmodel.h"
 
 namespace mu::notation {
+class INotationViewInputHook;
+
 class AbstractNotationPaintView : public muse::uicomponents::QuickPaintedView, public IControlledView, public muse::Contextable,
-    public muse::async::Asyncable, public muse::actions::Actionable
+    public muse::async::Asyncable
 {
     Q_OBJECT
     QML_ELEMENT;
@@ -69,39 +66,24 @@ class AbstractNotationPaintView : public muse::uicomponents::QuickPaintedView, p
     Q_PROPERTY(QRectF viewport READ viewport_property NOTIFY viewportChanged)
 
     Q_PROPERTY(bool publishMode READ publishMode WRITE setPublishMode NOTIFY publishModeChanged)
+    Q_PROPERTY(bool automationMode READ automationMode NOTIFY automationModeChanged)
 
     Q_PROPERTY(bool isMainView READ isMainView WRITE setIsMainView NOTIFY isMainViewChanged)
-    Q_PROPERTY(RepriseToolModel* repriseToolModel READ repriseToolModel WRITE setRepriseToolModel NOTIFY repriseToolModelChanged)
 
-    Q_PROPERTY(bool noteInputActive READ isNoteEnterMode NOTIFY noteInputActiveChanged)
-    Q_PROPERTY(bool speedyEntryActive READ speedyEntryActive NOTIFY noteInputActiveChanged)
-    Q_PROPERTY(bool showOnlyActiveVoice READ showOnlyActiveVoice WRITE setShowOnlyActiveVoice NOTIFY showOnlyActiveVoiceChanged)
-    Q_PROPERTY(QString repriseViewMode READ repriseViewMode NOTIFY repriseViewModeChanged)
+    Q_PROPERTY(bool readOnly READ readonly WRITE setReadonly NOTIFY readonlyChanged)
 
     muse::GlobalInject<INotationConfiguration> notationConfiguration;
     muse::GlobalInject<INotationSceneConfiguration> configuration;
     muse::GlobalInject<engraving::IEngravingConfiguration> engravingConfiguration;
     muse::GlobalInject<muse::ui::IUiConfiguration> uiConfiguration;
-    muse::ContextInject<muse::actions::IActionsDispatcher> dispatcher = { this };
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
-    muse::ContextInject<playback::IPlaybackController> playbackController = { this };
-    muse::ContextInject<muse::ui::IUiContextResolver> uiContextResolver = { this };
+    muse::ContextInject<INotationContextConfiguration> notationContextConfiguration = { this };
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
     muse::ContextInject<muse::ui::IMainWindow> mainWindow = { this };
-    muse::ContextInject<muse::ui::IUiActionsRegister> actionsRegister = { this };
+    muse::ContextInject<playback::IPlaybackState> playbackState = { this };
 
 public:
     explicit AbstractNotationPaintView(QQuickItem* parent = nullptr);
     ~AbstractNotationPaintView() override;
-
-    RepriseToolModel* repriseToolModel() const;
-    void setRepriseToolModel(RepriseToolModel* model);
-
-    QString repriseViewMode() const;
-    Q_INVOKABLE void selectRepriseTool(int tool);
-    Q_INVOKABLE void toggleSpeedyEntry();
-    bool showOnlyActiveVoice() const { return m_showOnlyActiveVoice; }
-    void setShowOnlyActiveVoice(bool enabled);
-    Q_INVOKABLE bool requestRepriseViewMode(const QString& actionCode);
 
     Q_INVOKABLE void load();
 
@@ -141,12 +123,11 @@ public:
     Q_INVOKABLE void pinchToZoom(qreal scaleFactor, const QPointF& pos);
 
     bool isNoteEnterMode() const override;
-    bool speedyEntryActive() const;
-    bool usesRepriseRangeCopy() const override;
-    bool usesRepriseEditing() const override;
 
     void showContextMenu(const ElementType& elementType, const QPointF& pos) override;
     void hideContextMenu() override;
+
+    void showSearch() override;
 
     void showElementPopup(const ElementType& elementType) override;
     void hideElementPopup(const ElementType& elementType) override;
@@ -159,6 +140,8 @@ public:
     INotationPlaybackPtr notationPlayback() const override;
 
     QQuickItem* asItem() override;
+
+    void scheduleRedraw(const muse::RectF& rect = muse::RectF()) override;
 
     qreal startHorizontalScrollPosition() const;
     qreal horizontalScrollbarSize() const;
@@ -174,16 +157,19 @@ public:
     bool publishMode() const;
     void setPublishMode(bool arg);
 
+    bool automationMode() const;
+
     bool isMainView() const;
     void setIsMainView(bool isMainView);
 
+    bool readonly() const;
+    void setReadonly(bool readonly);
+
 signals:
-    void repriseToolModelChanged();
-    void noteInputActiveChanged();
-    void showOnlyActiveVoiceChanged();
-    void repriseViewModeChanged();
     void showContextMenuRequested(int elementType, const QPointF& viewPos);
     void hideContextMenuRequested();
+
+    void showSearchRequested();
 
     void showElementPopupRequested(mu::notation::AbstractElementPopupModel::PopupModelType modelType);
     void hideElementPopupRequested();
@@ -196,10 +182,13 @@ signals:
     void matrixChanged();
     void viewportChanged();
     void publishModeChanged();
+    void automationModeChanged();
 
     void activeFocusRequested();
 
     void isMainViewChanged(bool isMainView);
+
+    void readonlyChanged();
 
 protected:
     INotationPtr notation() const;
@@ -207,7 +196,6 @@ protected:
 
     NotationViewInputController* inputController() const;
 
-    void setReadonly(bool readonly);
     void setMatrix(const muse::draw::Transform& matrix);
 
     void moveCanvasToCenter();
@@ -235,18 +223,17 @@ private:
     INotationElementsPtr notationElements() const;
     INotationStylePtr notationStyle() const;
     INotationSelectionPtr notationSelection() const;
+    INotationAutomationPtr notationAutomation() const;
 
     void clear();
     void initBackground();
     void initNavigatorOrientation();
 
-    bool canReceiveAction(const muse::actions::ActionCode& actionCode) const override;
     void onCurrentNotationChanged();
     bool isInited() const;
 
     bool doMoveCanvas(qreal dx, qreal dy);
 
-    void scheduleRedraw(const muse::RectF& rect = muse::RectF());
     muse::RectF correctDrawRect(const muse::RectF& rect) const;
 
     // Input
@@ -260,20 +247,6 @@ private:
     void hoverLeaveEvent(QHoverEvent* event) override;
     bool event(QEvent* event) override;
     bool shortcutOverride(QKeyEvent* event);
-    mu::engraving::Note* repriseAccidentalStepNote(const QKeyEvent* event) const;
-    bool isRepriseKeypadTie(const QKeyEvent* event) const;
-    bool canScrubPlayback() const;
-    bool isPlaybackScrubShortcut(const QKeyEvent* event) const;
-    void scrubPlaybackAt(const QPointF& position);
-    void clearPlaybackScrubNotes();
-    void endPlaybackScrub();
-    bool canRouteRepriseEscape(const QKeyEvent* event) const;
-    bool repriseSlurInputAvailable() const;
-    bool beginRepriseSlur(QMouseEvent* event, bool startGesture);
-    void updateRepriseSlurPreview(const QPointF& position);
-    void clearRepriseSlurPreview();
-    void paintRepriseSlurPreview(QPainter* painter);
-    void cancelRepriseSlur();
     void keyPressEvent(QKeyEvent* event) override;
     void keyReleaseEvent(QKeyEvent* event) override;
     void dragEnterEvent(QDragEnterEvent* event) override;
@@ -298,8 +271,9 @@ private:
     void onShowItemRequested(const INotationInteraction::ShowItemRequest& request);
 
     void onPlayingChanged();
+    void updatePlaybackCursorInterpolated();
     void movePlaybackCursor(muse::midi::tick_t tick);
-    bool needAdjustCanvasVerticallyWhilePlayback(const muse::RectF& cursorRect);
+    bool shouldAdjustCanvasVerticallyDuringPlayback(const muse::RectF& cursorRect);
 
     void onPlaybackCursorRectChanged();
 
@@ -319,6 +293,9 @@ private:
 
     bool m_loadCalled = false;
     std::unique_ptr<NotationViewInputController> m_inputController;
+    std::unique_ptr<INotationViewInputHook> m_inputHook;
+    QQuickItem* m_automationLinesContainer = nullptr;
+    std::unique_ptr<NotationAutomationController> m_notationAutomationController;
     std::unique_ptr<PlaybackCursor> m_playbackCursor;
     std::unique_ptr<NoteInputCursor> m_noteInputCursor;
     std::unique_ptr<NotationRuler> m_ruler;
@@ -328,29 +305,6 @@ private:
 
     qreal m_previousVerticalScrollPosition = 0;
     qreal m_previousHorizontalScrollPosition = 0;
-    // Reprise: preserve the score's horizontal viewport center when a
-    // maximized window is restored (or any width resize) at fixed zoom.
-    qreal m_previousRepriseViewWidth = 0;
-
-    QPointer<RepriseToolModel> m_repriseToolModel;
-    bool m_repriseEscapeHeld = false;
-    bool m_speedyEntrySelected = false;
-    bool m_showOnlyActiveVoice = false;
-    int m_speedyOctaveOffset = 0;
-    bool m_playbackScrubHeld = false;
-    int m_playbackScrubTick = -1;
-    reprise::PointerSequence m_reprisePointer;
-    bool m_repriseSlurPreviewVisible = false;
-    bool m_repriseSlurPreviewValid = false;
-    QPointF m_repriseSlurPressPosition;
-    QPointF m_repriseSlurPreviewStart;
-    QPointF m_repriseSlurPreviewEnd;
-    QRectF m_repriseSlurStartRect;
-    QRectF m_repriseSlurTargetRect;
-    qreal m_repriseSlurArcDirection = 1.0;
-    bool m_repriseSlurPreviewReversed = false;
-    std::function<bool(const QPointF&)> m_repriseSlurCommit;
-    QMetaObject::Connection m_repriseToolStateConnection;
 
     bool m_readonly = false;
     bool m_publishMode = false;
@@ -366,7 +320,23 @@ private:
     bool m_isContextMenuOpen = false;
 
     muse::RectF m_shadowNoteRect;
+    muse::RectF m_previewMeasureRect;
+
+    struct PageCache {
+        const Page* page = nullptr;
+        std::optional<bool> adjustVerticallyDuringPlayback;
+
+        void clear()
+        {
+            *this = PageCache();
+        }
+    } mutable m_pageCache;
 
     QQuickItem* m_playbackCursorItem = nullptr;
+
+    muse::secs_t m_lastPlaybackPosition = 0.;
+    qint64 m_lastPlaybackPositionUpdateTimeNs = 0;
+    QTimer m_updatePlaybackCursorInterpolatedTimer;
+    QElapsedTimer m_elapsedTimer;
 };
 }

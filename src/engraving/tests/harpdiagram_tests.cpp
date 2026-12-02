@@ -31,6 +31,7 @@
 #include "engraving/dom/pitchspelling.h"
 #include "engraving/dom/segment.h"
 #include "engraving/editing/editharppedaldiagram.h"
+#include "engraving/editing/transaction/transaction.h"
 
 #include "utils/scorerw.h"
 #include "utils/scorecomp.h"
@@ -47,7 +48,7 @@ TEST_F(Engraving_HarpDiagramTests, harpdiagram)
 {
     MasterScore* score = compat::ScoreAccess::createMasterScore(nullptr);
 
-    HarpPedalDiagram* diagram = Factory::createHarpPedalDiagram(score->dummy()->segment());
+    HarpPedalDiagram* diagram = Factory::createHarpPedalDiagram(score->dummy());
 
     HarpPedalDiagram* d;
 
@@ -80,23 +81,23 @@ TEST_F(Engraving_HarpDiagramTests, textdiagrams)
     const String write(u"textdiagram-test01.mscx");
 
     MasterScore* score = ScoreRW::readScore(initFile);
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
 
     Measure* m1 = score->firstMeasure();
     Segment* s1 = m1->first(SegmentType::ChordRest);
-    EXPECT_TRUE(s1);
+    ASSERT_TRUE(s1);
 
     Measure* m2 = m1->nextMeasure();
     Segment* s2 = m2->first(SegmentType::ChordRest);
-    EXPECT_TRUE(s2);
+    ASSERT_TRUE(s2);
 
     Measure* m3 = m2->nextMeasure();
     Segment* s3 = m3->first(SegmentType::ChordRest);
-    EXPECT_TRUE(s3);
+    ASSERT_TRUE(s3);
 
     Measure* m4 = m3->nextMeasure();
     Segment* s4 = m4->first(SegmentType::ChordRest);
-    EXPECT_TRUE(s4);
+    ASSERT_TRUE(s4);
 
     // set first diagram all natural
     HarpPedalDiagram* diagram1 = Factory::createHarpPedalDiagram(s1);
@@ -105,13 +106,13 @@ TEST_F(Engraving_HarpDiagramTests, textdiagrams)
             PedalPosition::NATURAL, PedalPosition::NATURAL };
     diagram1->setIsDiagram(false);
 
-    score->startCmd(TranslatableString::untranslatable("Harp diagram tests"));
-    EditData dd1(0);
-    dd1.dropElement = diagram1;
-    EngravingItem* e1 = s1->firstElementForNavigation(0);
-    e1->drop(dd1);
-    score->undo(new ChangeHarpPedalState(diagram1, pedalState));
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Harp diagram tests"), [&](Transaction& tx) {
+        EditData dd1(0);
+        dd1.dropElement = diagram1;
+        EngravingItem* e1 = s1->firstElementForNavigation(0);
+        e1->drop(tx, dd1);
+        tx.push(new ChangeHarpPedalState(diagram1, pedalState));
+    });
 
     String diagramText = diagram1->xmlText();
     String expText
@@ -123,14 +124,14 @@ TEST_F(Engraving_HarpDiagramTests, textdiagrams)
     HarpPedalDiagram* diagram2 = Factory::createHarpPedalDiagram(s2);
     diagram2->setIsDiagram(false);
 
-    score->startCmd(TranslatableString::untranslatable("Harp diagram tests"));
-    EditData dd2(0);
-    dd2.dropElement = diagram2;
-    EngravingItem* e2 = s2->firstElementForNavigation(0);
-    e2->drop(dd2);
-    score->undo(new ChangeSingleHarpPedal(diagram2, HarpStringType::C, PedalPosition::SHARP));
-    score->undo(new ChangeSingleHarpPedal(diagram2, HarpStringType::F, PedalPosition::SHARP));
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Harp diagram tests"), [&](Transaction& tx) {
+        EditData dd2(0);
+        dd2.dropElement = diagram2;
+        EngravingItem* e2 = s2->firstElementForNavigation(0);
+        e2->drop(tx, dd2);
+        tx.push(new ChangeSingleHarpPedal(diagram2, HarpStringType::C, PedalPosition::SHARP));
+        tx.push(new ChangeSingleHarpPedal(diagram2, HarpStringType::F, PedalPosition::SHARP));
+    });
 
     diagramText = diagram2->xmlText();
     expText = u"F<sym>csymAccidentalSharp</sym> \nC<sym>csymAccidentalSharp</sym> ";
@@ -140,12 +141,12 @@ TEST_F(Engraving_HarpDiagramTests, textdiagrams)
     HarpPedalDiagram* diagram3 = Factory::createHarpPedalDiagram(s3);
     diagram3->setIsDiagram(false);
 
-    score->startCmd(TranslatableString::untranslatable("Harp diagram tests"));
-    EditData dd3(0);
-    dd3.dropElement = diagram3;
-    EngravingItem* e3 = s3->firstElementForNavigation(0);
-    e3->drop(dd3);
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Harp diagram tests"), [&](Transaction& tx) {
+        EditData dd3(0);
+        dd3.dropElement = diagram3;
+        EngravingItem* e3 = s3->firstElementForNavigation(0);
+        e3->drop(tx, dd3);
+    });
 
     diagramText = diagram3->xmlText();
     expText = u"F<sym>csymAccidentalSharp</sym> \nC<sym>csymAccidentalSharp</sym> ";
@@ -155,13 +156,13 @@ TEST_F(Engraving_HarpDiagramTests, textdiagrams)
     HarpPedalDiagram* diagram4 = Factory::createHarpPedalDiagram(s4);
     diagram4->setIsDiagram(false);
 
-    score->startCmd(TranslatableString::untranslatable("Harp diagram tests"));
-    EditData dd4(0);
-    dd4.dropElement = diagram4;
-    EngravingItem* e4 = s4->firstElementForNavigation(0);
-    e4->drop(dd4);
-    score->undo(new ChangeSingleHarpPedal(diagram4, HarpStringType::G, PedalPosition::SHARP));
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Harp diagram tests"), [&](Transaction& tx) {
+        EditData dd4(0);
+        dd4.dropElement = diagram4;
+        EngravingItem* e4 = s4->firstElementForNavigation(0);
+        e4->drop(tx, dd4);
+        tx.push(new ChangeSingleHarpPedal(diagram4, HarpStringType::G, PedalPosition::SHARP));
+    });
 
     diagramText = diagram4->xmlText();
     expText = u"G<sym>csymAccidentalSharp</sym> \n";
@@ -180,10 +181,10 @@ TEST_F(Engraving_HarpDiagramTests, textdiagrams2)
     const String writeFile(u"textdiagram-test02.mscx");
 
     MasterScore* score = ScoreRW::readScore(initFile);
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     Measure* m2 = score->firstMeasure()->nextMeasure();
     Segment* s2 = m2->first(SegmentType::ChordRest);
-    EXPECT_TRUE(s2);
+    ASSERT_TRUE(s2);
     Part* p = score->partById(1);
 
     // check final diagram is Ab, Db
@@ -195,16 +196,17 @@ TEST_F(Engraving_HarpDiagramTests, textdiagrams2)
     HarpPedalDiagram* diagram2 = Factory::createHarpPedalDiagram(s2);
     diagram2->setIsDiagram(false);
 
-    score->startCmd(TranslatableString::untranslatable("Harp diagram tests"));
     EditData dd(0);
     dd.dropElement = diagram2;
-    EngravingItem* e = s2->firstElementForNavigation(0);
-    e->drop(dd);
-    score->undo(new ChangeHarpPedalState(diagram2,
+
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Harp diagram tests"), [&](Transaction& tx) {
+        EngravingItem* e = s2->firstElementForNavigation(0);
+        e->drop(tx, dd);
+        tx.push(new ChangeHarpPedalState(diagram2,
                                          { PedalPosition::NATURAL, PedalPosition::NATURAL, PedalPosition::NATURAL, PedalPosition::NATURAL,
                                            PedalPosition::NATURAL,
                                            PedalPosition::NATURAL, PedalPosition::NATURAL }));
-    score->endCmd();
+    });
 
     // Check last diagram has updated
     expText
@@ -213,9 +215,7 @@ TEST_F(Engraving_HarpDiagramTests, textdiagrams2)
     EXPECT_EQ(diagram1->xmlText(), expText);
 
     // Test undo
-    score->startCmd(TranslatableString::untranslatable("Harp diagram tests"));
     score->undoRedo(true, &dd);
-    score->endCmd();
 
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, writeFile, initFile));
 }
@@ -225,10 +225,10 @@ TEST_F(Engraving_HarpDiagramTests, testmap)
     const String initFile(HARPDIAGRAM_DATA_DIR + u"textdiagram02.mscx");
 
     MasterScore* score = ScoreRW::readScore(initFile);
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     Measure* m2 = score->firstMeasure()->nextMeasure();
     Segment* s2 = m2->first();
-    EXPECT_TRUE(s2);
+    ASSERT_TRUE(s2);
 
     Part* p = score->partById(1);
 

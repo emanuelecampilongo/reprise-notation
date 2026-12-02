@@ -70,7 +70,7 @@ void MCursor::createMeasures()
                 break;
             }
         }
-        measure = Factory::createMeasure(m_score->dummy()->system());
+        measure = Factory::createMeasure(m_score);
         measure->setTick(tick);
         measure->setTimesig(m_sig);
         measure->setTicks(m_sig);
@@ -178,8 +178,8 @@ void MCursor::addPart(const String& instrument)
     }
 
     part->initFromInstrTemplate(it);
-    staff->init(it, 0, 0);
     m_score->appendPart(part);
     m_score->insertStaff(staff, 0);
+    staff->init(it, 0, 0);
 }
 }

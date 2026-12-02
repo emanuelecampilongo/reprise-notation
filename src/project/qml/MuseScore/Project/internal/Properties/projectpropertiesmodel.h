@@ -29,8 +29,10 @@
 #include <qqmlintegration.h>
 
 #include "modularity/ioc.h"
-#include "iinteractive.h"
-#include "context/iglobalcontext.h"
+#include "interactive/iplatforminteractive.h"
+#include "project/iprojectsession.h"
+
+#include "types/projectmeta.h"
 
 namespace mu::project {
 class ProjectPropertiesModel : public QAbstractListModel, public QQmlParserStatus, public muse::Contextable
@@ -45,8 +47,8 @@ class ProjectPropertiesModel : public QAbstractListModel, public QQmlParserStatu
 
     QML_ELEMENT
 
-    muse::ContextInject<context::IGlobalContext> context = { this };
-    muse::ContextInject<muse::IInteractive> interactive = { this };
+    muse::GlobalInject<muse::IPlatformInteractive> platformInteractive;
+    muse::ContextInject<project::IProjectSession> context = { this };
 
 public:
     explicit ProjectPropertiesModel(QObject* parent = nullptr);

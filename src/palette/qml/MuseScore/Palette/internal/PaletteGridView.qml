@@ -40,6 +40,12 @@ StyledGridView {
     property var paletteRootIndex
     property PaletteController paletteController
     property var selectionModel: null
+    property var activeCell: null
+    property var mapDragData: null
+
+    function dragData(data) {
+        return mapDragData ? mapDragData(data) : data;
+    }
 
     property int ncells: paletteCellDelegateModel.count
     property bool empty: !ncells
@@ -143,63 +149,6 @@ StyledGridView {
         horizontalAlignment: Text.AlignLeft
     }
 
-    Rectangle {
-        id: moreButtonRect
-
-        anchors.bottom: parent.bottom
-        anchors.right: parent.right
-        implicitWidth: 64
-        width: {
-            if (paletteView.empty) {
-                return implicitWidth;
-            }
-
-            // align to the left border of some palette cell
-            var addition = (parent.width - implicitWidth) % paletteView.cellWidth - 1; // -1 allows to fit into a cell if palette grid is visible
-            if (addition < 0) {
-                addition += paletteView.cellWidth;
-            }
-
-            return implicitWidth + addition;
-        }
-
-        height: paletteView.cellHeight - (paletteView.oneRow ? 0 : 1)
-        visible: paletteView.showMoreButton
-        color: background.color
-
-        z: grid.z + 1
-
-        FlatButton {
-            id: moreButton
-
-            anchors.fill: parent
-
-            visible: paletteView.isInVisibleArea
-
-            navigation.panel: paletteView.navigationPanel
-            //! NOTE Just Up/Down navigation now
-            navigation.row: paletteView.ncells + paletteView.navigationRow
-            navigation.column: 1
-
-            onActiveFocusChanged: {
-                if (activeFocus) {
-                    paletteView.setCurrentTreeItemRequested(this);
-
-                    if (ui.keyboardModifiers() === Qt.NoModifier) {
-                        paletteView.selectionModel.clearSelection();
-                    }
-                }
-            }
-
-            //: Caption of a button to reveal more elements
-            text: qsTrc("palette", "More")
-
-            transparent: true
-            accentButton: true
-
-            onClicked: paletteView.moreButtonClicked(moreButton)
-        }
-    }
 
     PlaceholderManager {
         id: placeholder
@@ -211,126 +160,114 @@ StyledGridView {
         interval: 400
     }
 
-    PaletteGridLinesCanvas {
-        id: grid
-        z: 1
+    DropArea {
+        id: paletteDropArea
         anchors.fill: parent
-        drawGrid: parent.drawGrid && !parent.empty
-        stretchWidth: paletteView.stretchWidth
-        offsetX: parent.contentX
-        offsetY: parent.contentY
-        cellWidth: parent.cellWidth
-        cellHeight: parent.cellHeight
 
-        DropArea {
-            id: paletteDropArea
-            anchors.fill: parent
+        property var action
+        property int proposedAction: Qt.IgnoreAction
+        property bool internal: false
 
-            property var action
-            property int proposedAction: Qt.IgnoreAction
-            property bool internal: false
-
-            function onDrag(drag) {
-                if (drag.proposedAction !== proposedAction) {
-                    onEntered(drag);
-                    return;
-                }
-
-                if (drag.source.dragged) {
-                    drag.source.internalDrag = internal;
-                    drag.source.dragCopy = action === Qt.CopyAction;
-                    paletteView.state = "drag";
-                    drag.source.paletteDrag = true;
-                } else if (typeof drag.source.paletteDrag !== "undefined") { // if this is a palette and not, e.g., scoreview
-                    return;
-                }
-
-                drag.accept(action); // confirm we accept the action we determined inside onEntered
-
-                var idx = paletteView.indexAt(drag.x, drag.y);
-                if (idx === -1) {
-                    idx = paletteView.paletteModel.rowCount(paletteView.paletteRootIndex) - (internal ? 1 : 0);
-                }
-
-                if (placeholder.active && placeholder.index === idx) {
-                    return;
-                }
-
-                placeholder.makePlaceholder(idx, { decoration: ui.theme.textFieldColor, toolTip: "placeholder", accessibleText: "", cellActive: false, mimeData: {} });
+        function onDrag(drag) {
+            if (drag.proposedAction !== proposedAction) {
+                onEntered(drag);
+                return;
             }
 
-            onEntered: function(drag) {
+            if (drag.source.dragged) {
+                drag.source.internalDrag = internal;
+                drag.source.dragCopy = action === Qt.CopyAction;
+                paletteView.state = "drag";
+                drag.source.paletteDrag = true;
+            } else if (typeof drag.source.paletteDrag !== "undefined") { // if this is a palette and not, e.g., scoreview
+                return;
+            }
+
+            drag.accept(action); // confirm we accept the action we determined inside onEntered
+
+            var idx = paletteView.indexAt(drag.x, drag.y);
+            if (idx === -1) {
+                idx = paletteView.paletteModel.rowCount(paletteView.paletteRootIndex) - (internal ? 1 : 0);
+            }
+
+            if (placeholder.active && placeholder.index === idx) {
+                return;
+            }
+
+            placeholder.makePlaceholder(idx, { decoration: ui.theme.textFieldColor, toolTip: "placeholder", accessibleText: "", cellActive: false, mimeData: {} });
+        }
+
+        onEntered: function(drag) {
+            onDragOverPaletteFinished();
+
+            // first check if controller allows dropping this item here
+            const mimeData = PaletteUtils.dropEventMimeData(drag);
+            internal = (drag.source.parentModelIndex === paletteView.paletteRootIndex);
+            action = paletteView.paletteController.dropAction(mimeData, drag.proposedAction, paletteView.paletteRootIndex, internal);
+            proposedAction = drag.proposedAction;
+
+            if (action !== Qt.MoveAction) {
+                internal = false;
+            }
+
+            const accept = (action & drag.supportedActions) && (internal || !paletteView.externalDropBlocked);
+
+            if (accept) {
+                drag.accept(action);
+            } else {
+                drag.accepted = false;
+            }
+
+            // If event is accepted, process the drag in a usual way
+            if (drag.accepted) {
+                onDrag(drag);
+            }
+        }
+
+        onPositionChanged: function(drag) {
+            onDrag(drag)
+        }
+
+        function onDragOverPaletteFinished() {
+            if (placeholder.active) {
+                placeholder.removePlaceholder();
+                paletteView.state = "default";
+            }
+
+            if (drag.source && drag.source.parentModelIndex === paletteView.paletteRootIndex) {
+                drag.source.internalDrag = false;
+            }
+        }
+
+        onExited: onDragOverPaletteFinished();
+
+        onDropped: function(drop) {
+            if (!action) {
                 onDragOverPaletteFinished();
-
-                // first check if controller allows dropping this item here
-                const mimeData = PaletteUtils.dropEventMimeData(drag);
-                internal = (drag.source.parentModelIndex === paletteView.paletteRootIndex);
-                action = paletteView.paletteController.dropAction(mimeData, drag.proposedAction, paletteView.paletteRootIndex, internal);
-                proposedAction = drag.proposedAction;
-
-                if (action !== Qt.MoveAction) {
-                    internal = false;
-                }
-
-                const accept = (action & drag.supportedActions) && (internal || !paletteView.externalDropBlocked);
-
-                if (accept) {
-                    drag.accept(action);
-                } else {
-                    drag.accepted = false;
-                }
-
-                // If event is accepted, process the drag in a usual way
-                if (drag.accepted) {
-                    onDrag(drag);
-                }
+                return;
             }
 
-            onPositionChanged: function(drag) {
-                onDrag(drag)
+            const destIndex = placeholder.active ? placeholder.index : paletteView.paletteModel.rowCount(paletteView.paletteRootIndex);
+            onDragOverPaletteFinished();
+
+            // Moving cells here causes Drag.onDragFinished be not called properly.
+            // Therefore record the necessary information to move cells later.
+            const data = {
+                action: action,
+                srcParentModelIndex: drag.source.parentModelIndex,
+                srcRowIndex: drag.source.rowIndex,
+                paletteView: paletteView,
+                destIndex: destIndex,
+                mimeData: PaletteUtils.dropEventMimeData(drop)
+            };
+
+            if (typeof data.srcParentModelIndex !== "undefined") {
+                drag.source.dropData = data;
+            } else {
+                data.paletteView.insertCell(data.destIndex, data.mimeData, data.action);
             }
 
-            function onDragOverPaletteFinished() {
-                if (placeholder.active) {
-                    placeholder.removePlaceholder();
-                    paletteView.state = "default";
-                }
-
-                if (drag.source && drag.source.parentModelIndex === paletteView.paletteRootIndex) {
-                    drag.source.internalDrag = false;
-                }
-            }
-
-            onExited: onDragOverPaletteFinished();
-
-            onDropped: function(drop) {
-                if (!action) {
-                    onDragOverPaletteFinished();
-                    return;
-                }
-
-                const destIndex = placeholder.active ? placeholder.index : paletteView.paletteModel.rowCount(paletteView.paletteRootIndex);
-                onDragOverPaletteFinished();
-
-                // Moving cells here causes Drag.onDragFinished be not called properly.
-                // Therefore record the necessary information to move cells later.
-                const data = {
-                    action: action,
-                    srcParentModelIndex: drag.source.parentModelIndex,
-                    srcRowIndex: drag.source.rowIndex,
-                    paletteView: paletteView,
-                    destIndex: destIndex,
-                    mimeData: PaletteUtils.dropEventMimeData(drop)
-                };
-
-                if (typeof data.srcParentModelIndex !== "undefined") {
-                    drag.source.dropData = data;
-                } else {
-                    data.paletteView.insertCell(data.destIndex, data.mimeData, data.action);
-                }
-
-                drop.accept(action);
-            }
+            drop.accept(action);
         }
     }
 
@@ -532,7 +469,8 @@ StyledGridView {
             property bool internalDrag: false
             property bool dragCopy: false
 
-            isSelected: (paletteView.selectionModel && paletteView.selectionModel.hasSelection) ? paletteView.isSelected(modelIndex) : false // hasSelection is to trigger property bindings if selection changes, see https://doc.qt.io/qt-5/qml-qtqml-models-itemselectionmodel.html#hasSelection-prop
+            isSelected: paletteView.activeCell === modelIndex
+                        || ((paletteView.selectionModel && paletteView.selectionModel.hasSelection) ? paletteView.isSelected(modelIndex) : false)
 
             width: paletteView.cellWidth
             height: paletteView.cellHeight
@@ -574,7 +512,7 @@ StyledGridView {
             property bool dragActive: mouseArea.drag.active
             onDragActiveChanged: {
                 if (!ui.isSystemDragSupported) {
-                    draggedIcon.Drag.mimeData = model.mimeData
+                    draggedIcon.Drag.mimeData = paletteView.dragData(model.mimeData)
                     draggedIcon.Drag.active = dragActive
                 } else {
                     Qt.callLater(paletteCell.updateDragActive)
@@ -608,8 +546,8 @@ StyledGridView {
             }
 
             Drag.dragType: ui.isSystemDragSupported ? Drag.Automatic : Drag.Internal
-            Drag.supportedActions: Qt.CopyAction | (model.editable ? Qt.MoveAction : 0)
-            Drag.mimeData: Drag.active ? model.mimeData : {}
+            Drag.supportedActions: paletteView.mapDragData ? Qt.MoveAction : Qt.CopyAction | (model.editable ? Qt.MoveAction : 0)
+            Drag.mimeData: Drag.active ? paletteView.dragData(model.mimeData) : {}
             CppDrag.active: Drag.active
             CppDrag.mimeData: Drag.mimeData
 
@@ -683,7 +621,7 @@ StyledGridView {
 
             function endDrag() {
                 draggedIcon.visible = false
-                draggedIcon.parent = grid
+                draggedIcon.parent = paletteView
                 draggedIcon.x = 0
                 draggedIcon.y = 0
             }
@@ -701,4 +639,71 @@ StyledGridView {
             */
         } // end ListItemBlank
     } // end DelegateModel
+
+    PaletteGridLinesCanvas {
+        id: grid
+        anchors.fill: parent
+        drawGrid: parent.drawGrid && !parent.empty
+        stretchWidth: paletteView.stretchWidth
+        offsetX: parent.contentX
+        offsetY: parent.contentY
+        cellWidth: parent.cellWidth
+        cellHeight: parent.cellHeight
+    }
+
+    Rectangle {
+        id: moreButtonRect
+
+        anchors.bottom: parent.bottom
+        anchors.right: parent.right
+        implicitWidth: 64
+        width: {
+            if (paletteView.empty) {
+                return implicitWidth;
+            }
+
+            // align to the left border of some palette cell
+            var addition = (parent.width - implicitWidth) % paletteView.cellWidth - 1; // -1 allows to fit into a cell if palette grid is visible
+            if (addition < 0) {
+                addition += paletteView.cellWidth;
+            }
+
+            return implicitWidth + addition;
+        }
+
+        height: paletteView.cellHeight - (paletteView.oneRow ? 0 : 1)
+        visible: paletteView.showMoreButton
+        color: background.color
+
+        FlatButton {
+            id: moreButton
+
+            anchors.fill: parent
+
+            visible: paletteView.isInVisibleArea
+
+            navigation.panel: paletteView.navigationPanel
+            //! NOTE Just Up/Down navigation now
+            navigation.row: paletteView.ncells + paletteView.navigationRow
+            navigation.column: 1
+
+            onActiveFocusChanged: {
+                if (activeFocus) {
+                    paletteView.setCurrentTreeItemRequested(this);
+
+                    if (ui.keyboardModifiers() === Qt.NoModifier) {
+                        paletteView.selectionModel.clearSelection();
+                    }
+                }
+            }
+
+            //: Caption of a button to reveal more elements
+            text: qsTrc("palette", "More")
+
+            transparent: true
+            accentButton: true
+
+            onClicked: paletteView.moreButtonClicked(moreButton)
+        }
+    }
 }

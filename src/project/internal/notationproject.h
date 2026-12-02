@@ -19,6 +19,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #pragma once
 
 #include "../inotationproject.h"
@@ -39,7 +40,7 @@
 #include "iprojectmigrator.h"
 
 #include "global/iglobalconfiguration.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 
 namespace mu::engraving {
 class MscReader;
@@ -57,11 +58,11 @@ class NotationProject : public INotationProject, public muse::Contextable, publi
     muse::GlobalInject<IProjectConfiguration> configuration;
     muse::GlobalInject<muse::IGlobalConfiguration> globalConfiguration;
     muse::GlobalInject<notation::INotationConfiguration> notationConfiguration;
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
-    muse::ContextInject<INotationReadersRegister> readers = { this };
-    muse::ContextInject<INotationWritersRegister> writers = { this };
+    muse::GlobalInject<INotationReadersRegister> readers;
+    muse::GlobalInject<INotationWritersRegister> writers;
+    muse::GlobalInject<engraving::rendering::IScoreRenderer> renderer;
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
     muse::ContextInject<IProjectMigrator> migrator = { this };
-    muse::ContextInject<engraving::rendering::IScoreRenderer> renderer = { this };
 
 public:
     NotationProject(const muse::modularity::ContextPtr& iocCtx)
@@ -94,7 +95,8 @@ public:
 
     void markAsUnsaved() override;
 
-    muse::ValNt<bool> needSave() const override;
+    bool isNeedSave() const override;
+    muse::async::Notification needSaveChanged() const override;
     muse::Ret canSave() const override;
 
     bool needAutoSave() const override;
@@ -147,13 +149,13 @@ private:
     muse::async::Notification m_pathChanged;
     muse::async::Notification m_displayNameChanged;
 
-    muse::async::Notification m_needSaveNotification;
+    muse::async::Notification m_needSaveChanged;
 
     muse::async::Channel<muse::io::path_t, SaveMode> m_saved;
 
     bool m_isNewlyCreated = false; /// true if the file has never been saved yet
     bool m_isImported = false;
-    bool m_needSave = false;
+    bool m_isNeedSave = false;
     bool m_needAutoSave = false;
     bool m_hasNonUndoStackChanges = false;
 };

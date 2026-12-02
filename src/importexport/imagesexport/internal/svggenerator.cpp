@@ -128,6 +128,9 @@ static void translate_dashPattern(QVector<qreal> pattern, const qreal& width, QS
 
     // Note that SVG operates in absolute lengths, whereas Qt uses a length/width ratio.
     foreach (qreal entry, pattern) {
+        if (entry < 0) {
+            entry = -entry;
+        }
         *pattern_string += QString::fromLatin1("%1,").arg(entry * width);
     }
 
@@ -152,7 +155,7 @@ static QString getClass(const mu::engraving::EngravingItem* e)
 
 class SvgPaintEnginePrivate
 {
-    muse::Inject<muse::IApplication> application = { nullptr };
+    muse::GlobalInject<muse::IApplication> application;
 
 public:
     SvgPaintEnginePrivate()
@@ -274,6 +277,7 @@ protected:
 #define SVG_MOVE     'M'
 #define SVG_LINE     'L'
 #define SVG_CURVE    'C'
+#define SVG_CLOSE    'Z'
 
 #define SVG_CLASS    " class=\""
 
@@ -337,19 +341,18 @@ public:
         d_ptr = new SvgPaintEnginePrivate;
     }
 
-    bool begin(QPaintDevice* device);
-    bool end();
+    bool begin(QPaintDevice* device) override;
+    bool end() override;
 
-    void updateState(const QPaintEngineState& state);
+    void updateState(const QPaintEngineState& state) override;
     void popGroup();
 
-    void drawPath(const QPainterPath& path);
-    void drawPixmap(const QRectF& r, const QPixmap& pm, const QRectF& sr);
-    void drawPolygon(const QPoint* points, int pointCount, PolygonDrawMode mode) { QPaintEngine::drawPolygon(points, pointCount, mode); }
-    void drawPolygon(const QPointF* points, int pointCount, PolygonDrawMode mode);
-    void drawImage(const QRectF& r, const QImage& pm, const QRectF& sr, Qt::ImageConversionFlags flags = Qt::AutoColor);
+    void drawPath(const QPainterPath& path) override;
+    void drawPixmap(const QRectF& r, const QPixmap& pm, const QRectF& sr) override;
+    void drawPolygon(const QPointF* points, int pointCount, PolygonDrawMode mode) override;
+    void drawImage(const QRectF& r, const QImage& pm, const QRectF& sr, Qt::ImageConversionFlags flags = Qt::AutoColor) override;
 
-    QPaintEngine::Type type() const { return QPaintEngine::SVG; }
+    QPaintEngine::Type type() const override { return QPaintEngine::SVG; }
 
     QSize size() const { return d_func()->size; }
     void setSize(const QSize& size)
@@ -1256,17 +1259,26 @@ void SvgPaintEngine::drawPathData(const QPainterPath& p)
 {
     // Path data
     stream() << SVG_D;
+    int subpathStart = 0;
     for (int i = 0; i < p.elementCount(); ++i) {
         const QPainterPath::Element& e = p.elementAt(i);
         qreal x = e.x + _dx;
         qreal y = e.y + _dy;
         switch (e.type) {
         case QPainterPath::MoveToElement:
+            subpathStart = i;
             stream() << SVG_MOVE << x << SVG_COMMA << y;
             break;
-        case QPainterPath::LineToElement:
-            stream() << SVG_LINE << x << SVG_COMMA << y;
+        case QPainterPath::LineToElement: {
+            // closeSubpath() is stored as a line back to the start point; write it as Z so the corner is joined
+            const bool endsSubpath = i == p.elementCount() - 1 || p.elementAt(i + 1).isMoveTo();
+            if (endsSubpath && i - subpathStart > 1 && QPointF(e) == QPointF(p.elementAt(subpathStart))) {
+                stream() << SVG_CLOSE;
+            } else {
+                stream() << SVG_LINE << x << SVG_COMMA << y;
+            }
             break;
+        }
         case QPainterPath::CurveToElement:
             stream() << SVG_CURVE << x << SVG_COMMA << y;
             ++i;

@@ -59,15 +59,15 @@ void GuitarBendLayout::updateSegmentsAndLayout(SLine* item, LayoutContext& ctx, 
     unsigned int segmentsNeeded = system1 == system2 ? 1 : 2;
     size_t segmentCount = item->spannerSegments().size();
     if (segmentCount != segmentsNeeded) {
-        item->fixupSegments(segmentsNeeded, [item](System* parent) { return item->createLineSegment(parent); });
+        item->fixupSegments(segmentsNeeded, [item]() { return item->createLineSegment(); });
     }
 
-    item->frontSegment()->setSystem(system1);
+    item->frontSegment()->moveToSystem(system1);
     if (segmentsNeeded == 1) {
         item->frontSegment()->setSpannerSegmentType(SpannerSegmentType::SINGLE);
     } else {
         item->frontSegment()->setSpannerSegmentType(SpannerSegmentType::BEGIN);
-        item->backSegment()->setSystem(system2);
+        item->backSegment()->moveToSystem(system2);
         item->backSegment()->setSpannerSegmentType(SpannerSegmentType::END);
     }
 
@@ -314,7 +314,7 @@ void GuitarBendLayout::avoidBadStaffLineIntersection(GuitarBendSegment* item, Po
 
     bool isInsideStaff = closestStaffLineY >= 0 && closestStaffLineY <= 4 * spatium;
     if (isInsideStaff && item->autoplace()) {
-        const double minLineDist = 0.5 * item->style().styleMM(Sid::staffLineWidth) + 0.15 * spatium;
+        const double minLineDist = 0.5 * item->style().styleAbsolute(Sid::staffLineWidth) + 0.15 * spatium;
         double pointLineDist = point.y() - closestStaffLineY;
         if (std::abs(pointLineDist) < minLineDist) {
             point.setY(closestStaffLineY + upSign * minLineDist);
@@ -478,8 +478,8 @@ void GuitarBendLayout::layoutBendTabStaff(GuitarBendSegment* item, LayoutContext
     const MStyle& style = item->style();
     const double verticalPad = 0.25 * spatium;
     const double distAboveTab = style.styleD(Sid::guitarBendHeightAboveTABStaff) * spatium * item->staff()->lineDistance(item->tick());
-    const double arrowWidth = style.styleMM(Sid::guitarBendArrowWidth);
-    const double arrowHeight = style.styleMM(Sid::guitarBendArrowHeight);
+    const double arrowWidth = style.styleAbsolute(Sid::guitarBendArrowWidth);
+    const double arrowHeight = style.styleAbsolute(Sid::guitarBendArrowHeight);
     const double lineWidth = item->lineWidth();
 
     PointF startPos = PointF(0.0, 0.0);
@@ -554,7 +554,6 @@ void GuitarBendLayout::layoutBendTabStaff(GuitarBendSegment* item, LayoutContext
     item->mutldata()->setArrow(arrow);
 
     GuitarBendText* guitarBendText = item->bendText();
-    guitarBendText->setParent(item);
     guitarBendText->setXmlText(bend->ldata()->bendDigit());
     TextLayout::layoutBaseTextBase(toTextBase(guitarBendText), ctx);
     double verticalTextPad = 0.2 * spatium;
@@ -646,7 +645,7 @@ PointF GuitarBendLayout::computeEndPos(GuitarBendSegment* item, Note* endNote, d
     PointF endNotePos = endNote->pos() + endChord->pos() + endChord->segment()->pos() + endChord->measure()->pos();
 
     const MStyle& style = item->style();
-    const double partialBendHeight = style.styleMM(Sid::guitarBendPartialBendHeight);
+    const double partialBendHeight = style.styleAbsolute(Sid::guitarBendPartialBendHeight);
     const double spatium = item->spatium();
     System* system = item->system();
 

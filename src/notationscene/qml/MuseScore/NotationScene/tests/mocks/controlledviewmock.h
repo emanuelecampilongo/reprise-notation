@@ -49,10 +49,11 @@ public:
     MOCK_METHOD(muse::RectF, fromLogical, (const muse::RectF&), (const, override));
 
     MOCK_METHOD(bool, isNoteEnterMode, (), (const, override));
-    MOCK_METHOD(bool, usesRepriseEditing, (), (const, override));
 
     MOCK_METHOD(void, showContextMenu, (const ElementType&, const QPointF&), (override));
     MOCK_METHOD(void, hideContextMenu, (), (override));
+
+    MOCK_METHOD(void, showSearch, (), (override));
 
     MOCK_METHOD(void, showElementPopup, (const ElementType&), (override));
     MOCK_METHOD(void, hideElementPopup, (const ElementType&), (override));
@@ -65,5 +66,7 @@ public:
     MOCK_METHOD(INotationPlaybackPtr, notationPlayback, (), (const, override));
 
     MOCK_METHOD(QQuickItem*, asItem, (), (override));
+
+    MOCK_METHOD(void, scheduleRedraw, (const muse::RectF&), (override));
 };
 }

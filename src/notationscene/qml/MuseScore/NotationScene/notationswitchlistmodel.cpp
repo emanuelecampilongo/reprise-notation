@@ -23,6 +23,14 @@
 #include "notationswitchlistmodel.h"
 
 #include "log.h"
+#include "translation.h"
+
+#include "notation/iexcerptnotation.h" // IWYU pragma: keep
+#include "notation/imasternotation.h"
+#include "notation/inotation.h"
+
+#include "project/inotationproject.h"
+#include "project/projectcommands.h"
 
 using namespace mu::notation;
 using namespace mu::project;
@@ -38,7 +46,7 @@ void NotationSwitchListModel::load()
     TRACEFUNC;
 
     onCurrentProjectChanged();
-    context()->currentProjectChanged().onNotify(m_notationChangedReceiver.get(), [this]() {
+    context()->projectChanged().onNotify(m_notationChangedReceiver.get(), [this]() {
         onCurrentProjectChanged();
     });
 
@@ -54,7 +62,7 @@ void NotationSwitchListModel::onCurrentProjectChanged()
 
     loadNotations();
 
-    INotationProjectPtr project = context()->currentProject();
+    INotationProjectPtr project = context()->project();
     if (!project) {
         return;
     }
@@ -155,13 +163,13 @@ void NotationSwitchListModel::listenExcerptNotationTitleChanged(IExcerptNotation
 
 void NotationSwitchListModel::listenProjectSavingStatusChanged()
 {
-    INotationProjectPtr currentProject = context()->currentProject();
+    INotationProjectPtr currentProject = context()->project();
     if (!currentProject) {
         return;
     }
 
-    currentProject->needSave().notification.onNotify(this, [this]() {
-        INotationProjectPtr project = context()->currentProject();
+    currentProject->needSaveChanged().onNotify(this, [this]() {
+        INotationProjectPtr project = context()->project();
         if (!project) {
             return;
         }
@@ -172,7 +180,7 @@ void NotationSwitchListModel::listenProjectSavingStatusChanged()
     });
 
     currentProject->displayNameChanged().onNotify(this, [this]() {
-        INotationProjectPtr project = context()->currentProject();
+        INotationProjectPtr project = context()->project();
         if (!project) {
             return;
         }
@@ -190,7 +198,7 @@ INotationPtr NotationSwitchListModel::currentNotation() const
 
 IMasterNotationPtr NotationSwitchListModel::currentMasterNotation() const
 {
-    return context()->currentMasterNotation();
+    return context()->masterNotation();
 }
 
 QVariant NotationSwitchListModel::data(const QModelIndex& index, int role) const
@@ -204,11 +212,11 @@ QVariant NotationSwitchListModel::data(const QModelIndex& index, int role) const
     switch (role) {
     case RoleTitle: return QVariant::fromValue(notation->name());
     case RoleNeedSave: {
-        bool needSave = context()->currentProject()->needSave().val && isMasterNotation(notation);
+        bool needSave = context()->project()->isNeedSave() && isMasterNotation(notation);
         return QVariant::fromValue(needSave);
     }
     case RoleIsCloud: {
-        bool isCloud = context()->currentProject()->isCloudProject() && isMasterNotation(notation);
+        bool isCloud = context()->project()->isCloudProject() && isMasterNotation(notation);
         return QVariant::fromValue(isCloud);
     }
     }
@@ -250,7 +258,7 @@ void NotationSwitchListModel::closeNotation(int index)
     INotationPtr notation = m_notations[index];
 
     if (isMasterNotation(notation)) {
-        dispatcher()->dispatch("file-close");
+        commandDispatcher()->dispatch(PROJECT_CLOSE_COMMAND);
     } else {
         if (notation == currentNotation()) {
             // Set new current notation
@@ -281,7 +289,7 @@ void NotationSwitchListModel::closeOtherNotations(int index)
 
 void NotationSwitchListModel::closeAllNotations()
 {
-    dispatcher()->dispatch("file-close");
+    commandDispatcher()->dispatch(PROJECT_CLOSE_COMMAND);
 }
 
 QVariantList NotationSwitchListModel::contextMenuItems(int index) const

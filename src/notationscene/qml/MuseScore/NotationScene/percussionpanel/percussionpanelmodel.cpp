@@ -31,9 +31,21 @@
 
 #include "ui/view/iconcodes.h"
 
+#include "engraving/iengravingconfiguration.h" // IWYU pragma: keep
 #include "engraving/dom/factory.h"
 #include "engraving/dom/utils.h"
-#include "engraving/editing/undo.h"
+
+#include "notation/inotation.h"
+#include "notation/inotationelements.h" // IWYU pragma: keep
+#include "notation/inotationinteraction.h"
+#include "notation/inotationnoteinput.h"
+#include "notation/inotationparts.h" // IWYU pragma: keep
+
+#include "project/inotationproject.h" // IWYU pragma: keep
+#include "project/iprojectaudiosettings.h"
+
+#include "notationscene/notationcommands.h"
+#include "palette/palettecommands.h"
 
 static const QString PAD_NAMES_CODE("percussion-pad-names");
 static const QString NOTATION_PREVIEW_CODE("percussion-notation-preview");
@@ -42,9 +54,10 @@ static const QString EDIT_LAYOUT_CODE("percussion-edit-layout");
 static const QString RESET_LAYOUT_CODE("percussion-reset-layout");
 
 using namespace muse;
-using namespace muse::actions;
 using namespace muse::ui;
+using namespace muse::rcommand;
 using namespace mu::notation;
+using namespace mu::palette;
 
 static const std::unordered_map<PercussionPanelPadModel::PadAction, NoteAddingMode> WRITE_ACTION_MAP = {
     { PercussionPanelPadModel::PadAction::TRIGGER_STANDARD, NoteAddingMode::NextChord },
@@ -179,7 +192,7 @@ void PercussionPanelModel::init()
 
     onCurrentNotationChanged();
 
-    globalContext()->currentNotationChanged().onNotify(this, [this] {
+    projectSession()->currentNotationChanged().onNotify(this, [this] {
         onCurrentNotationChanged();
     });
 }
@@ -316,7 +329,7 @@ void PercussionPanelModel::finishEditing(bool discardChanges)
 
 void PercussionPanelModel::customizeKit()
 {
-    dispatcher()->dispatch("customize-kit");
+    commandDispatcher()->dispatch(OPEN_CUSTOMIZE_KIT_COMMAND);
 }
 
 void PercussionPanelModel::onCurrentNotationChanged()
@@ -517,11 +530,12 @@ void PercussionPanelModel::writePitch(int pitch, const NoteAddingMode& addingMod
 
     interaction()->noteInput()->startNoteInput(notationConfiguration()->defaultNoteInputMethod(), /*focusNotation*/ false);
 
-    NoteInputParams params;
-    params.drumPitch = pitch;
+    muse::rcommand::Params params = {
+        { "pitch", muse::Val(pitch) },
+        EnumContract<NoteAddingMode>::param(addingMode)
+    };
 
-    const ActionData args = ActionData::make_arg2<NoteInputParams, NoteAddingMode>(params, addingMode);
-    dispatcher()->dispatch("note-action", args);
+    commandDispatcher()->dispatch(ADD_DRUM_NOTE_COMMAND, params);
 }
 
 void PercussionPanelModel::playPitch(int pitch)
@@ -533,7 +547,7 @@ void PercussionPanelModel::playPitch(int pitch)
     const NoteInputState& inputState = interaction()->noteInput()->state();
     std::shared_ptr<Chord> chord = PercussionUtilities(iocContext()).getDrumNoteForPreview(m_padListModel->drumset(), pitch);
 
-    chord->setParent(inputState.segment());
+    chord->setOwnershipParent(inputState.segment());
     chord->setTrack(inputState.track());
 
     playbackController()->playElements({ chord.get() });
@@ -554,7 +568,8 @@ void PercussionPanelModel::resetLayout()
     }
 
     const muse::audio::AudioResourceMeta& resourceMeta = audioSettings()->trackInputParams(currentTrackId()).resourceMeta;
-    const bool isMuseSamplerDrumset = resourceMeta.type == muse::audio::AudioResourceType::MuseSamplerSoundPack;
+    const bool isMuseSamplerDrumset = muse::audio::isResourceType(resourceMeta,
+                                                                  muse::audio::AudioResourceType::MuseSamplerSoundPack);
 
     Drumset defaultDrumset = isMuseSamplerDrumset ? museSamplerDefaultDrumset() : standardDefaultDrumset();
 
@@ -594,7 +609,7 @@ Drumset PercussionPanelModel::museSamplerDefaultDrumset() const
 
     const muse::audio::AudioResourceMeta& resourceMeta = audioSettings()->trackInputParams(currentTrackId()).resourceMeta;
 
-    const int instrumentId = resourceMeta.attributeVal(u"museUID").toInt();
+    const int instrumentId = muse::audio::intAttribute(resourceMeta, u"museUID");
 
     const muse::ByteArray drumMapping = museSampler()->drumMapping(instrumentId);
     IF_ASSERT_FAILED(!drumMapping.empty()) {
@@ -686,12 +701,12 @@ std::pair<mu::engraving::Instrument*, mu::engraving::Part*> PercussionPanelModel
 
 const mu::project::IProjectAudioSettingsPtr PercussionPanelModel::audioSettings() const
 {
-    return globalContext()->currentProject() ? globalContext()->currentProject()->audioSettings() : nullptr;
+    return projectSession()->project() ? projectSession()->project()->audioSettings() : nullptr;
 }
 
 const INotationPtr PercussionPanelModel::notation() const
 {
-    return globalContext()->currentNotation();
+    return projectSession()->currentNotation();
 }
 
 const INotationInteractionPtr PercussionPanelModel::interaction() const

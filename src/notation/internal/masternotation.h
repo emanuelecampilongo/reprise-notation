@@ -29,6 +29,7 @@
 #include "../imasternotation.h"
 
 namespace mu::engraving {
+class Excerpt;
 class MasterScore;
 }
 
@@ -47,7 +48,7 @@ public:
     muse::Ret setupNewScore(engraving::MasterScore* score, const ScoreCreateOptions& options) override;
     void applyOptions(engraving::MasterScore* score, const ScoreCreateOptions& options, bool createdFromTemplate = false) override;
     engraving::MasterScore* masterScore() const override;
-    void setMasterScore(engraving::MasterScore* masterScore) override;
+    void setMasterScore(engraving::MasterScore* masterScore, bool disablePlayback = false) override;
 
     INotationPtr notation() override;
     int mscVersion() const override;
@@ -60,7 +61,7 @@ public:
 
     void initExcerpts(const ExcerptNotationList& excerpts) override;
     void setExcerpts(const ExcerptNotationList& excerpts) override;
-    void resetExcerpt(IExcerptNotationPtr excerptNotation) override;
+    void resetExcerpt(IExcerptNotationPtr& excerptNotation) override;
     void sortExcerpts(ExcerptNotationList& excerpts) override;
 
     void setExcerptIsOpen(const INotationPtr excerptNotation, bool open) override;
@@ -72,11 +73,13 @@ public:
     INotationPlaybackPtr playback() const override;
     void initNotationSoloMuteState(const INotationPtr notation) override;
 
+    INotationAutomationPtr automation() const override;
+
 private:
     friend class project::NotationProject;
     explicit MasterNotation(project::INotationProject* project, const muse::modularity::ContextPtr& iocCtx);
 
-    void initAfterSettingScore(const engraving::MasterScore* score);
+    void initAfterSettingScore(const engraving::MasterScore* score, bool disablePlayback = false);
 
     void initExcerptNotations(const std::vector<engraving::Excerpt*>& excerpts);
     void addExcerptsToMasterScore(const std::vector<engraving::Excerpt*>& excerpts);
@@ -98,6 +101,7 @@ private:
     ExcerptNotationList m_excerpts;
     muse::async::Notification m_excerptsChanged;
     INotationPlaybackPtr m_notationPlayback = nullptr;
+    INotationAutomationPtr m_notationAutomation = nullptr;
     muse::async::Notification m_hasPartsChanged;
 
     mutable ExcerptNotationList m_potentialExcerpts;

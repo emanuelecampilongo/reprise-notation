@@ -20,8 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef MU_ENGRAVING_KEYSIG_H
-#define MU_ENGRAVING_KEYSIG_H
+#pragma once
 
 #include "key.h"
 #include "engravingitem.h"
@@ -29,6 +28,7 @@
 namespace mu::engraving {
 class Factory;
 class Segment;
+class Transaction;
 
 class KeySig final : public EngravingItem
 {
@@ -40,17 +40,18 @@ class KeySig final : public EngravingItem
 public:
 
     KeySig* clone() const override { return new KeySig(*this); }
+    void setOwnershipParent(DummyParentOr<Segment> parent) { EngravingItem::setOwnershipParent(parent); }
 
     bool acceptDrop(EditData&) const override;
-    EngravingItem* drop(EditData&) override;
+    EngravingItem* drop(Transaction& tx, EditData&) override;
 
     double mag() const override;
 
     void setKey(Key concertKey, Key transposedKey);
     void setKey(Key concertKey);
 
-    Segment* segment() const { return (Segment*)explicitParent(); }
-    Measure* measure() const { return explicitParent() ? (Measure*)explicitParent()->explicitParent() : nullptr; }
+    Segment* segment() const { return (Segment*)ownershipParent(); }
+    Measure* measure() const { return ownershipParent() ? (Measure*)ownershipParent()->ownershipParent() : nullptr; }
 
     Key key() const { return m_sig.key(); }
     Key concertKey() const { return m_sig.concertKey(); }
@@ -71,6 +72,13 @@ public:
     KeyMode mode() const { return m_sig.mode(); }
     void setMode(KeyMode v) { m_sig.setMode(v); }
 
+    JianpuNumbering jianpuNumbering() const { return m_sig.jianpuNumbering(); }
+    void setJianpuNumbering(JianpuNumbering v) { m_sig.setJianpuNumbering(v); }
+    Key jianpuTonicKey() const { return m_sig.jianpuTonicKey(); }
+    void setJianpuTonicKey(Key v) { m_sig.setJianpuTonicKey(v); }
+    KeyMode jianpuTonicMode() const { return m_sig.jianpuTonicMode(); }
+    void setJianpuTonicMode(KeyMode v) { m_sig.setJianpuTonicMode(v); }
+
     PointF staffOffset() const override;
 
     bool hideNaturals() const { return m_hideNaturals; }
@@ -81,6 +89,8 @@ public:
 
     PropertyValue getProperty(Pid propertyId) const override;
     bool setProperty(Pid propertyId, const PropertyValue&) override;
+    using EngravingItem::undoChangeProperty;
+    void undoChangeProperty(Pid id, const PropertyValue& v, PropertyFlags ps) override;
     PropertyValue propertyDefault(Pid id) const override;
     EngravingObject* propertyDelegate(Pid) const override;
 
@@ -93,13 +103,14 @@ public:
 
     struct LayoutData : public EngravingItem::LayoutData {
         std::vector<KeySym> keySymbols;
+        String jianpuLabel;    // Jianpu key label (e.g. "1=C"); drawn instead of keySymbols when non-empty
     };
     DECLARE_LAYOUTDATA_METHODS(KeySig)
 
 private:
     friend class Factory;
 
-    KeySig(Segment* = 0);
+    KeySig(DummyParentOr<Segment>);
     KeySig(const KeySig&);
 
     void addLayout(SymId sym, int line);
@@ -108,5 +119,4 @@ private:
     bool m_hideNaturals;       // used in layout to override score style (needed for the Continuous panel)
     KeySigEvent m_sig;
 };
-} // namespace mu::engraving
-#endif
+}

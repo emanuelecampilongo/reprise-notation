@@ -38,7 +38,7 @@ class PickScrapeSegment final : public TextLineBaseSegment
     DECLARE_CLASSOF(ElementType::PICK_SCRAPE_SEGMENT)
 
 public:
-    PickScrapeSegment(PickScrape* sp, System* parent);
+    PickScrapeSegment(PickScrape* sp);
 
     PickScrapeSegment* clone() const override { return new PickScrapeSegment(*this); }
 
@@ -57,14 +57,20 @@ class PickScrape final : public ChordTextLineBase
     DECLARE_CLASSOF(ElementType::PICK_SCRAPE)
 
 public:
-    PickScrape(EngravingItem* parent);
+    PickScrape(DummyParent* parent);
 
     PickScrape* clone() const override { return new PickScrape(*this); }
+    void setOwnershipParent(EngravingObject*) = delete;
 
-    LineSegment* createLineSegment(System* parent) override;
+    Anchor anchor() const override { return Anchor::SEGMENT; }
+
+    LineSegment* createLineSegment() override;
 
     PropertyValue propertyDefault(Pid propertyId) const override;
     Sid getPropertyStyle(Pid) const override;
+
+protected:
+    Sid defaultPosSid() const override;
 };
 } // namespace mu::engraving
 #endif

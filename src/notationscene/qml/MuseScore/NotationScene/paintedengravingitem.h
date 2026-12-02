@@ -22,7 +22,6 @@
 
 #pragma once
 
-#include <QColor>
 #include <QQuickPaintedItem>
 #include <qqmlintegration.h>
 
@@ -32,7 +31,7 @@
 #include "engraving/dom/engravingitem.h"
 
 namespace mu::notation {
-class PaintedEngravingItem : public QQuickPaintedItem, public muse::Contextable
+class PaintedEngravingItem : public QQuickPaintedItem
 {
     Q_OBJECT
 
@@ -40,12 +39,11 @@ class PaintedEngravingItem : public QQuickPaintedItem, public muse::Contextable
     Q_PROPERTY(int numStaffLines READ numStaffLines WRITE setNumStaffLines NOTIFY numStaffLinesChanged)
 
     Q_PROPERTY(double spatium READ spatium WRITE setSpatium NOTIFY spatiumChanged)
-    Q_PROPERTY(QColor previewColor READ previewColor WRITE setPreviewColor NOTIFY previewColorChanged)
 
     QML_ELEMENT
 
     muse::GlobalInject<engraving::IEngravingConfiguration> configuration;
-    muse::ContextInject<engraving::rendering::ISingleRenderer> renderer = { this };
+    muse::GlobalInject<engraving::rendering::ISingleRenderer> renderer;
 
 public:
     explicit PaintedEngravingItem(QQuickItem* parent = nullptr);
@@ -59,16 +57,12 @@ public:
     double spatium() const;
     void setSpatium(double spatium);
 
-    QColor previewColor() const { return m_previewColor; }
-    void setPreviewColor(const QColor& color);
-
     void paint(QPainter* painter) override;
 
 signals:
     void engravingItemVariantChanged();
     void numStaffLinesChanged();
     void spatiumChanged();
-    void previewColorChanged();
 
 private:
     void paintNotationPreview(muse::draw::Painter& painter) const;
@@ -77,6 +71,5 @@ private:
     int m_numStaffLines = 0;
 
     double m_spatium = 1.0;
-    QColor m_previewColor;
 };
 }

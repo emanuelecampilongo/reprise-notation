@@ -29,8 +29,11 @@
 #include "async/channel.h"
 #include "types/retval.h"
 #include "io/path.h"
-#include "notationtypes.h"
 #include "global/globaltypes.h"
+
+#include "types/noteinputtypes.h"
+#include "types/zoomtype.h"
+#include "types/automationlane.h"
 
 namespace mu::notation {
 class INotationConfiguration : MODULE_GLOBAL_INTERFACE
@@ -41,6 +44,9 @@ public:
     virtual ~INotationConfiguration() = default;
 
     virtual QColor notationColor() const = 0;
+    virtual void setNotationColor(const QColor& color) = 0;
+    virtual muse::async::Notification notationColorChanged() const = 0;
+    virtual void resetNotationColor() = 0;
 
     virtual QColor backgroundColor() const = 0;
     virtual void setBackgroundColor(const QColor& color) = 0;
@@ -91,6 +97,8 @@ public:
 
     virtual bool thinNoteInputCursor() const = 0;
 
+    virtual bool enableJianpu() const = 0;
+
     virtual QColor selectionColor(engraving::voice_idx_t voiceIndex = 0) const = 0;
     virtual QColor highlightSelectionColor(engraving::voice_idx_t voiceIndex = 0) const = 0;
 
@@ -115,8 +123,9 @@ public:
 
     virtual QList<int> possibleZoomPercentageList() const = 0;
 
-    virtual qreal scalingFromZoomPercentage(int zoomPercentage) const = 0;
-    virtual int zoomPercentageFromScaling(qreal scaling) const = 0;
+    virtual AutomationLane currentAutomationLane() const = 0;
+    virtual void setCurrentAutomationLane(AutomationLane lane) = 0;
+    virtual muse::async::Notification currentAutomationLaneChanged() const = 0;
 
     virtual int mouseZoomPrecision() const = 0;
     virtual void setMouseZoomPrecision(int precision) = 0;
@@ -144,6 +153,11 @@ public:
     virtual bool addAccidentalDotsArticulationsToNextNoteEntered() const = 0;
     virtual void setAddAccidentalDotsArticulationsToNextNoteEntered(bool value) = 0;
     virtual muse::async::Notification addAccidentalDotsArticulationsToNextNoteEnteredChanged() const = 0;
+
+    // what the tuplet commands (duplet to nonuplet) use the selected duration as (see TupletOptions::selectedDurationAs)
+    virtual engraving::TupletSelectedDuration tupletCommandsSelectedDurationAs() const = 0;
+    virtual void setTupletCommandsSelectedDurationAs(engraving::TupletSelectedDuration selectedDurationAs) = 0;
+    virtual muse::async::Notification tupletCommandsSelectedDurationAsChanged() const = 0;
 
     virtual muse::io::path_t userMusicFontsPath() const = 0;
     virtual void setUserMusicFontsPath(const muse::io::path_t& path) = 0;
@@ -183,9 +197,7 @@ public:
 
     virtual bool isCountInEnabled() const = 0;
     virtual void setIsCountInEnabled(bool enabled) = 0;
-
-    virtual double guiScaling() const = 0;
-    virtual double notationScaling() const = 0;
+    virtual muse::async::Notification isCountInEnabledChanged() const = 0;
 
     virtual muse::ValCh<muse::Orientation> canvasOrientation() const = 0;
     virtual void setCanvasOrientation(muse::Orientation orientation) = 0;

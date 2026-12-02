@@ -31,129 +31,122 @@ import MuseScore.AppShell
 StyledDialogView {
     id: root
 
-    title: qsTrc("appshell/about", "About Reprise Notation")
+    title: qsTrc("appshell/about", "About MuseScore Studio")
 
-    contentHeight: dialogLayout.implicitHeight
-    contentWidth: 480
+    contentHeight: content.implicitHeight
+    contentWidth: 400
+
+    margins: 40
 
     AboutModel {
         id: aboutModel
     }
 
     ColumnLayout {
-        id: dialogLayout
+        id: content
+
         anchors.fill: parent
-        spacing: 24
+        spacing: 32
 
-        ColumnLayout {
-            id: content
+        Image {
+            id: logo
+            Layout.alignment: Qt.AlignHCenter
 
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.topMargin: 36
-            Layout.leftMargin: 40
-            Layout.rightMargin: 40
+            source: "resources/mu_logo.svg"
+            sourceSize: Qt.size(100, 100)
 
-            spacing: 24
+            MouseArea {
+                anchors.fill: parent
 
-            Image {
-                id: logo
-                Layout.alignment: Qt.AlignHCenter
+                property int clickCount: 0
 
-                source: "qrc:/resources/appIcon.png"
-                sourceSize: Qt.size(100, 100)
+                onClicked: {
+                    clickCount++
 
-                MouseArea {
-                    anchors.fill: parent
-
-                    property int clickCount: 0
-
-                    onClicked: {
-                        clickCount++
-
-                        if (clickCount % 3 == 0) {
-                            aboutModel.toggleDevMode()
-                        }
+                    if (clickCount % 3 == 0) {
+                        aboutModel.toggleDevMode()
                     }
                 }
-            }
-
-            Column {
-                spacing: 8
-                Layout.fillWidth: true
-
-                StyledTextLabel {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: "Reprise Notation"
-                    font: ui.theme.headerBoldFont
-                }
-
-                StyledTextLabel {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: qsTrc("appshell/about", "Version:") + " " + aboutModel.repriseVersion()
-                    font: ui.theme.bodyBoldFont
-                }
-
-                Row {
-                    spacing: 4
-                    anchors.horizontalCenter: parent.horizontalCenter
-
-                    StyledTextLabel {
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: qsTrc("appshell/about", "Revision:") + " " + aboutModel.museScoreRevision()
-                    }
-
-                    FlatButton {
-                        anchors.verticalCenter: parent.verticalCenter
-                        icon: IconCode.COPY
-
-                        onClicked: {
-                            aboutModel.copyRevisionToClipboard()
-                        }
-                    }
-                }
-            }
-
-            StyledTextLabel {
-                Layout.fillWidth: true
-                text: qsTrc("appshell/about", "Reprise Notation is a solo project by <a href=\"%1\">Emanuele Campilongo</a>.")
-                      .arg("https://emanuelecampilongo.com/")
-                wrapMode: Text.WordWrap
-            }
-
-            StyledTextLabel {
-                Layout.fillWidth: true
-                text: qsTrc("appshell/about", "<a href=\"%1\">Reprise Notation website</a> · <a href=\"%2\">GitHub</a> · <a href=\"%3\">Privacy policy</a>")
-                      .arg("https://emanuelecampilongo.com/software/reprise-notation")
-                      .arg("https://github.com/emanuelecampilongo/reprise-notation")
-                      .arg("https://github.com/emanuelecampilongo/reprise-notation/blob/main/PRIVACY.md")
-                wrapMode: Text.WordWrap
-            }
-
-            StyledTextLabel {
-                Layout.fillWidth: true
-                text: qsTrc("appshell/about", "Reprise Notation is based on MuseScore Studio.\nCopyright © 1999-2026 MuseScore Limited and others.\nPublished under the <a href=\"%1\">GNU General Public License version 3</a>.")
-                      .arg("https://www.gnu.org/licenses/gpl-3.0.html")
-                      .replace("\n", "<br>")
-
-                wrapMode: Text.WordWrap
             }
         }
 
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            Layout.rightMargin: 16
-            Layout.bottomMargin: 16
+        Column {
+            spacing: 8
+            Layout.fillWidth: true
 
-            spacing: 12
+            StyledTextLabel {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: qsTrc("appshell/about", "Version: %1").arg(aboutModel.museScoreVersion())
+                font: ui.theme.bodyBoldFont
+            }
 
-            FlatButton {
-                text: qsTrc("global", "OK")
+            Row {
+                spacing: 4
+                anchors.horizontalCenter: parent.horizontalCenter
 
-                onClicked: {
-                    root.hide()
+                StyledTextLabel {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: qsTrc("appshell/about", "Revision: %1").arg(aboutModel.museScoreRevisionLink())
+                }
+
+                FlatButton {
+                    anchors.verticalCenter: parent.verticalCenter
+                    icon: IconCode.COPY
+
+                    onClicked: {
+                        aboutModel.copyRevisionToClipboard()
+                    }
                 }
             }
+        }
+
+        StyledTextLabel {
+            Layout.fillWidth: true
+
+            text: qsTrc("appshell/about", "Build date: %1")
+                  .arg(aboutModel.museScoreBuildDateTime())
+
+            wrapMode: Text.WordWrap
+            maximumLineCount: 2
+        }
+
+        StyledTextLabel {
+            Layout.fillWidth: true
+            text: {
+                let museScoreUrl = aboutModel.museScoreUrl()
+
+                //: %1 will be a link to the MuseScore website
+                let line1 = qsTrc("appshell/about", "Visit %1 for new versions and more information.")
+                            .arg(`<a href="${museScoreUrl.url}">${museScoreUrl.displayName}</a>`)
+
+                let line2 = qsTrc("appshell/about", "Get <a href=\"%1\">help</a> with the program or <a href=\"%2\">contribute</a> to its development.")
+                            .arg(aboutModel.museScoreForumUrl().url)
+                            .arg(aboutModel.museScoreContributionUrl().url)
+
+                return line1 + "<br>" + line2
+            }
+            wrapMode: Text.WordWrap
+            maximumLineCount: 3
+        }
+
+        StyledTextLabel {
+            Layout.fillWidth: true
+
+            text: qsTrc("appshell/about", "For privacy information, see our <a href=\"%1\">privacy policy</a>.")
+                  .arg(aboutModel.museScorePrivacyPolicyUrl().url)
+
+            wrapMode: Text.WordWrap
+            maximumLineCount: 3
+        }
+
+        StyledTextLabel {
+            Layout.fillWidth: true
+            text: qsTrc("appshell/about", "Copyright © 1999-2026 MuseScore Limited and others.\nPublished under the <a href=\"%1\">GNU General Public License version 3</a>.")
+                  .arg("https://www.gnu.org/licenses/gpl-3.0.html")
+                  .replace("\n", "<br>")
+
+            wrapMode: Text.WordWrap
+            maximumLineCount: 3
         }
     }
 }

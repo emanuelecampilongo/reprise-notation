@@ -29,6 +29,7 @@ import Muse.UiComponents
 import Muse.Dock
 
 import Muse.Cloud
+import Muse.Learn
 import MuseScore.Project
 import MuseScore.MuseSounds
 
@@ -36,6 +37,7 @@ DockPage {
     id: root
 
     property string section: "scores"
+    property string subSection: ""
 
     property var window: null
 
@@ -44,7 +46,9 @@ DockPage {
 
     onSetParamsRequested: function(params) {
         if (Boolean(params["section"])) {
-            setCurrentCentral(params["section"] === "learn" ? "scores" : params["section"])
+            setCurrentCentral(params["section"])
+
+            subSection = Boolean(params["subSection"]) ? params["subSection"] : ""
         }
     }
 
@@ -64,6 +68,7 @@ DockPage {
         case "plugins": root.central = extensionsComp; break // backward compatibility
         case "extensions": root.central = extensionsComp; break
         case "musesounds": root.central = museSoundsComp; break
+        case "learn": root.central = learnComp; break
         case "account": root.central = accountComp; break
         }
     }
@@ -93,6 +98,7 @@ DockPage {
                 iconsOnly: menuPanel.iconsOnly
 
                 onSelected: function(name) {
+                    root.subSection = ""
                     root.setCurrentCentral(name)
                 }
             }
@@ -110,7 +116,13 @@ DockPage {
     Component {
         id: scoresComp
 
-        ScoresPage {}
+        ScoresPage {
+            subSection: root.subSection
+
+            onSubSectionApplied: {
+                root.subSection = ""
+            }
+        }
     }
 
     Component {
@@ -123,5 +135,13 @@ DockPage {
         id: museSoundsComp
 
         MuseSoundsPage {}
+    }
+
+    Component {
+        id: learnComp
+
+        LearnPage {
+            section: root.subSection
+        }
     }
 }

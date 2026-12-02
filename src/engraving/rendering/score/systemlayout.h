@@ -27,6 +27,7 @@
 
 #include "../../dom/measure.h"
 #include "../../dom/segment.h"
+#include "../../dom/sharedpart.h"
 #include "../../types/types.h"
 
 namespace mu::engraving {
@@ -53,6 +54,7 @@ class Segment;
 class SkylineLine;
 class Spanner;
 class StaffText;
+class StaveSharingChange;
 class Sticking;
 class System;
 class SystemText;
@@ -67,7 +69,7 @@ public:
     static System* collectSystem(LayoutContext& ctx);
     static void layoutSystemElements(System* system, LayoutContext& ctx);
 
-    static void layoutSystem(System* system, LayoutContext& ctx, double xo1, bool isFirstSystem = false, bool firstSystemIndent = false);
+    static void layoutSystem(System* system, LayoutContext& ctx, double xo1);
 
     static void hideEmptyStaves(System* system, LayoutContext& ctx, bool isFirstSystem);
     static bool canChangeSysStaffVisibility(const System* system, const staff_idx_t staffIdx);
@@ -75,20 +77,22 @@ public:
     static void layout2(System* system, LayoutContext& ctx);
     static void restoreLayout2(System* system, LayoutContext& ctx);
     static void setMeasureHeight(System* system, double height, const LayoutContext& ctx);
-    static void layoutBracketsVertical(System* system, LayoutContext& ctx);
-    static void layoutInstrumentNames(System* system, LayoutContext& ctx);
-
-    static void setInstrumentNames(System* system, LayoutContext& ctx, bool longName, Fraction tick = { 0, 1 });
 
     static double minDistance(const System* top, const System* bottom, const LayoutContext& ctx);
 
     static void centerElementsBetweenStaves(const System* system);
+    /* Centers the systems which were laid out during this layout but whose page was not
+     * collected (e.g. the first system of the next page, re-laid out by a partial layout),
+     * so centerElementsBetweenStaves has not been called for them yet. Call it after the
+     * system/page collection loop, before any leftover systems are deleted. */
+    static void centerPendingSystems(LayoutContext& ctx);
     static void centerBigTimeSigsAcrossStaves(const System* system);
 
     static void updateSkylineForElement(EngravingItem* element, const System* system, double yMove);
     static void removeElementFromSkyline(EngravingItem* element, const System* system);
 
     static void layoutSystemLockIndicators(System* system, LayoutContext& ctx);
+    static void layoutPageLockIndicators(System* system);
 
 private:
     struct MeasureState
@@ -97,25 +101,14 @@ private:
         double measureWidth = 0.0;
         double measurePos = 0.0;
         std::map<EngravingItem*, PointF> elementPositions;
+        std::map<EngravingItem*, double> elementWidths;
+        std::map<SharedPart*, std::optional<StaveSharingState> > staveSharingStates;
         bool curHeader = false;
         bool curTrailer = false;
 
-        void clear()
-        {
-            measure = nullptr;
-            measureWidth = 0.0;
-            measurePos = 0.0;
-            elementPositions.clear();
-        }
+        void clear();
 
-        void restoreMeasure()
-        {
-            measure->mutldata()->setPosX(measurePos);
-            measure->setWidth(measureWidth);
-            for (auto pair : elementPositions) {
-                pair.first->setPos(pair.second);
-            }
-        }
+        void restoreMeasure(LayoutContext& ctx);
     };
 
     struct ElementsToLayout
@@ -140,7 +133,8 @@ private:
         std::vector<Expression*> expressions;
         std::vector<HarpPedalDiagram*> harpDiagrams;
         std::vector<FretDiagram*> fretDiagrams;
-        std::vector<StaffText*> staffText;
+        std::vector<StaffTextBase*> staffText;
+        std::vector<StaveSharingChange*> staveSharingChanges;
         std::vector<InstrumentChange*> instrChanges;
         std::vector<SystemText*> systemText;
         std::vector<EngravingItem*> playTechCapoStringTunTripletFeel;
@@ -185,19 +179,37 @@ private:
 
     static void layoutTiesAndBends(const ElementsToLayout& elementsToLayout, LayoutContext& ctx);
 
-    static double instrumentNamesWidth(System* system, LayoutContext& ctx, bool isFirstSystem);
-    static double totalBracketOffset(LayoutContext& ctx);
-    static double layoutBrackets(System* system, LayoutContext& ctx);
-    static void addBrackets(System* system, Measure* measure, LayoutContext& ctx);
-    static Bracket* createBracket(System* system, LayoutContext& ctx, BracketItem* bi, size_t column, staff_idx_t staffIdx,
-                                  std::vector<Bracket*>& bl, Measure* measure);
     static double minVertSpaceForCrossStaffBeams(System* system, staff_idx_t staffIdx1, staff_idx_t staffIdx2, LayoutContext& ctx);
 
-    static bool elementShouldBeCenteredBetweenStaves(const EngravingItem* item, const System* system);
+    struct CenterableItem {
+        EngravingItem* item = nullptr;
+        Shape shape; // x relative to the system, y relative to the upper staff of the item's gap
+        bool isLyrics = false;
+        bool onUpperGapStaff = false; // whether the item hangs below the upper staff of its gap or sits above the lower one
+    };
+
+    // The space between two vertically adjacent visible staves
+    struct Gap {
+        staff_idx_t upperStaffIdx = muse::nidx;
+        staff_idx_t lowerStaffIdx = muse::nidx;
+        double yStaffDiff = 0.0; // Inside a gap, everything is expressed relative to its upper staff, so we need the y diff between staves
+        std::vector<CenterableItem> items;
+    };
+
+    static bool snapChainShouldBeCenteredBetweenStaves(EngravingItem* item, const System* system);
+    static bool elementShouldBeCenteredBetweenStaves(const EngravingItem* item, const System* system, bool placeAbove);
     static bool mmRestShouldBeCenteredBetweenStaves(const MMRest* mmRest, const System* system);
     static bool whammyBarShouldBeCenteredBetweenStaves(const WhammyBarSegment* wbar, const System* system);
     static bool elementHasAnotherStackedOutside(const EngravingItem* element, const Shape& elementShape, const SkylineLine& skylineLine);
-    static void centerElementBetweenStaves(EngravingItem* element, const System* system);
+    static bool shapesStackVertically(const Shape& shape1, const Shape& shape2, double minHorizontalClearance);
+    static void collectCenterableItems(const System* system, std::vector<Gap>& gaps, std::vector<MMRest*>& mmRestsToCenter);
+    static std::vector<std::vector<const CenterableItem*> > groupItemsToCenterTogether(const std::vector<const CenterableItem*>& items,
+                                                                                       double minHorizontalClearance);
+    static void centerItemsInGap(const Gap& gap, const System* system, double minHorizontalClearance);
+    static double gapConvergeDistance(const std::vector<const CenterableItem*>& group, double yStaffDiff, double minHorizontalClearance);
+    static double convergenceMoveFor(const CenterableItem* centerableItem, double convergeDistance);
+    static void centerItemGroup(const std::vector<const CenterableItem*>& group, const System* system, const SkylineLine& upperSkyline,
+                                const SkylineLine& lowerSkyline, double yStaffDiff, double minHorizontalClearance);
     static void centerMMRestBetweenStaves(MMRest* mmRest, const System* system);
 
     static bool shouldBeJustified(System* system, double curSysWidth, double targetSystemWidth, LayoutContext& ctx);

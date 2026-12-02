@@ -37,19 +37,25 @@ enum class Err {
     CorruptionUponSavingError,
 
     FileOpenError,
-    FileCreateError,
     InvalidCloudScoreId,
 
     UnsupportedUrl,
     MalformedOpenScoreUrl,
 
     ConvertValidationFailed,
+    ConvertUnsupportedFormat,
+    ConvertMixedFileTypes,
+    ConvertMultiplePdfFiles,
+    ConvertAudioFileTooLarge,
+    ConvertFileTooLarge,
+    ConvertCombinedImageTooLarge,
+    ConvertTooManyAudioFiles,
+    ConvertTooManyImages,
+    ConvertUnsupportedLink,
     ConvertProcessingFailed,
-    DownloadLinkExpired,
+    ConvertUploadFailed,
+    ConvertRateLimited,
 };
-
-//! NOTE: key for the converted file name stored in Ret::data
-static const std::string CONVERT_FAILED_FILE_NAME_KEY("convertedFileName");
 
 inline muse::Ret make_ret(Err e)
 {

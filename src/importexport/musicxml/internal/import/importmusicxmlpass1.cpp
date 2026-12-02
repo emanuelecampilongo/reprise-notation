@@ -21,7 +21,7 @@
  */
 
 #include "engraving/dom/box.h"
-#include "engraving/dom/bracketItem.h"
+#include "engraving/dom/bracketitem.h"
 #include "engraving/dom/factory.h"
 #include "engraving/dom/layoutbreak.h"
 #include "engraving/dom/measure.h"
@@ -33,7 +33,9 @@
 #include "engraving/dom/text.h"
 #include "engraving/dom/timesig.h"
 #include "engraving/dom/utils.h"
+#include "engraving/editing/editstaffbrackets.h"
 #include "engraving/engravingerrors.h"
+#include "engraving/rendering/iscorerenderer.h"
 #include "engraving/rendering/score/tlayout.h"
 
 #include "engraving/style/style.h"
@@ -719,6 +721,7 @@ static void addBreak(Score* const, MeasureBase* const mb, const LayoutBreakType 
 {
     LayoutBreak* lb = Factory::createLayoutBreak(mb);
     lb->setLayoutBreakType(type);
+    lb->setTrack(0);
     mb->add(lb);
 }
 
@@ -922,7 +925,7 @@ static TextStyleType tidForCreditWords(const CreditWords* const word, std::vecto
 
 VBox* MusicXmlParserPass1::createAndAddVBoxForCreditWords(Score* score, Fraction tick)
 {
-    VBox* vbox = Factory::createTitleVBox(score->dummy()->system());
+    VBox* vbox = Factory::createTitleVBox(score);
     vbox->setTick(tick);
     score->measures()->append(vbox);
     return vbox;
@@ -1025,7 +1028,7 @@ static void resizeTitleBox(VBox* vbox)
         }
     }
 
-    const auto height = Spatium::fromMM(calculatedVBoxHeight, vbox->spatium());
+    const auto height = Spatium::fromAbsolute(calculatedVBoxHeight, vbox->spatium());
     if (height > vbox->propertyDefault(Pid::BOX_HEIGHT).value<Spatium>()) {
         vbox->undoChangeProperty(Pid::BOX_HEIGHT, height);
     }
@@ -1193,10 +1196,10 @@ void MusicXmlParserPass1::createMeasuresAndVboxes(Score* score,
         }
 
         // create and add the measure
-        Measure* measure  = Factory::createMeasure(score->dummy()->system());
+        Measure* measure  = Factory::createMeasure(score);
         measure->setTick(ms.at(i));
         measure->setTicks(ml.at(i));
-        measure->setNo(int(i));
+        measure->setMeasureNumber(int(i));
         score->measures()->append(measure);
 
         // add break to previous measure or vbox
@@ -1372,7 +1375,7 @@ static bool allStaffGroupsIdentical(Part const* const p)
 
 static bool isRedundantBracket(Staff const* const staff, const BracketType bracketType, const size_t span)
 {
-    for (const BracketItem* bracket : staff->brackets()) {
+    for (const BracketItem* bracket : staff->score()->brackets(staff->idx())) {
         if (bracket->bracketType() == bracketType && bracket->bracketSpan() == span) {
             return true;
         }
@@ -1468,10 +1471,10 @@ void MusicXmlParserPass1::scorePartwise()
         // TODO: use group-symbol default-x to determine horizontal order of brackets
         Staff* staff = il.at(pg->start)->staff(0);
         if (pg->type != BracketType::NO_BRACKET && !isRedundantBracket(staff, pg->type, stavesSpan)) {
-            staff->setBracketType(pg->column, pg->type);
-            staff->setBracketSpan(pg->column, stavesSpan);
-            if ((staff->brackets().size() > pg->column) && pg->color.isValid()) {
-                BracketItem* bracketItem = staff->brackets().at(pg->column);
+            EditStaffBrackets::setBracketType(m_score, staff->idx(), pg->column, pg->type);
+            EditStaffBrackets::setBracketSpan(m_score, staff->idx(), pg->column, stavesSpan);
+            if ((m_score->brackets(staff->idx()).size() > pg->column) && pg->color.isValid()) {
+                BracketItem* bracketItem = m_score->brackets(staff->idx()).at(pg->column);
                 bracketItem->setColor(pg->color);
             }
             // add part to set (skip implicit bracket later)
@@ -1480,10 +1483,9 @@ void MusicXmlParserPass1::scorePartwise()
             }
         }
 
-        Score* score = staff->score();
         if (!staff->isSystemObjectStaff() && exporterSoftware() == MusicXmlExporterSoftware::FINALE
             && configuration()->inferTextType()) {
-            score->addSystemObjectStaff(staff);
+            m_score->addSystemObjectStaff(staff);
         }
     }
 
@@ -1491,9 +1493,10 @@ void MusicXmlParserPass1::scorePartwise()
     // multi-staff parts w/o explicit brackets get a brace
     for (const Part* p : il) {
         if (p->nstaves() > 1 && !muse::contains(partSet, p)) {
-            const size_t column = p->staff(0)->bracketLevels() + 1;
-            p->staff(0)->setBracketType(column, BracketType::BRACE);
-            p->staff(0)->setBracketSpan(column, p->nstaves());
+            Staff* staff = p->staff(0);
+            const size_t column = m_score->bracketLevels(staff->idx()) + 1;
+            EditStaffBrackets::setBracketType(m_score, staff->idx(), column, BracketType::BRACE);
+            EditStaffBrackets::setBracketSpan(m_score, staff->idx(), column, p->nstaves());
             if (allStaffGroupsIdentical(p)) {
                 // span only if the same types
                 for (Staff* spannedStaff : p->staves()) {
@@ -1846,14 +1849,18 @@ static void updateStyles(Score* score,
         // Roman numeral analysis and harp pedal diagrams (special case, leave untouched)
         // and text types used in the title frame
         // Some further tweaking may still be required.
+        if (wordFamily.empty()) {
+            break; // If no font is specified, use default styles
+        }
 
         if (tid == TextStyleType::LYRICS_ODD || tid == TextStyleType::LYRICS_EVEN
             || tid == TextStyleType::FRET_DIAGRAM_FINGERING || tid == TextStyleType::FRET_DIAGRAM_FRET_NUMBER
-            || tid == TextStyleType::TAB_FRET_NUMBER) {
+            || tid == TextStyleType::HARMONY_ROMAN || tid == TextStyleType::TAB_FRET_NUMBER
+            || tid == TextStyleType::JIANPU_NUMBER) {
             continue;
         }
 
-        bool needUseDefaultSize = configuration()->needUseDefaultFont() || tid == TextStyleType::HARMONY_ROMAN
+        bool needUseDefaultSize = configuration()->needUseDefaultFont()
                                   || tid == TextStyleType::HAMMER_ON_PULL_OFF
                                   || isTitleFrameStyle(tid)
                                   || isHarpPedalStyle(tid);
@@ -1869,13 +1876,15 @@ static void updateStyles(Score* score,
     }
 
     // handle lyrics odd and even lines separately
-    if (!needUseDefaultFont) {
-        score->style().set(Sid::lyricsOddFontFace, lyricFamily);
-        score->style().set(Sid::lyricsEvenFontFace, lyricFamily);
-    }
-    if (dblLyricSize > epsilon) {
-        score->style().set(Sid::lyricsOddFontSize, dblLyricSize);
-        score->style().set(Sid::lyricsEvenFontSize, dblLyricSize);
+    if (!lyricFamily.empty()) {
+        if (!needUseDefaultFont) {
+            score->style().set(Sid::lyricsOddFontFace, lyricFamily);
+            score->style().set(Sid::lyricsEvenFontFace, lyricFamily);
+        }
+        if (dblLyricSize > epsilon) {
+            score->style().set(Sid::lyricsOddFontSize, dblLyricSize);
+            score->style().set(Sid::lyricsEvenFontSize, dblLyricSize);
+        }
     }
 }
 
@@ -2090,7 +2099,6 @@ void MusicXmlParserPass1::defaults()
            muPrintable(wordFontFamily), muPrintable(wordFontSize),
            muPrintable(lyricFontFamily), muPrintable(lyricFontSize));
     */
-    wordFontFamily = wordFontFamily.empty() ? u"Edwin" : wordFontFamily;
     lyricFontFamily = lyricFontFamily.empty() ? wordFontFamily : lyricFontFamily;
     updateStyles(m_score, wordFontFamily, wordFontSize, lyricFontFamily, lyricFontSize);
 

@@ -26,10 +26,11 @@
 
 #include "engraving/dom/beam.h"
 #include "engraving/dom/linkedobjects.h"
+#include "engraving/dom/measure.h"
 #include "engraving/dom/score.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/tuplet.h"
-#include "engraving/editing/undo.h"
+#include "engraving/editing/transaction/undostack.h"
 #include "engraving/types/types.h"
 
 #include "connectorinforeader.h"
@@ -111,7 +112,7 @@ void ReadContext::setSpatium(double v)
     m_score->style().set(Sid::spatium, v);
 }
 
-compat::DummyElement* ReadContext::dummy() const
+DummyParent* ReadContext::dummy() const
 {
     return m_score->dummy();
 }
@@ -133,7 +134,7 @@ void ReadContext::addSpanner(Spanner* s)
 
 bool ReadContext::undoStackActive() const
 {
-    return m_score->undoStack()->hasActiveCommand();
+    return m_score->undoStack()->hasActiveTransaction();
 }
 
 bool ReadContext::isSameScore(const EngravingObject* obj) const
@@ -318,14 +319,14 @@ void ReadContext::setBarLineSpan(const BarLine* barLine, const size_t barLineSpa
     DO_ASSERT(didInsert)
 }
 
-void ReadContext::addBeam(Beam* s)
+void ReadContext::addBeam(int beamId, Beam* s)
 {
-    _beams.insert_or_assign(s->id(), s);
+    _beams.insert_or_assign(beamId, s);
 }
 
-void ReadContext::addTuplet(Tuplet* s)
+void ReadContext::addTuplet(int tupletId, Tuplet* s)
 {
-    _tuplets.insert_or_assign(s->id(), s);
+    _tuplets.insert_or_assign(tupletId, s);
 }
 
 void ReadContext::checkTuplets()
@@ -334,7 +335,7 @@ void ReadContext::checkTuplets()
         Tuplet* tuplet = p.second;
         if (tuplet->elements().empty()) {
             // this should not happen and is a sign of input file corruption
-            LOGD("Measure:read(): empty tuplet id %d (%p), input file corrupted?", tuplet->id(), tuplet);
+            LOGD("Measure:read(): empty tuplet id %d (%p), input file corrupted?", p.first, tuplet);
             delete tuplet;
         } else {
             //sort tuplet elements. Needed for nested tuplets #22537

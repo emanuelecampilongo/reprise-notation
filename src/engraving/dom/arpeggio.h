@@ -25,8 +25,9 @@
 #include "engravingitem.h"
 
 namespace mu::engraving {
-class Factory;
 class Chord;
+class Factory;
+class Transaction;
 
 //---------------------------------------------------------
 //   @@ Arpeggio
@@ -46,6 +47,7 @@ public:
 
     ~Arpeggio() override;
     Arpeggio* clone() const override { return new Arpeggio(*this); }
+    void setOwnershipParent(DummyParentOr<Chord> parent) { EngravingItem::setOwnershipParent(parent); }
 
     ArpeggioType arpeggioType() const { return m_arpeggioType; }
     void setArpeggioType(ArpeggioType v) { m_arpeggioType = v; }
@@ -54,10 +56,10 @@ public:
     int subtype() const override { return int(m_arpeggioType); }
     TranslatableString subtypeUserName() const override;
 
-    Chord* chord() const { return (Chord*)explicitParent(); }
+    Chord* chord() const { return (Chord*)ownershipParent(); }
 
     bool acceptDrop(EditData&) const override;
-    EngravingItem* drop(EditData&) override;
+    EngravingItem* drop(Transaction& tx, EditData&) override;
 
     bool isEditable() const override { return true; }
     bool isEditAllowed(EditData&) const override;
@@ -116,7 +118,7 @@ public:
 protected:
     friend class Factory;
 
-    Arpeggio(Chord* parent, ElementType type = ElementType::ARPEGGIO);
+    Arpeggio(DummyParentOr<Chord> parent, ElementType type = ElementType::ARPEGGIO);
 
 private:
     void spatiumChanged(double /*oldValue*/, double /*newValue*/) override;

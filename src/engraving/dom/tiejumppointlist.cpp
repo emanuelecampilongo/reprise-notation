@@ -68,7 +68,7 @@ void TieJumpPoint::undoSetActive(bool v)
 TranslatableString TieJumpPoint::menuTitle() const
 {
     const Measure* measure = m_note->findMeasure();
-    const int measureNo = measure ? measure->no() + 1 : 0;
+    const int measureNo = measure ? measure->measureNumber() + 1 : 0;
 
     //: %1 represents the preceding jump item eg. coda. %2 represents the measure number
     return TranslatableString("engraving", "Tie to %1 (m. %2)").arg(precedingJumpItemName(), String::number(measureNo));
@@ -124,8 +124,8 @@ String TieJumpPoint::precedingJumpItemName() const
         return muse::mtrc("engraving", "start repeat", "partial tie menu");
     }
 
-    for (Segment* prevSeg = seg->prev(SegmentType::BarLineType); prevSeg && prevSeg->tick() == seg->tick();
-         prevSeg = prevSeg->prev(SegmentType::BarLineType)) {
+    for (Segment* prevSeg = seg->prev(SegmentType::BarLineTypes); prevSeg && prevSeg->tick() == seg->tick();
+         prevSeg = prevSeg->prev(SegmentType::BarLineTypes)) {
         EngravingItem* el = prevSeg->element(startChord->track());
         if (!el || !el->isBarLine()) {
             continue;
@@ -246,7 +246,6 @@ void TieJumpPointList::undoAddTieToScore(TieJumpPoint* jumpPoint)
     }
     // Otherwise create incoming partial tie on note
     PartialTie* pt = Factory::createPartialTie(note);
-    pt->setParent(note);
     pt->setEndNote(note);
     pt->setJumpPoint(jumpPoint);
     score->undoAddElement(pt);

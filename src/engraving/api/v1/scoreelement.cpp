@@ -99,6 +99,7 @@ qreal ScoreElement::spatium() const
 
 //---------------------------------------------------------
 //   ScoreElement::get
+///   Returns an engraving property converted to a plugin-readable value.
 //---------------------------------------------------------
 
 QVariant ScoreElement::get(mu::engraving::Pid pid) const
@@ -118,7 +119,11 @@ QVariant ScoreElement::get(mu::engraving::Pid pid) const
     }
     case P_TYPE::POINT:
         return val.value<PointF>().toQPointF() / spatium();
-    case P_TYPE::MILLIMETRE:
+    case P_TYPE::PAIR_REAL: {
+        const PairF pair = val.value<PairF>();
+        return QVariantList { pair.first, pair.second };
+    }
+    case P_TYPE::ABSOLUTE:
         return val.toReal() / spatium();
     case P_TYPE::SPATIUM:
         return val.value<Spatium>().val();
@@ -201,8 +206,8 @@ void ScoreElement::set(mu::engraving::Pid pid, const QVariant& val)
     case P_TYPE::POINT:
         newValue = PointF::fromQPointF(val.toPointF() * spatium());
         break;
-    case P_TYPE::MILLIMETRE:
-        newValue = Millimetre(val.toReal() * spatium());
+    case P_TYPE::ABSOLUTE:
+        newValue = val.toReal() * spatium();
         break;
     case P_TYPE::ALIGN: {
         apiv1::enums::Align apiValue = apiv1::enums::Align(val.toInt());

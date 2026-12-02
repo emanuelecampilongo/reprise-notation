@@ -15,6 +15,8 @@
 #endif
 
 #include "framework/actions/actionsmodule.h"
+#include "framework/rcommand/rcommandmodule.h"
+#include "framework/rcontrol/rcontrolmodule.h"
 
 #ifdef MUSE_MODULE_AUDIO
 #include "framework/audio/main/audiomodule.h"
@@ -91,9 +93,13 @@
 #endif
 
 #ifdef MUSE_MODULE_SHORTCUTS
-#include "framework/shortcuts/shortcutsmodule.h"
+#include "framework/shortcuts_v2/shortcutsmodule.h"
 #else
-#include "framework/stubs/shortcuts/shortcutsstubmodule.h"
+#include "framework/stubs/shortcuts_v2/shortcutsstubmodule.h"
+#endif
+
+#ifdef MUSE_MODULE_TOAST
+#include "framework/toast/toastmodule.h"
 #endif
 
 #ifdef MUSE_MODULE_TOURS
@@ -135,11 +141,31 @@
 #include "framework/stubs/extensions/extensionsstubmodule.h"
 #endif
 
-// Modules
-#include "appshell/appshellmodule.h"
+#ifdef MUSE_MODULE_INTERACTIVE
+#include "framework/interactive/interactivemodule.h"
+#endif
 
-#ifdef MUSE_MODULE_AUTOBOT
-#include "autobot/autobotmodule.h"
+// Modules
+#include "repriseproductmodule.h"
+
+#ifdef MUE_BUILD_REPRISE_BRIDGE
+#include "reprisebridgemodule.h"
+#endif
+
+#ifdef MUE_CONFIGURATION_IS_APPWEB
+#include "web/appshell/appshellmodule.h"
+#else
+#include "appshell/appshellmodule.h"
+#endif
+
+#ifdef MUSE_MODULE_TESTFLOW
+#include "testflow/testflowmodule.h"
+#endif
+
+#ifdef MUSE_MODULE_AUTOMATION
+#include "framework/automation/automationmodule.h"
+#else
+#include "framework/stubs/automation/automationstubmodule.h"
 #endif
 
 #ifdef MUE_BUILD_BRAILLE_MODULE
@@ -147,8 +173,6 @@
 #else
 #include "stubs/braille/braillestubmodule.h"
 #endif
-
-#include "context/contextmodule.h"
 
 #ifdef MUE_BUILD_CONVERTER_MODULE
 #include "converter/convertermodule.h"
@@ -169,6 +193,9 @@
 #include "importexport/midi/midimodule.h"
 #else
 #include "stubs/importexport/midi/midimodule.h"
+#endif
+#ifdef MUE_BUILD_IMPEXP_MLSCORE_MODULE
+#include "importexport/mlscore/mlscoremodule.h"
 #endif
 #ifdef MUE_BUILD_IMPEXP_MNX_MODULE
 #include "importexport/mnx/mnxmodule.h"
@@ -213,7 +240,7 @@
 #include "importexport/lyricsexport/lyricsexportmodule.h"
 #endif
 
-#include "inspector/inspectormodule.h"
+#include "propertiespanel/propertiespanelmodule.h"
 
 #ifdef MUE_BUILD_INSTRUMENTSSCENE_MODULE
 #include "instrumentsscene/instrumentsscenemodule.h"
@@ -272,23 +299,22 @@
 using namespace muse;
 using namespace mu::app;
 
-std::shared_ptr<muse::IApplication> AppFactory::newApp(const CmdOptions& options) const
+std::shared_ptr<muse::IApplication> AppFactory::newApp(const std::shared_ptr<MuseScoreCmdOptions>& options) const
 {
-    if (options.runMode == IApplication::RunMode::GuiApp) {
+    IF_ASSERT_FAILED(options) {
+        return nullptr;
+    }
+
+    if (options->runMode == IApplication::RunMode::GuiApp) {
         return newGuiApp(options);
     } else {
         return newConsoleApp(options);
     }
 }
 
-std::shared_ptr<muse::IApplication> AppFactory::newGuiApp(const CmdOptions& options) const
+std::shared_ptr<muse::IApplication> AppFactory::newGuiApp(const std::shared_ptr<MuseScoreCmdOptions>& options) const
 {
-    modularity::ContextPtr ctx = std::make_shared<modularity::Context>();
-    ++m_lastID;
-    //ctx->id = m_lastID;
-    ctx->id = -1; //! NOTE At the moment global ioc
-
-    std::shared_ptr<GuiApp> app = std::make_shared<GuiApp>(options, ctx);
+    std::shared_ptr<MuseScoreGuiApp> app = std::make_shared<MuseScoreGuiApp>(options);
 
 #ifdef MUSE_MODULE_DIAGNOSTICS
     //! NOTE `diagnostics` must be first, because it installs the crash handler.
@@ -299,11 +325,17 @@ std::shared_ptr<muse::IApplication> AppFactory::newGuiApp(const CmdOptions& opti
     // framework
     app->addModule(new muse::accessibility::AccessibilityModule());
     app->addModule(new muse::actions::ActionsModule());
+    app->addModule(new muse::rcommand::RCommandModule());
+    app->addModule(new muse::rcontrol::RControlModule());
     app->addModule(new muse::audio::AudioModule());
 #ifdef MUSE_MODULE_AUDIOPLUGINS
     app->addModule(new muse::audioplugins::AudioPluginsModule());
 #endif
+    app->addModule(new muse::automation::AutomationModule());
     app->addModule(new muse::draw::DrawModule());
+#ifdef MUSE_MODULE_INTERACTIVE
+    app->addModule(new muse::interactive::InteractiveModule());
+#endif
     app->addModule(new muse::midi::MidiModule());
     app->addModule(new muse::midiremote::MidiRemoteModule());
     app->addModule(new muse::mpe::MpeModule());
@@ -332,6 +364,9 @@ std::shared_ptr<muse::IApplication> AppFactory::newGuiApp(const CmdOptions& opti
 #ifdef MUSE_MODULE_DOCKWINDOW
     app->addModule(new muse::dock::DockModule());
 #endif
+#ifdef MUSE_MODULE_TOAST
+    app->addModule(new muse::toast::ToastModule());
+#endif
     app->addModule(new muse::tours::ToursModule());
     app->addModule(new muse::vst::VSTModule());
     app->addModule(new muse::media::MediaModule());
@@ -341,14 +376,13 @@ std::shared_ptr<muse::IApplication> AppFactory::newGuiApp(const CmdOptions& opti
     app->addModule(new mu::appshell::AppShellModule());
 #endif
 
-#ifdef MUSE_MODULE_AUTOBOT
-    app->addModule(new muse::autobot::AutobotModule());
+#ifdef MUSE_MODULE_TESTFLOW
+    app->addModule(new muse::testflow::TestflowModule());
 #endif
 
     app->addModule(new mu::braille::BrailleModule());
 
     app->addModule(new muse::cloud::CloudModule());
-    app->addModule(new mu::context::ContextModule());
 
 #ifdef MUE_BUILD_CONVERTER_MODULE
     app->addModule(new mu::converter::ConverterModule());
@@ -366,6 +400,9 @@ std::shared_ptr<muse::IApplication> AppFactory::newGuiApp(const CmdOptions& opti
     app->addModule(new mu::iex::capella::CapellaModule());
 #endif
     app->addModule(new mu::iex::midi::MidiModule());
+#ifdef MUE_BUILD_IMPEXP_MLSCORE_MODULE
+    app->addModule(new mu::iex::mlscore::MlScoreModule());
+#endif
     app->addModule(new mu::iex::mnxio::MnxModule());
 #ifdef MUE_BUILD_IMPEXP_MUSEDATA_MODULE
     app->addModule(new mu::iex::musedata::MuseDataModule());
@@ -392,15 +429,19 @@ std::shared_ptr<muse::IApplication> AppFactory::newGuiApp(const CmdOptions& opti
     app->addModule(new mu::iex::lrcexport::LyricsExportModule());
 #endif
 
-    app->addModule(new mu::inspector::InspectorModule());
+    app->addModule(new mu::propertiespanel::PropertiesPanelModule());
     app->addModule(new mu::instrumentsscene::InstrumentsSceneModule());
     app->addModule(new muse::extensions::ExtensionsModule());
     app->addModule(new muse::languages::LanguagesModule());
     app->addModule(new muse::learn::LearnModule());
-    app->addModule(new muse::mi::MultiInstancesModule());
+    app->addModule(new muse::mi::MultiWindowsModule());
     app->addModule(new mu::musesounds::MuseSoundsModule());
     app->addModule(new mu::notation::NotationModule());
     app->addModule(new mu::notation::NotationSceneModule());
+    app->addModule(new reprise::RepriseProductModule());
+#ifdef MUE_BUILD_REPRISE_BRIDGE
+    app->addModule(new reprise::RepriseBridgeModule());
+#endif
     app->addModule(new mu::palette::PaletteModule());
     app->addModule(new mu::playback::PlaybackModule());
 #ifdef MUE_BUILD_PREFERENCES_MODULE
@@ -421,7 +462,7 @@ std::shared_ptr<muse::IApplication> AppFactory::newGuiApp(const CmdOptions& opti
     return app;
 }
 
-static void addConsoleModules(std::shared_ptr<ConsoleApp> app)
+static void addConsoleModules(std::shared_ptr<MuseScoreConsoleApp> app)
 {
 #ifdef MUSE_MODULE_DIAGNOSTICS
     //! NOTE `diagnostics` must be first, because it installs the crash handler.
@@ -433,6 +474,8 @@ static void addConsoleModules(std::shared_ptr<ConsoleApp> app)
 
     // framework
     app->addModule(new muse::actions::ActionsModule());
+    app->addModule(new muse::rcommand::RCommandModule());
+    app->addModule(new muse::rcontrol::RControlModule());
     app->addModule(new muse::audio::AudioModule());
 #ifdef MUSE_MODULE_AUDIOPLUGINS
     app->addModule(new muse::audioplugins::AudioPluginsModule());
@@ -463,13 +506,11 @@ static void addConsoleModules(std::shared_ptr<ConsoleApp> app)
     app->addModule(new muse::vst::VSTModule());
 #endif
 
-#ifdef MUSE_MODULE_AUTOBOT
-    app->addModule(new muse::autobot::AutobotModule());
-#endif
-
     app->addModule(new muse::media::MediaModule());
 
-    app->addModule(new mu::context::ContextModule());
+#ifdef MUSE_MODULE_TESTFLOW
+    app->addModule(new muse::testflow::TestflowModule());
+#endif
 
 #ifdef MUE_BUILD_CONVERTER_MODULE
     app->addModule(new mu::converter::ConverterModule());
@@ -487,6 +528,9 @@ static void addConsoleModules(std::shared_ptr<ConsoleApp> app)
     app->addModule(new mu::iex::capella::CapellaModule());
 #endif
     app->addModule(new mu::iex::midi::MidiModule());
+#ifdef MUE_BUILD_IMPEXP_MLSCORE_MODULE
+    app->addModule(new mu::iex::mlscore::MlScoreModule());
+#endif
     app->addModule(new mu::iex::mnxio::MnxModule());
 #ifdef MUE_BUILD_IMPEXP_MUSEDATA_MODULE
     app->addModule(new mu::iex::musedata::MuseDataModule());
@@ -513,7 +557,7 @@ static void addConsoleModules(std::shared_ptr<ConsoleApp> app)
     app->addModule(new mu::iex::lrcexport::LyricsExportModule());
 #endif
 
-    app->addModule(new muse::mi::MultiInstancesModule());
+    app->addModule(new muse::mi::MultiWindowsModule());
     app->addModule(new mu::notation::NotationModule());
     app->addModule(new mu::playback::PlaybackModule());
     app->addModule(new mu::project::ProjectModule());
@@ -521,7 +565,7 @@ static void addConsoleModules(std::shared_ptr<ConsoleApp> app)
     app->addModule(new mu::notation::NotationSceneModule());
 }
 
-static void addAudioPluginRegistrationModules(std::shared_ptr<ConsoleApp> app)
+static void addAudioPluginRegistrationModules(std::shared_ptr<MuseScoreConsoleApp> app)
 {
     app->addModule(new muse::audio::AudioModule());
 
@@ -534,20 +578,15 @@ static void addAudioPluginRegistrationModules(std::shared_ptr<ConsoleApp> app)
 #endif
 }
 
-std::shared_ptr<muse::IApplication> AppFactory::newConsoleApp(const CmdOptions& options) const
+std::shared_ptr<muse::IApplication> AppFactory::newConsoleApp(const std::shared_ptr<MuseScoreCmdOptions>& options) const
 {
 #ifdef MUE_ENABLE_CONSOLEAPP
 
-    modularity::ContextPtr ctx = std::make_shared<modularity::Context>();
-    ++m_lastID;
-    // ctx->id = m_lastID;
-    ctx->id = -1; //! NOTE At the moment global ioc
+    std::shared_ptr<MuseScoreConsoleApp> app = std::make_shared<MuseScoreConsoleApp>(options);
 
-    std::shared_ptr<ConsoleApp> app = std::make_shared<ConsoleApp>(options, ctx);
-
-    if (options.runMode == muse::IApplication::RunMode::ConsoleApp) {
+    if (options->runMode == muse::IApplication::RunMode::ConsoleApp) {
         addConsoleModules(app);
-    } else if (options.runMode == muse::IApplication::RunMode::AudioPluginRegistration) {
+    } else if (options->runMode == muse::IApplication::RunMode::AudioPluginRegistration) {
         addAudioPluginRegistrationModules(app);
     }
 

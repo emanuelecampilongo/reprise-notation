@@ -26,8 +26,9 @@
 #include <qqmlintegration.h>
 
 #include "modularity/ioc.h"
-#include "context/iglobalcontext.h"
-#include "notation/notationtypes.h"
+#include "project/iprojectsession.h"
+#include "notation/inotationconfiguration.h"
+#include "notation/types/staffparttypes.h"
 
 namespace mu::instrumentsscene {
 class StaffSettingsModel : public QObject, public muse::Contextable
@@ -40,6 +41,8 @@ class StaffSettingsModel : public QObject, public muse::Contextable
     Q_PROPERTY(int hideWhenEmpty READ hideWhenEmpty WRITE setHideWhenEmpty NOTIFY hideWhenEmptyChanged)
     Q_PROPERTY(
         bool showIfEntireSystemEmpty READ showIfEntireSystemEmpty WRITE setShowIfEntireSystemEmpty NOTIFY showIfEntireSystemEmptyChanged)
+    Q_PROPERTY(QString longName READ longName WRITE setLongName NOTIFY longNameChanged)
+    Q_PROPERTY(QString shortName READ shortName WRITE setShortName NOTIFY shortNameChanged)
 
     Q_PROPERTY(QVariantList voices READ voices NOTIFY voicesChanged)
     Q_PROPERTY(QVariantList allStaffTypes READ allStaffTypes NOTIFY allStaffTypesChanged)
@@ -48,7 +51,8 @@ class StaffSettingsModel : public QObject, public muse::Contextable
 
     QML_ELEMENT
 
-    muse::ContextInject<context::IGlobalContext> context = { this };
+    muse::ContextInject<project::IProjectSession> context = { this };
+    muse::GlobalInject<notation::INotationConfiguration> notationConfiguration;
 
 public:
     explicit StaffSettingsModel(QObject* parent = nullptr);
@@ -58,6 +62,8 @@ public:
     bool cutawayEnabled() const;
     int hideWhenEmpty() const;
     bool showIfEntireSystemEmpty() const;
+    QString longName() const;
+    QString shortName() const;
 
     QVariantList voices() const;
     QVariantList allStaffTypes() const;
@@ -75,6 +81,8 @@ public slots:
     void setCutawayEnabled(bool value);
     void setHideWhenEmpty(int value);
     void setShowIfEntireSystemEmpty(bool value);
+    void setLongName(QString value);
+    void setShortName(QString value);
 
 signals:
     void staffTypeChanged();
@@ -85,6 +93,8 @@ signals:
     void hideWhenEmptyChanged();
     void showIfEntireSystemEmptyChanged();
     void allStaffTypesChanged();
+    void longNameChanged();
+    void shortNameChanged();
 
     void isMainScoreChanged(bool isMainScore);
 

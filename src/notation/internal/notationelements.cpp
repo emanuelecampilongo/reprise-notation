@@ -25,6 +25,7 @@
 #include "engraving/dom/note.h"
 #include "engraving/dom/page.h"
 #include "engraving/dom/rehearsalmark.h"
+#include "engraving/dom/score.h"
 #include "engraving/dom/segment.h"
 
 #include "searchcommandsparser.h"
@@ -89,8 +90,7 @@ std::vector<EngravingItem*> NotationElements::search(const QString& searchText) 
         return result;
     }
     case SearchCommandsParser::SearchData::Type::Page: {
-        int pageIndex = static_cast<int>(searchData.pageIndex()) - 1;
-        mu::engraving::Page* page = this->page(pageIndex);
+        mu::engraving::Page* page = this->page(searchData.pageIndex() - 1);
         if (page) {
             return { page };
         }
@@ -160,9 +160,9 @@ const Page* NotationElements::pageByPoint(const PointF& point) const
     return score()->searchPage(point);
 }
 
-mu::engraving::Page* NotationElements::page(const int pageIndex) const
+mu::engraving::Page* NotationElements::page(const size_t pageIndex) const
 {
-    if (pageIndex < 0 || size_t(pageIndex) >= score()->pages().size()) {
+    if (pageIndex >= score()->pages().size()) {
         return nullptr;
     }
 
@@ -183,7 +183,7 @@ std::vector<EngravingItem*> NotationElements::allScoreElements() const
 
 std::vector<EngravingItem*> NotationElements::filterElements(const FilterElementsOptions* elementsOptions) const
 {
-    ElementPattern pattern = constructElementPattern(elementsOptions);
+    mu::engraving::ElementPattern pattern = constructElementPattern(elementsOptions);
 
     score()->scanElements([&](EngravingItem* item) { mu::engraving::Score::collectMatch(&pattern, item); });
 
@@ -218,7 +218,7 @@ mu::engraving::Score* NotationElements::score() const
     return m_getScore->score();
 }
 
-ElementPattern NotationElements::constructElementPattern(const FilterElementsOptions* elementOptions) const
+mu::engraving::ElementPattern NotationElements::constructElementPattern(const FilterElementsOptions* elementOptions) const
 {
     mu::engraving::ElementPattern pattern;
     pattern.type = static_cast<int>(elementOptions->elementType);

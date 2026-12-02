@@ -29,6 +29,7 @@
 namespace mu::engraving {
 class Factory;
 class Note;
+class Transaction;
 enum class AccidentalVal : signed char;
 
 // NOTE: keep this in sync with accList array in accidentals.cpp
@@ -236,8 +237,12 @@ class Accidental final : public EngravingItem
 public:
 
     Accidental* clone() const override { return new Accidental(*this); }
+    void setOwnershipParent(DummyParentOr<Note, Ambitus, Ornament, Trill, TrillSegment> parent)
+    {
+        EngravingItem::setOwnershipParent(parent);
+    }
 
-    Note* note() const { return (explicitParent() && explicitParent()->isNote()) ? toNote(explicitParent()) : 0; }
+    Note* note() const;
 
     TranslatableString subtypeUserName() const override;
     void setSubtype(const AsciiStringView& s);
@@ -259,7 +264,7 @@ public:
     SymId symId() const;
 
     bool acceptDrop(EditData&) const override;
-    EngravingItem* drop(EditData&) override;
+    EngravingItem* drop(Transaction& tx, EditData&) override;
 
     bool isEditable() const override { return true; }
     void startEdit(EditData&) override { setGenerated(false); }
@@ -314,7 +319,7 @@ private:
 
     friend class Factory;
 
-    Accidental(EngravingItem* parent);
+    Accidental(DummyParentOr<Note, Ambitus, Ornament, Trill, TrillSegment> parent);
 
     AccidentalType m_accidentalType = AccidentalType::NONE;
     AccidentalBracket m_bracket = AccidentalBracket::NONE;

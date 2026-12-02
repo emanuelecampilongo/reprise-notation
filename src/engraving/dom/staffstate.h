@@ -28,6 +28,8 @@
 #include "draw/types/painterpath.h"
 
 namespace mu::engraving {
+class Transaction;
+
 enum class StaffStateType : char {
     INSTRUMENT,
     TYPE,
@@ -49,6 +51,7 @@ public:
     ~StaffState();
 
     StaffState* clone() const override { return new StaffState(*this); }
+    void setOwnershipParent(DummyParentOr<Segment> parent) { EngravingItem::setOwnershipParent(parent); }
 
     void setStaffStateType(const String&);
     void setStaffStateType(StaffStateType st) { m_staffStateType = st; }
@@ -56,12 +59,12 @@ public:
     String staffStateTypeName() const;
 
     bool acceptDrop(EditData&) const override;
-    EngravingItem* drop(EditData&) override;
+    EngravingItem* drop(Transaction& tx, EditData&) override;
 
     Instrument* instrument() const { return m_instrument; }
     void setInstrument(const Instrument* i) { *m_instrument = *i; }
     void setInstrument(const Instrument&& i) { *m_instrument = i; }
-    Segment* segment() { return (Segment*)explicitParent(); }
+    Segment* segment() { return (Segment*)ownershipParent(); }
 
     struct LayoutData : public EngravingItem::LayoutData {
         double lw = 0.0;
@@ -72,7 +75,7 @@ public:
 private:
 
     friend class Factory;
-    StaffState(EngravingItem* parent);
+    StaffState(DummyParentOr<Segment> parent);
     StaffState(const StaffState&);
 
     StaffStateType m_staffStateType = StaffStateType::INVISIBLE;

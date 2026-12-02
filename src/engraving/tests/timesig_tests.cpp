@@ -29,7 +29,9 @@
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/timesig.h"
-#include "engraving/editing/undo.h"
+#include "engraving/editing/edittimesig.h"
+#include "engraving/editing/transaction/transaction.h"
+#include "engraving/editing/transaction/undostack.h"
 
 #include "utils/scorerw.h"
 #include "utils/scorecomp.h"
@@ -50,15 +52,15 @@ class Engraving_TimesigTests : public ::testing::Test
 TEST_F(Engraving_TimesigTests, timesig01)
 {
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + "timesig01.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     Measure* m  = score->firstMeasure()->nextMeasure();
-    TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* ts = Factory::createTimeSig(score->dummy());
     ts->setSig(Fraction(3, 4), TimeSigType::NORMAL);
 
     score->startCmd(TranslatableString::untranslatable("Engraving time signature tests"));
     int staffIdx = 0;
     bool local   = false;
-    score->cmdAddTimeSig(m, staffIdx, ts, local);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, m, staffIdx, ts, local);
     score->endCmd();
 
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, u"timesig01.mscx", TIMESIG_DATA_DIR + u"timesig01-ref.mscx"));
@@ -74,13 +76,13 @@ TEST_F(Engraving_TimesigTests, timesig01)
 TEST_F(Engraving_TimesigTests, timesig02)
 {
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + "timesig-02.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     Measure* m = score->firstMeasure();
-    TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* ts = Factory::createTimeSig(score->dummy());
     ts->setSig(Fraction(3, 4), TimeSigType::NORMAL);
 
     score->startCmd(TranslatableString::untranslatable("Engraving time signature tests"));
-    score->cmdAddTimeSig(m, 0, ts, false);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, m, 0, ts, false);
     score->doLayout();
     score->endCmd();
 
@@ -100,12 +102,12 @@ TEST_F(Engraving_TimesigTests, timesig02)
 TEST_F(Engraving_TimesigTests, timesig03)
 {
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + u"timesig-03.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     Measure* m = score->firstMeasure()->nextMeasure();
-    TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* ts = Factory::createTimeSig(score->dummy());
     ts->setSig(Fraction(3, 4), TimeSigType::NORMAL);
 
-    score->cmdAddTimeSig(m, 0, ts, false);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, m, 0, ts, false);
     score->doLayout();
 
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, u"timesig-03.mscx", TIMESIG_DATA_DIR + u"timesig-03-ref.mscx"));
@@ -121,12 +123,12 @@ TEST_F(Engraving_TimesigTests, timesig03)
 TEST_F(Engraving_TimesigTests, timesig04)
 {
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + "timesig-04.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     Measure* m = score->firstMeasure()->nextMeasure();
-    TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* ts = Factory::createTimeSig(score->dummy());
     ts->setSig(Fraction(6, 4), TimeSigType::NORMAL);
 
-    score->cmdAddTimeSig(m, 0, ts, false);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, m, 0, ts, false);
     score->doLayout();
 
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, u"timesig-04.mscx", TIMESIG_DATA_DIR + u"timesig-04-ref.mscx"));
@@ -145,12 +147,12 @@ TEST_F(Engraving_TimesigTests, timesig04)
 TEST_F(Engraving_TimesigTests, timesig05)
 {
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + "timesig-05.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     Measure* m = score->firstMeasure();
-    TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* ts = Factory::createTimeSig(score->dummy());
     ts->setSig(Fraction(3, 4), TimeSigType::NORMAL);
 
-    score->cmdAddTimeSig(m, 0, ts, false);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, m, 0, ts, false);
     score->doLayout();
 
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, u"timesig-05.mscx", TIMESIG_DATA_DIR + u"timesig-05-ref.mscx"));
@@ -165,13 +167,13 @@ TEST_F(Engraving_TimesigTests, timesig05)
 TEST_F(Engraving_TimesigTests, timesig06)
 {
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + "timesig-06.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     Measure* m = score->firstMeasure();
-    TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* ts = Factory::createTimeSig(score->dummy());
     ts->setSig(Fraction(5, 4), TimeSigType::NORMAL);
 
     score->startCmd(TranslatableString::untranslatable("Engraving time signature tests"));
-    score->cmdAddTimeSig(m, 0, ts, false);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, m, 0, ts, false);
     score->doLayout();
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, u"timesig-06.mscx", TIMESIG_DATA_DIR + u"timesig-06-ref.mscx"));
     score->endCmd();
@@ -191,13 +193,13 @@ TEST_F(Engraving_TimesigTests, timesig06)
 TEST_F(Engraving_TimesigTests, timesig07)
 {
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + u"timesig-07.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     Measure* m = score->firstMeasure();
-    TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* ts = Factory::createTimeSig(score->dummy());
     ts->setSig(Fraction(3, 4), TimeSigType::NORMAL);
 
     score->startCmd(TranslatableString::untranslatable("Engraving time signature tests"));
-    score->cmdAddTimeSig(m, 0, ts, false);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, m, 0, ts, false);
     score->doLayout();
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, u"timesig-07.mscx", TIMESIG_DATA_DIR + u"timesig-07-ref.mscx"));
     score->endCmd();
@@ -224,7 +226,7 @@ TEST_F(Engraving_TimesigTests, timesig08)
     Segment* seg = m1->findSegment(SegmentType::TimeSigAnnounce, m1->endTick());
     EngravingItem* el = seg->element(staff2track(1));
 
-    EXPECT_TRUE(el) << "Should be a courtesy signature in the second staff at the end of measure 1.";
+    ASSERT_TRUE(el) << "Should be a courtesy signature in the second staff at the end of measure 1.";
     delete score;
 }
 
@@ -236,13 +238,13 @@ TEST_F(Engraving_TimesigTests, timesig08)
 TEST_F(Engraving_TimesigTests, DISABLED_timesig09)
 {
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + "timesig-09.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     Measure* m = score->firstMeasure();
-    TimeSig* ts = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* ts = Factory::createTimeSig(score->dummy());
     ts->setSig(Fraction(9, 8), TimeSigType::NORMAL);
 
     score->startCmd(TranslatableString::untranslatable("Engraving time signature tests"));
-    score->cmdAddTimeSig(m, 0, ts, false);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, m, 0, ts, false);
     score->doLayout();
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, u"timesig-09-1.mscx", TIMESIG_DATA_DIR + u"timesig-09-ref.mscx"));
     score->endCmd();
@@ -265,21 +267,21 @@ TEST_F(Engraving_TimesigTests, timesig10)
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + u"timesig-10.mscx");
 
     Measure* m1 = score->firstMeasure();
-    TimeSig* ts1 = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* ts1 = Factory::createTimeSig(score->dummy());
     ts1->setSig(Fraction(2, 2), TimeSigType::ALLA_BREVE);
 
     score->startCmd(TranslatableString::untranslatable("Engraving time signature tests"));
-    score->cmdAddTimeSig(m1, 0, ts1, false);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, m1, 0, ts1, false);
 
     Measure* m2 = m1->nextMeasure();
-    TimeSig* ts2 = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* ts2 = Factory::createTimeSig(score->dummy());
     ts2->setSig(Fraction(2, 2), TimeSigType::NORMAL);
-    TimeSig* ts3 = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* ts3 = Factory::createTimeSig(score->dummy());
     ts3->setSig(Fraction(4, 4), TimeSigType::FOUR_FOUR);
 
-    score->cmdAddTimeSig(m2, 0, ts2, false);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, m2, 0, ts2, false);
     m2 = score->firstMeasure()->nextMeasure();
-    score->cmdAddTimeSig(m2, 0, ts3, false);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, m2, 0, ts3, false);
 
     score->doLayout();
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, u"timesig-10.mscx", TIMESIG_DATA_DIR + u"timesig-10-ref.mscx"));
@@ -312,16 +314,16 @@ TEST_F(Engraving_TimesigTests, timesig_78216)
 TEST_F(Engraving_TimesigTests, timesig_11)
 {
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + u"timeSig-11.mscz");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     score->doLayout();
 
-    TimeSig* timeSig1 = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* timeSig1 = Factory::createTimeSig(score->dummy());
     timeSig1->setSig(Fraction(5, 4));
 
-    TimeSig* timeSig2 = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* timeSig2 = Factory::createTimeSig(score->dummy());
     timeSig2->setSig(Fraction(7, 8));
 
-    TimeSig* timeSig3 = Factory::createTimeSig(score->dummy()->segment());
+    TimeSig* timeSig3 = Factory::createTimeSig(score->dummy());
     timeSig3->setSig(Fraction(3, 4));
 
     Measure* secondMeas = score->firstMeasure()->nextMeasure();
@@ -331,15 +333,15 @@ TEST_F(Engraving_TimesigTests, timesig_11)
 
     // Add local timeSig to Clarinet staff at meas 3
     score->startCmd(TranslatableString::untranslatable("Engraving time signature tests"));
-    score->cmdAddTimeSig(thirdMeas, clarinetStaff, timeSig1, true);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, thirdMeas, clarinetStaff, timeSig1, true);
     score->endCmd();
     // Check timeSig exist at meas 3 and is only on Clarinet
     Segment* timeSigSegment = thirdMeas->findSegmentR(SegmentType::TimeSig, Fraction(0, 1));
-    EXPECT_TRUE(timeSigSegment);
+    ASSERT_TRUE(timeSigSegment);
     for (staff_idx_t stfIdx = 0; stfIdx < score->nstaves(); ++stfIdx) {
         EngravingItem* timeSig = timeSigSegment->element(staff2track(stfIdx));
         if (stfIdx == clarinetStaff) {
-            EXPECT_TRUE(timeSig);
+            ASSERT_TRUE(timeSig);
         } else {
             EXPECT_FALSE(timeSig);
         }
@@ -347,15 +349,15 @@ TEST_F(Engraving_TimesigTests, timesig_11)
 
     // Add local timeSig to Clarinet staff at meas 2
     score->startCmd(TranslatableString::untranslatable("Engraving time signature tests"));
-    score->cmdAddTimeSig(secondMeas, clarinetStaff, timeSig2, true);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, secondMeas, clarinetStaff, timeSig2, true);
     score->endCmd();
     // Check timeSig exist at meas 2 and is only on Clarinet
     Segment* timeSigSegment2 = secondMeas->findSegmentR(SegmentType::TimeSig, Fraction(0, 1));
-    EXPECT_TRUE(timeSigSegment2);
+    ASSERT_TRUE(timeSigSegment2);
     for (staff_idx_t stfIdx = 0; stfIdx < score->nstaves(); ++stfIdx) {
         EngravingItem* timeSig = timeSigSegment2->element(staff2track(stfIdx));
         if (stfIdx == clarinetStaff) {
-            EXPECT_TRUE(timeSig);
+            ASSERT_TRUE(timeSig);
         } else {
             EXPECT_FALSE(timeSig);
         }
@@ -364,7 +366,7 @@ TEST_F(Engraving_TimesigTests, timesig_11)
     for (staff_idx_t stfIdx = 0; stfIdx < score->nstaves(); ++stfIdx) {
         EngravingItem* timeSig = timeSigSegment->element(staff2track(stfIdx));
         if (stfIdx == clarinetStaff) {
-            EXPECT_TRUE(timeSig);
+            ASSERT_TRUE(timeSig);
         } else {
             EXPECT_FALSE(timeSig);
         }
@@ -372,13 +374,13 @@ TEST_F(Engraving_TimesigTests, timesig_11)
 
     // Add local timeSig to Oboe staff at meas 2
     score->startCmd(TranslatableString::untranslatable("Engraving time signature tests"));
-    score->cmdAddTimeSig(secondMeas, oboeStaff, timeSig3, true);
+    EditTimeSig::addTimeSig(score->transactionManager()->currentOrDummyTransaction(), score, secondMeas, oboeStaff, timeSig3, true);
     score->endCmd();
     // Check timeSig exist at meas 2 on Oboe and Clarinet
     for (staff_idx_t stfIdx = 0; stfIdx < score->nstaves(); ++stfIdx) {
         EngravingItem* timeSig = timeSigSegment2->element(staff2track(stfIdx));
         if (stfIdx == oboeStaff || stfIdx == clarinetStaff) {
-            EXPECT_TRUE(timeSig);
+            ASSERT_TRUE(timeSig);
         } else {
             EXPECT_FALSE(timeSig);
         }
@@ -387,7 +389,7 @@ TEST_F(Engraving_TimesigTests, timesig_11)
     for (staff_idx_t stfIdx = 0; stfIdx < score->nstaves(); ++stfIdx) {
         EngravingItem* timeSig = timeSigSegment->element(staff2track(stfIdx));
         if (stfIdx == clarinetStaff) {
-            EXPECT_TRUE(timeSig);
+            ASSERT_TRUE(timeSig);
         } else {
             EXPECT_FALSE(timeSig);
         }
@@ -400,14 +402,14 @@ TEST_F(Engraving_TimesigTests, timesig_11)
         }
         Segment* timeSigSeg1 = partScore->tick2segment(secondMeas->tick(), true, SegmentType::TimeSig);
         Segment* timeSigSeg2 = partScore->tick2segment(thirdMeas->tick(), true, SegmentType::TimeSig);
-        EXPECT_TRUE(timeSigSeg1);
-        EXPECT_TRUE(timeSigSeg2);
+        ASSERT_TRUE(timeSigSeg1);
+        ASSERT_TRUE(timeSigSeg2);
         if (partScore->name() == u"Oboe") {
-            EXPECT_TRUE(timeSigSeg1->element(0));
+            ASSERT_TRUE(timeSigSeg1->element(0));
             EXPECT_FALSE(timeSigSeg2->element(0));
         } else if (partScore->name() == u"Clarinet in B♭") {
-            EXPECT_TRUE(timeSigSeg1->element(0));
-            EXPECT_TRUE(timeSigSeg2->element(0));
+            ASSERT_TRUE(timeSigSeg1->element(0));
+            ASSERT_TRUE(timeSigSeg2->element(0));
         } else {
             EXPECT_FALSE(timeSigSeg1->element(0));
             EXPECT_FALSE(timeSigSeg2->element(0));
@@ -420,7 +422,7 @@ TEST_F(Engraving_TimesigTests, timesig_11)
 TEST_F(Engraving_TimesigTests, endOfMeasureTimeSigChange)
 {
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + u"endOfMeasureChange.mscz");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
 
     // Check underlying measures in all scores are the lengths expected
 
@@ -435,7 +437,7 @@ TEST_F(Engraving_TimesigTests, endOfMeasureTimeSigChange)
     // Check measures with MMRests turned on in the part are the lengths expected
 
     Score* part = score->scoreList().back();
-    EXPECT_TRUE(part);
+    ASSERT_TRUE(part);
     std::array<Fraction, 3> expectedTimeSigsMM = { Fraction(4, 4), Fraction(3, 4), Fraction(4, 4) };
 
     size_t measureCount = 0;
@@ -453,7 +455,7 @@ TEST_F(Engraving_TimesigTests, endOfMeasureTimeSigChange)
 TEST_F(Engraving_TimesigTests, endOfMeasureMMRTimeSigChange)
 {
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + u"endOfMeasureMMRChange.mscz");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
 
     // Open score
     Score* part1 = score->excerpts().at(0)->excerptScore();
@@ -469,7 +471,6 @@ TEST_F(Engraving_TimesigTests, endOfMeasureMMRTimeSigChange)
 
     Measure* part2M1MM = part2->firstMeasureMM()->nextMeasureMM();
     EXPECT_TRUE(part2M1MM->isMMRest());
-    Measure* part2M1Underlying = part2M1MM->mmRestFirst();
 
     Measure* part2M2 = part2M1MM->nextMeasureMM();
     EXPECT_FALSE(part2M2->isMMRest());
@@ -477,123 +478,115 @@ TEST_F(Engraving_TimesigTests, endOfMeasureMMRTimeSigChange)
     // Drop end repeat barline onto measure
     Segment* endBlSeg = scoreM1->findSegment(SegmentType::EndBarLine, scoreM1->endTick());
     BarLine* endBl = toBarLine(endBlSeg->element(0));
-    EXPECT_TRUE(endBl);
+    ASSERT_TRUE(endBl);
 
     EditData dropData(0);
-    BarLine* barLine = Factory::createBarLine(score->dummy()->segment());
+    BarLine* barLine = Factory::createBarLine(score->dummy());
     barLine->setBarLineType(BarLineType::END_REPEAT);
     dropData.dropElement = barLine;
     dropData.track = 0;
 
-    score->startCmd(TranslatableString::untranslatable("Timesig tests"));
-    endBl->drop(dropData);
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Timesig tests"), [&](Transaction& tx) {
+        endBl->drop(tx, dropData);
+    });
 
     // Check part1 m1 (mmr) has end of measure ts
     Segment* part1M1MMREndSeg = part1M1MM->findSegmentR(SegmentType::TimeSigAnnounce, part1M1MM->ticks());
-    EXPECT_TRUE(part1M1MMREndSeg);
+    ASSERT_TRUE(part1M1MMREndSeg);
 
     // Check part1 m2 (mmr) has NO beginning ts
-    // Ensure segments are removed correctly from underlying measures in ModifyDom::sortMeasureSegments
     Segment* part1M2MMREndSeg = part2M1MM->findSegmentR(SegmentType::TimeSigAnnounce, part1M2MM->ticks());
     EXPECT_FALSE(part1M2MMREndSeg);
 
     // Change style setting
-    score->startCmd(TranslatableString::untranslatable("Timesig tests"));
-    score->undoChangeStyleVal(Sid::changesBetweenEndStartRepeat, false);
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Timesig tests"), [&](Transaction&) {
+        score->undoChangeStyleVal(Sid::changesBetweenEndStartRepeat, false);
+    });
 
-    // Check part2 m1 (mmr & underlying) ts is 6/8
-    // Ensure segments are copied correctly to underlying measures in ModifyDom::sortMeasureSegments
-    Segment* part2M1MMRTimeSigSeg = part2M1MM->findSegmentR(SegmentType::TimeSigType, part2M1MM->ticks());
-    EXPECT_TRUE(part2M1MMRTimeSigSeg);
+    // Check part2 m1 (mmr) ts is 6/8
+    Segment* part2M1MMRTimeSigSeg = part2M1MM->findSegmentR(SegmentType::TimeSigTypes, part2M1MM->ticks());
+    ASSERT_TRUE(part2M1MMRTimeSigSeg);
     TimeSig* topTimeSig = toTimeSig(part2M1MMRTimeSigSeg->element(0));
-    EXPECT_TRUE(topTimeSig);
+    ASSERT_TRUE(topTimeSig);
     EXPECT_EQ(topTimeSig->sig(), Fraction(6, 8));
-
-    Segment* part2M1UnderlyingTimeSigSeg = part2M1Underlying->findSegmentR(SegmentType::TimeSigType, part2M1Underlying->ticks());
-    EXPECT_TRUE(part2M1UnderlyingTimeSigSeg);
-    TimeSig* underlyingTimeSig = toTimeSig(part2M1UnderlyingTimeSigSeg->element(0));
-    EXPECT_TRUE(underlyingTimeSig);
-    EXPECT_EQ(underlyingTimeSig->sig(), Fraction(6, 8));
 }
 
 TEST_F(Engraving_TimesigTests, endOfMeasureTie) {
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + u"endOfMeasureTie.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
 
     Measure* m1 = score->firstMeasure();
-    EXPECT_TRUE(m1);
+    ASSERT_TRUE(m1);
 
     Segment* tieSeg = score->tick2segment(Fraction(3, 4), true, SegmentType::ChordRest);
-    EXPECT_TRUE(tieSeg);
+    ASSERT_TRUE(tieSeg);
 
     Chord* tieChord = toChord(tieSeg->element(0));
-    EXPECT_TRUE(tieChord);
+    ASSERT_TRUE(tieChord);
 
     Note* tieNote = tieChord->upNote();
-    EXPECT_TRUE(tieNote);
+    ASSERT_TRUE(tieNote);
 
     Tie* tie = tieNote->tieFor();
-    EXPECT_TRUE(tie);
-    EXPECT_TRUE(tie->endNote());
+    ASSERT_TRUE(tie);
+    ASSERT_TRUE(tie->endNote());
 
-    score->startCmd(TranslatableString::untranslatable("TimesigTests"));
-    TimeSig* newSig = Factory::createTimeSig(score->dummy()->segment());
-    newSig->setSig(Fraction(3, 4));
-    score->cmdAddTimeSig(m1, 0, newSig, false);
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("TimesigTests"), [&](Transaction& tx) {
+        TimeSig* newSig = Factory::createTimeSig(score->dummy());
+        newSig->setSig(Fraction(3, 4));
+        EditTimeSig::addTimeSig(tx, score, m1, 0, newSig, false);
+    });
 
     // No suitable note to tie to after time sig has been changed, no tie should be present
 
     Segment* noTieSeg = score->tick2segment(Fraction(3, 4), true, SegmentType::ChordRest);
-    EXPECT_TRUE(noTieSeg);
+    ASSERT_TRUE(noTieSeg);
 
     Chord* noTieChord = toChord(noTieSeg->element(0));
-    EXPECT_TRUE(noTieChord);
+    ASSERT_TRUE(noTieChord);
 
     Note* noTieNote = noTieChord->upNote();
-    EXPECT_TRUE(noTieNote);
+    ASSERT_TRUE(noTieNote);
 
     EXPECT_FALSE(noTieNote->tieFor());
 
     score->undoRedo(true, nullptr);
 
     Segment* undoTieSeg = score->tick2segment(Fraction(3, 4), true, SegmentType::ChordRest);
-    EXPECT_TRUE(undoTieSeg);
+    ASSERT_TRUE(undoTieSeg);
 
     Chord* undoTieChord = toChord(undoTieSeg->element(0));
-    EXPECT_TRUE(undoTieChord);
+    ASSERT_TRUE(undoTieChord);
 
     Note* undoTieNote = tieChord->upNote();
-    EXPECT_TRUE(undoTieNote);
+    ASSERT_TRUE(undoTieNote);
 
     Tie* undoTie = undoTieNote->tieFor();
-    EXPECT_TRUE(undoTie);
-    EXPECT_TRUE(undoTie->endNote());
+    ASSERT_TRUE(undoTie);
+    ASSERT_TRUE(undoTie->endNote());
 }
 
 TEST_F(Engraving_TimesigTests, deleteMMRTimeSig)
 {
     // Open score
     MasterScore* score = ScoreRW::readScore(TIMESIG_DATA_DIR + u"deleteMMRTimeSig.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     EXPECT_EQ(score->measures()->size(), 34);
 
     {
         // Delete time sig
         Measure* tsMeasure = score->firstMeasureMM()->nextMeasureMM();
-        EXPECT_TRUE(tsMeasure);
+        ASSERT_TRUE(tsMeasure);
         EXPECT_TRUE(tsMeasure->isMMRest());
         EXPECT_EQ(tsMeasure->timesig(), Fraction(3, 4));
 
         Segment* tsSeg = tsMeasure->findSegmentR(SegmentType::TimeSig, Fraction(0, 1));
         TimeSig* ts = tsSeg ? toTimeSig(tsSeg->element(0)) : nullptr;
-        EXPECT_TRUE(ts);
+        ASSERT_TRUE(ts);
 
-        score->startCmd(TranslatableString::untranslatable("TimesigTests"));
-        score->cmdRemoveTimeSig(ts);
-        score->endCmd();
+        score->transactionManager()->transaction(TranslatableString::untranslatable("TimesigTests"), [&](Transaction& tx) {
+            EditTimeSig::removeTimeSig(tx, score, ts);
+        });
 
         // Check timesig has been removed
         Measure* tsMeasure2 = score->firstMeasureMM()->nextMeasureMM();
@@ -605,17 +598,17 @@ TEST_F(Engraving_TimesigTests, deleteMMRTimeSig)
     {
         // Delete time sig
         Measure* endMeasure = score->lastMeasureMM();
-        EXPECT_TRUE(endMeasure);
+        ASSERT_TRUE(endMeasure);
         EXPECT_TRUE(endMeasure->isMMRest());
         EXPECT_EQ(endMeasure->timesig(), Fraction(3, 4));
 
         Segment* tsSeg = endMeasure->findSegmentR(SegmentType::TimeSig, Fraction(0, 1));
         TimeSig* ts = tsSeg ? toTimeSig(tsSeg->element(0)) : nullptr;
-        EXPECT_TRUE(ts);
+        ASSERT_TRUE(ts);
 
-        score->startCmd(TranslatableString::untranslatable("TimesigTests"));
-        score->cmdRemoveTimeSig(ts);
-        score->endCmd();
+        score->transactionManager()->transaction(TranslatableString::untranslatable("TimesigTests"), [&](Transaction& tx) {
+            EditTimeSig::removeTimeSig(tx, score, ts);
+        });
 
         // Check timesig has been removed
         Measure* tsMeasure2 = score->lastMeasureMM();

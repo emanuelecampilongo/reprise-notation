@@ -24,6 +24,9 @@
 
 #include "layoutcontext.h"
 
+#include "modularity/ioc.h"
+#include "iapplication.h"
+
 namespace mu::engraving {
 class Page;
 class System;
@@ -38,6 +41,8 @@ enum class TextStyleType : unsigned char;
 namespace mu::engraving::rendering::score {
 class HeaderFooterLayout
 {
+    static inline muse::GlobalInject<muse::IApplication> application;
+
 public:
     static void layoutHeaderFooter(LayoutContext& ctx, Page* page);
 
@@ -65,5 +70,8 @@ private:
                                       const CharFormat& macroFormat);
 
     static bool containsTimestampMacros(const String& text);
+
+    static bool mustShowHeadersForPage(const LayoutContext& ctx, const Page* page);
+    static bool mustShowFootersForPage(const LayoutContext& ctx, const Page* page);
 };
 }

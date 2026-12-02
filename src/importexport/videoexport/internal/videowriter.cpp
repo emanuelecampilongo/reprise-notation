@@ -27,19 +27,24 @@
 #include <QThread>
 
 #include "global/concurrency/concurrent.h"
-#include "io/buffer.h"
-#include "io/file.h"
+#include "global/io/filestream.h"
 
+#include "draw/fontmetrics.h"
+#include "draw/painter.h"
+#include "draw/types/drawtypes.h"
+
+#include "engraving/dom/masterscore.h"
 #include "engraving/dom/page.h"
 #include "engraving/dom/repeatlist.h"
-#include "engraving/dom/masterscore.h"
 
 #include "notation/imasternotation.h"
+#include "notation/inotation.h"
+#include "notation/inotationelements.h" // IWYU pragma: keep
+#include "notation/inotationpainting.h"
+#include "notation/inotationplayback.h"
 #include "notation/notationtypes.h"
 
 #include "notationscene/qml/MuseScore/NotationScene/playbackcursor.h"
-
-#include "draw/fontmetrics.h"
 
 #include "defer.h"
 #include "log.h"
@@ -54,7 +59,7 @@ static muse::String notationTitle(const INotationPtr notation)
 {
     muse::String title;
     mu::engraving::Score* score = notation->elements()->msScore();
-    mu::engraving::Score* masterScore = notation->masterNotation()->masterScore();
+    mu::engraving::MasterScore* masterScore = notation->masterNotation()->masterScore();
 
     if (const mu::engraving::Text* text = score->getText(mu::engraving::TextStyleType::TITLE)) {
         title = text->plainText();
@@ -100,14 +105,19 @@ muse::Ret VideoWriter::write(INotationPtr notation, muse::io::IODevice& device, 
         return make_ret(muse::Ret::Code::InternalError);
     }
 
+    auto encoder = videoEncodeResolver()->currentVideoEncoder();
+    if (!encoder) {
+        LOGE() << "FFmpeg not found, video export is not available. "
+               << "Install FFmpeg or specify the path to its libraries in the preferences";
+        return make_ret(muse::Ret::Code::NotSupported);
+    }
+
     bool withAudio = muse::value(options, OptionKey::WITH_AUDIO, muse::Val(true)).toBool();
 
     Config cfg = makeConfig();
 
     muse::io::path_t finalPath(filePath);
     muse::io::path_t tempAudioPath = finalPath + ".tmp_audio.aac";
-
-    auto encoder = videoEncodeResolver()->currentVideoEncoder();
 
     muse::media::IVideoEncoder::Options encoderOptions;
     encoderOptions.format = "mp4";
@@ -147,6 +157,11 @@ muse::Ret VideoWriter::write(INotationPtr notation, muse::io::IODevice& device, 
         m_audioWriter = nullptr;
     }
 
+    if (m_audioFile) {
+        m_audioFile->close();
+        m_audioFile.reset();
+    }
+
     muse::Ret result = m_writeRet;
 
     encoder->finishEncode();
@@ -165,7 +180,7 @@ muse::Ret VideoWriter::write(INotationPtr notation, muse::io::IODevice& device, 
             result = m_audioRet;
         }
 
-        muse::io::File::remove(tempAudioPath);
+        fileSystem()->remove(tempAudioPath);
     }
 
     encoder->close();
@@ -256,11 +271,11 @@ void VideoWriter::startAudioExport(INotationPtr notation, const muse::io::path_t
     audioOpts[OptionKey::LEADING_SILENCE_SEC] = muse::Val(static_cast<double>(cfg.leadingSec));
     audioOpts[OptionKey::TRAILING_SILENCE_SEC] = muse::Val(static_cast<double>(cfg.trailingSec));
 
-    muse::io::Buffer audioDevice;
-    audioDevice.setMeta("file_path", audioPath.toStdString());
-    audioDevice.open(muse::io::IODevice::WriteOnly);
+    m_audioFile = std::make_unique<muse::io::FileStream>(audioPath);
+    m_audioFile->setMeta("file_path", audioPath.toStdString());
+    m_audioFile->open(muse::io::IODevice::WriteOnly);
 
-    m_audioWriter->write(notation, audioDevice, audioOpts);
+    m_audioWriter->write(notation, *m_audioFile, audioOpts);
 }
 
 muse::Ret VideoWriter::writeList(const INotationPtrList&, muse::io::IODevice&, const Options&)
@@ -501,8 +516,6 @@ bool VideoWriter::generateLeadingFrames(muse::media::IVideoEncoderPtr encoder, I
     double subtitleTop = titleRect.bottom() + subtitleOffset;
     muse::RectF subtitleRect(textLeft, subtitleTop, maxTextWidth, subtitleHeight);
 
-    const int textFlags = AlignCenter | TextWordWrap;
-
     for (int f = 0; f < leadingFrameCount; f++) {
         if (m_abort) {
             m_writeRet = make_ret(muse::Ret::Code::Cancel);
@@ -515,11 +528,11 @@ bool VideoWriter::generateLeadingFrames(muse::media::IVideoEncoderPtr encoder, I
         painter.fillRect(frameRect, Color::BLACK);
         painter.setPen(Color::WHITE);
         painter.setFont(titleFont);
-        painter.drawText(titleRect, textFlags, title);
+        painter.drawText(titleRect, AlignCenter, TextWordWrap, title);
 
         if (!subtitle.isEmpty()) {
             painter.setFont(subtitleFont);
-            painter.drawText(subtitleRect, textFlags, subtitle);
+            painter.drawText(subtitleRect, AlignCenter, TextWordWrap, subtitle);
         }
 
         encoder->encodeImage(frame);
@@ -536,14 +549,7 @@ bool VideoWriter::generateTrailingFrames(muse::media::IVideoEncoderPtr encoder, 
     }
 
     static const muse::io::path_t RESOURCE_PATH = ":/videoexport/internal/resources/video_made_with.mp4";
-
-    muse::io::File resource(RESOURCE_PATH);
-    if (!resource.open(muse::io::File::ReadOnly)) {
-        return true;
-    }
-
-    muse::ByteArray videoData = resource.readAll();
-    resource.close();
+    muse::ByteArray videoData = fileSystem()->readFile(RESOURCE_PATH).val;
 
     encoder->encodeVideo(videoData, trailingFrameCount);
 

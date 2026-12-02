@@ -1,5 +1,5 @@
 
-// --test-case ./vtest/vtest.js --test-case-context ./vtest/vtest_context.json
+// --test-case ./vtest/vtest.js --test-case-mode console --test-case-context ./vtest/vtest_context.json
 
 const THIS_SCRIPT = api.context.globalVal("script_path")
 const CONTEXT_PATH = api.context.globalVal("context_path")
@@ -57,14 +57,14 @@ function main()
 {
     api.log.info("Hello from VTest.js")
 
-    api.autobot.setInterval(100)
-    api.autobot.runTestCase(testCase)
+    api.testflow.setInterval(100)
+    api.testflow.runTestCase(testCase)
 }
 
 function fatalIfFailed(r)
 {
     if (!r.success) {
-        api.autobot.fatal(r.text)
+        api.testflow.fatal(r.text)
     }
 }
 

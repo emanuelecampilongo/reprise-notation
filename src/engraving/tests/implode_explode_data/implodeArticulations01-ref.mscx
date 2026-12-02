@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<museScore version="4.70">
+<museScore version="5.00">
   <Score>
     <eid>ktabKqrM6XD_aDToQuO8aSE</eid>
     <Division>480</Division>
@@ -70,16 +70,18 @@
         </section>
       </Order>
     <Part id="1">
+      <eid>2njztx2cS/P_2njztx2cS/P</eid>
       <Staff>
         <eid>A9Yf5a4dNHJ_A3U2babjyCI</eid>
         <StaffType group="pitched">
           <name>stdNormal</name>
           </StaffType>
         </Staff>
-      <trackName>Flute</trackName>
       <Instrument id="flute">
-        <longName>Flute</longName>
-        <shortName>Fl.</shortName>
+        <InstrumentLabel>
+          <longName>Flute</longName>
+          <shortName>Fl.</shortName>
+          </InstrumentLabel>
         <trackName>Flute</trackName>
         <minPitchP>59</minPitchP>
         <maxPitchP>98</maxPitchP>
@@ -112,7 +114,7 @@
               <eid>DVM0eCubh2N_GAcIHX0NTqN</eid>
               </Articulation>
             <Note>
-              <eid>2njztx2cS/P_2njztx2cS/P</eid>
+              <eid>3njztx2cS/P_3njztx2cS/P</eid>
               <pitch>67</pitch>
               <tpc>15</tpc>
               </Note>
@@ -134,7 +136,7 @@
               <eid>lOJx3S2HY2G_w9mBp8VXsiL</eid>
               </Articulation>
             <Note>
-              <eid>3njztx2cS/P_3njztx2cS/P</eid>
+              <eid>4njztx2cS/P_4njztx2cS/P</eid>
               <pitch>69</pitch>
               <tpc>17</tpc>
               </Note>
@@ -152,7 +154,7 @@
               <eid>BIeM6G8fAdC_Hb0luisNxpH</eid>
               </Articulation>
             <Note>
-              <eid>4njztx2cS/P_4njztx2cS/P</eid>
+              <eid>5njztx2cS/P_5njztx2cS/P</eid>
               <pitch>71</pitch>
               <tpc>19</tpc>
               </Note>
@@ -174,7 +176,7 @@
               <eid>nm+utS03OkB_qpFpdhJ+wUK</eid>
               </Articulation>
             <Note>
-              <eid>5njztx2cS/P_5njztx2cS/P</eid>
+              <eid>6njztx2cS/P_6njztx2cS/P</eid>
               <pitch>72</pitch>
               <tpc>14</tpc>
               </Note>

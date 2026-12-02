@@ -129,6 +129,8 @@ class Spacer;
 class StaffLines;
 class StaffState;
 class StaffText;
+class StaveSharingChange;
+class StaveSharingLabel;
 class StaffTypeChange;
 class Stem;
 class StemSlash;
@@ -255,6 +257,8 @@ private:
     static void draw(const StaffLines* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const StaffState* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const StaffText* item, muse::draw::Painter* painter, const PaintOptions& opt);
+    static void draw(const StaveSharingChange* item, muse::draw::Painter* painter, const PaintOptions& opt);
+    static void draw(const StaveSharingLabel* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const StaffTypeChange* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const Stem* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const StemSlash* item, muse::draw::Painter* painter, const PaintOptions& opt);
@@ -288,5 +292,7 @@ private:
     static void draw(const TextBlock& textBlock, const TextBase* item, muse::draw::Painter* painter);
     static void draw(const TextFragment& textFragment, const TextBase* item, muse::draw::Painter* painter);
     static void drawTextLineBaseSegment(const TextLineBaseSegment* item, muse::draw::Painter* painter, const PaintOptions& opt);
+
+    static void setMask(const EngravingItem* item, muse::draw::Painter* painter);
 };
 }

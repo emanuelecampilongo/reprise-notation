@@ -21,8 +21,19 @@
  */
 
 #include "notationregionsbeingprocessedmodel.h"
-#include <QtCore/qvariant.h>
-#include <QtGui/qtransform.h>
+
+#include <QTransform>
+#include <QVariant>
+
+#include "engraving/dom/measure.h"
+#include "engraving/dom/score.h"
+#include "engraving/dom/segment.h"
+#include "engraving/dom/system.h"
+
+#include "notation/imasternotation.h"
+#include "notation/inotation.h"
+#include "notation/inotationparts.h" // IWYU pragma: keep
+#include "notation/inotationplayback.h" // IWYU pragma: keep
 
 using namespace muse::audio;
 using namespace mu::playback;
@@ -127,7 +138,7 @@ QHash<int, QByteArray> NotationRegionsBeingProcessedModel::roleNames() const
 void NotationRegionsBeingProcessedModel::load()
 {
     clear();
-    globalContext()->currentMasterNotationChanged().onNotify(this, [this]() {
+    projectSession()->masterNotationChanged().onNotify(this, [this]() {
         clear();
     });
 
@@ -138,12 +149,12 @@ void NotationRegionsBeingProcessedModel::load()
 
     listenViewModeChanges();
 
-    globalContext()->currentNotationChanged().onNotify(this, [this]() {
+    projectSession()->currentNotationChanged().onNotify(this, [this]() {
         listenViewModeChanges();
         setRegions(calculateRegions(m_tracksBeingProcessed));
     });
 
-    globalContext()->playbackState()->playbackStatusChanged().onReceive(this, [this](muse::audio::PlaybackStatus) {
+    playbackController()->isPlayingChanged().onReceive(this, [this](bool) {
         onIsPlayingChanged();
     });
 
@@ -187,7 +198,7 @@ void NotationRegionsBeingProcessedModel::setNotationViewMatrix(const QVariant& m
 
 bool NotationRegionsBeingProcessedModel::isPlaying() const
 {
-    return globalContext()->playbackState()->playbackStatus() == muse::audio::PlaybackStatus::Running;
+    return playbackController()->isPlaying();
 }
 
 void NotationRegionsBeingProcessedModel::clear()
@@ -252,7 +263,7 @@ void NotationRegionsBeingProcessedModel::onIsPlayingChanged()
 
 void NotationRegionsBeingProcessedModel::listenViewModeChanges()
 {
-    INotationPtr notation = globalContext()->currentNotation();
+    INotationPtr notation = projectSession()->currentNotation();
     if (!notation) {
         return;
     }
@@ -270,9 +281,7 @@ void NotationRegionsBeingProcessedModel::startListeningToProgress(const TrackId 
         return;
     }
 
-    const TrackSequenceId sequenceId = playbackController()->currentTrackSequenceId();
-
-    playback()->inputProcessingProgress(sequenceId, trackId)
+    playback()->inputProcessingProgress(trackId)
     .onResolve(this, [this, instrumentTrackId](InputProcessingProgress inputProgress) {
         if (inputProgress.isStarted) {
             onProgressStarted(instrumentTrackId);
@@ -323,7 +332,7 @@ void NotationRegionsBeingProcessedModel::onProgressStarted(const InstrumentTrack
 
 void NotationRegionsBeingProcessedModel::onChunksReceived(const InstrumentTrackId& instrumentTrackId, const ChunkInfoList& chunks)
 {
-    const notation::IMasterNotationPtr master = globalContext()->currentMasterNotation();
+    const notation::IMasterNotationPtr master = projectSession()->masterNotation();
     if (!master) {
         return;
     }
@@ -340,8 +349,8 @@ void NotationRegionsBeingProcessedModel::onChunksReceived(const InstrumentTrackI
 
     for (const InputProcessingProgress::ChunkInfo& chunk : chunks) {
         TickRange range;
-        range.tickFrom = master->playback()->secToPlayedTick(chunk.start);
-        range.tickTo = master->playback()->secToPlayedTick(chunk.end);
+        range.tickFrom = master->playback()->secToTick(chunk.start);
+        range.tickTo = master->playback()->secToTick(chunk.end);
 
         if (!muse::contains(info.ranges, range)) {
             info.ranges.push_back(range);
@@ -449,7 +458,7 @@ QList<NotationRegionsBeingProcessedModel::RegionInfo> NotationRegionsBeingProces
         return {};
     }
 
-    const notation::INotationPtr notation = globalContext()->currentNotation();
+    const notation::INotationPtr notation = projectSession()->currentNotation();
     if (!notation) {
         return {};
     }

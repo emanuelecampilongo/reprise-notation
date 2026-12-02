@@ -27,6 +27,8 @@
 #include "textbase.h"
 
 namespace mu::engraving {
+class Transaction;
+
 //---------------------------------------------------------
 //   Lyrics
 //---------------------------------------------------------
@@ -51,12 +53,13 @@ public:
     ~Lyrics();
 
     Lyrics* clone() const override { return new Lyrics(*this); }
+    void setOwnershipParent(DummyParentOr<ChordRest> parent) { EngravingItem::setOwnershipParent(parent); }
     bool acceptDrop(EditData&) const override;
-    EngravingItem* drop(EditData&) override;
+    EngravingItem* drop(Transaction& tx, EditData&) override;
 
-    Segment* segment() const { return toSegment(explicitParent()->explicitParent()); }
-    Measure* measure() const { return toMeasure(explicitParent()->explicitParent()->explicitParent()); }
-    ChordRest* chordRest() const { return toChordRest(explicitParent()); }
+    Segment* segment() const { return toSegment(ownershipParent()->ownershipParent()); }
+    Measure* measure() const { return toMeasure(ownershipParent()->ownershipParent()->ownershipParent()); }
+    ChordRest* chordRest() const { return toChordRest(ownershipParent()); }
 
     int subtype() const override { return m_verse; }
     TranslatableString subtypeUserName() const override;
@@ -91,12 +94,13 @@ public:
     bool allowTimeAnchor() const override { return false; }
 
     using EngravingObject::undoChangeProperty;
-    void paste(EditData& ed, const String& txt) override;
+    void paste(const String& txt) override;
 
     PropertyValue getProperty(Pid propertyId) const override;
     bool setProperty(Pid propertyId, const PropertyValue&) override;
     PropertyValue propertyDefault(Pid id) const override;
     void undoChangeProperty(Pid id, const PropertyValue&, PropertyFlags ps) override;
+    void reset() override;
     void triggerLayout() const override;
 
     double yRelativeToStaff() const;
@@ -108,7 +112,7 @@ public:
 private:
 
     friend class Factory;
-    Lyrics(ChordRest* parent);
+    Lyrics(DummyParentOr<ChordRest> parent);
     Lyrics(const Lyrics&);
 
     int m_verse = 0;              // row index
@@ -130,25 +134,31 @@ class LyricsLine : public SLine
     DECLARE_CLASSOF(ElementType::LYRICSLINE)
 
 public:
-    LyricsLine(EngravingItem* parent);
+    LyricsLine(DummyParentOr<Lyrics> parent);
     LyricsLine(const LyricsLine&);
 
     LyricsLine* clone() const override { return new LyricsLine(*this); }
+    void setOwnershipParent(DummyParentOr<Lyrics> parent) { EngravingItem::setOwnershipParent(parent); }
 
-    LineSegment* createLineSegment(System* parent) override;
+    Anchor anchor() const override { return Anchor::SEGMENT; }
+
+    LineSegment* createLineSegment() override;
     void removeUnmanaged() override;
 
-    virtual Lyrics* lyrics() const { return toLyrics(explicitParent()); }
+    virtual Lyrics* lyrics() const { return toLyrics(ownershipParent()); }
     Lyrics* nextLyrics() const { return m_nextLyrics; }
     void setNextLyrics(Lyrics* l) { m_nextLyrics = l; }
     virtual bool isEndMelisma() const { return lyrics() && lyrics()->ticks().isNotZero(); }
     bool isDash() const { return !isEndMelisma(); }
+
     bool setProperty(Pid propertyId, const PropertyValue& v) override;
     PropertyValue propertyDefault(Pid id) const override;
     Sid getPropertyStyle(Pid) const override;
 
 protected:
-    LyricsLine(const ElementType& type, EngravingItem* parent, ElementFlags = ElementFlag::NOTHING);
+    LyricsLine(const ElementType& type, DummyParentOr<Lyrics> parent, ElementFlags = ElementFlag::NOTHING);
+
+    bool isInSpannerMap() const override { return false; }
 
     Lyrics* m_nextLyrics = nullptr;
 
@@ -166,7 +176,7 @@ class LyricsLineSegment : public LineSegment
     DECLARE_CLASSOF(ElementType::LYRICSLINE_SEGMENT)
 
 public:
-    LyricsLineSegment(LyricsLine*, System* parent);
+    LyricsLineSegment(LyricsLine*);
 
     LyricsLineSegment* clone() const override { return new LyricsLineSegment(*this); }
 
@@ -201,7 +211,7 @@ public:
     DECLARE_LAYOUTDATA_METHODS(LyricsLineSegment)
 
 protected:
-    LyricsLineSegment(const ElementType& type, LyricsLine* sp, System* parent, ElementFlags f = ElementFlag::NOTHING);
+    LyricsLineSegment(const ElementType& type, LyricsLine* sp, ElementFlags f = ElementFlag::NOTHING);
     void rebaseAnchors(EditData&, Grip) override;
 };
 
@@ -211,10 +221,11 @@ class PartialLyricsLine final : public LyricsLine
     DECLARE_CLASSOF(ElementType::PARTIAL_LYRICSLINE)
 
 public:
-    PartialLyricsLine(EngravingItem* parent);
+    PartialLyricsLine(DummyParent* parent);
     PartialLyricsLine(const PartialLyricsLine&);
     PartialLyricsLine* clone() const override { return new PartialLyricsLine(*this); }
-    LineSegment* createLineSegment(System* parent) override;
+    void setOwnershipParent(EngravingObject*) = delete;
+    LineSegment* createLineSegment() override;
 
     Lyrics* lyrics() const override { return nullptr; }
 
@@ -224,21 +235,27 @@ public:
     void setVerse(int val) { m_verse = val; }
     int verse() const { return m_verse; }
 
+    void setCenterBetweenStaves(AutoOnOff v) { m_centerBetweenStaves = v; }
+    AutoOnOff centerBetweenStaves() const { return m_centerBetweenStaves; }
+
     PropertyValue getProperty(Pid propertyId) const override;
     bool setProperty(Pid propertyId, const PropertyValue&) override;
     PropertyValue propertyDefault(Pid propertyId) const override;
     Sid getPropertyStyle(Pid propertyId) const override;
     void undoChangeProperty(Pid id, const PropertyValue&, PropertyFlags ps) override;
+    void reset() override;
 
     Lyrics* findLyricsInPreviousRepeatSeg() const;
     Lyrics* findAdjacentLyricsOrDefault() const;
 
 protected:
     void doComputeEndElement() override;
+    bool isInSpannerMap() const override { return true; }
 
 private:
     bool m_isEndMelisma = false;
     int m_verse = 0;
+    AutoOnOff m_centerBetweenStaves = AutoOnOff::AUTO;
 };
 
 class PartialLyricsLineSegment final : public LyricsLineSegment
@@ -247,7 +264,7 @@ class PartialLyricsLineSegment final : public LyricsLineSegment
     DECLARE_CLASSOF(ElementType::PARTIAL_LYRICSLINE_SEGMENT)
 
 public:
-    PartialLyricsLineSegment(PartialLyricsLine*, System* parent);
+    PartialLyricsLineSegment(PartialLyricsLine*);
 
     LyricsLineSegment* clone() const override { return new PartialLyricsLineSegment(*this); }
 

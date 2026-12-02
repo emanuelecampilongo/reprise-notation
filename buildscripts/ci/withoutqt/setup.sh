@@ -29,6 +29,7 @@ df -h .
 
 BUILD_TOOLS=$HOME/build_tools
 ENV_FILE=$BUILD_TOOLS/environment.sh
+COMPILER="clang" # gcc, clang
 
 mkdir -p $BUILD_TOOLS
 
@@ -41,64 +42,15 @@ echo "echo 'Setup MuseScore build environment'" >> $ENV_FILE
 # GET DEPENDENCIES
 ##########################################################################
 
-# DISTRIBUTION PACKAGES
-
-# These are installed by default on Travis CI, but not on Docker
-apt_packages_basic=(
-  # Alphabetical order please!
-  file
-  git
-  software-properties-common # installs `add-apt-repository`
-  unzip
-  p7zip-full
-  )
-
-# These are the same as on Travis CI
-apt_packages_standard=(
+apt_packages=(
   # Alphabetical order please!
   curl
-  libasound2-dev 
-  libfontconfig1-dev
-  libfreetype6-dev
-  libfreetype6
-  libgl1-mesa-dev
-  libjack-dev
-  libnss3-dev
-  libportmidi-dev
-  libpulse-dev
-  libsndfile1-dev
-  make
+  p7zip-full
+  unzip
   wget
   )
 
-# MuseScore compiles without these but won't run without them
-apt_packages_runtime=(
-  # Alphabetical order please!
-  libcups2
-  libdbus-1-3
-  libegl1-mesa-dev
-  libodbc1
-  libpq-dev
-  libxcomposite-dev
-  libxcursor-dev
-  libxi-dev
-  libxkbcommon-x11-0
-  libxrandr2
-  libxtst-dev
-  libdrm-dev
-  libxcb-icccm4
-  libxcb-image0
-  libxcb-keysyms1
-  libxcb-randr0
-  libxcb-render-util0
-  libxcb-xinerama0
-  )
-
-sudo apt-get update # no package lists in Docker image
-sudo apt-get install -y --no-install-recommends \
-  "${apt_packages_basic[@]}" \
-  "${apt_packages_standard[@]}" \
-  "${apt_packages_runtime[@]}" 
+sudo apt install -y --no-install-recommends "${apt_packages[@]}"
 
 
 ##########################################################################
@@ -106,18 +58,46 @@ sudo apt-get install -y --no-install-recommends \
 ##########################################################################
 
 # COMPILER
+if [ "$COMPILER" == "gcc" ]; then
 
-gcc_version="10"
-sudo apt-get install -y --no-install-recommends "g++-${gcc_version}"
-sudo update-alternatives \
-  --install /usr/bin/gcc gcc "/usr/bin/gcc-${gcc_version}" 40 \
-  --slave /usr/bin/g++ g++ "/usr/bin/g++-${gcc_version}"
+  gcc_version="14"
+  sudo apt install -y --no-install-recommends "g++-${gcc_version}"
 
-echo export CC="/usr/bin/gcc-${gcc_version}" >> ${ENV_FILE}
-echo export CXX="/usr/bin/g++-${gcc_version}" >> ${ENV_FILE}
+  for alt in gcc g++; do
+    if update-alternatives --query "$alt" >/dev/null 2>&1; then
+      sudo update-alternatives --remove-all "$alt"
+    fi
+    sudo update-alternatives --install "/usr/bin/$alt" "$alt" "/usr/bin/${alt}-${gcc_version}" 100
+  done
 
-gcc-${gcc_version} --version
-g++-${gcc_version} --version 
+  echo export CC="/usr/bin/gcc" >> "${ENV_FILE}"
+  echo export CXX="/usr/bin/g++" >> "${ENV_FILE}"
+
+  gcc --version
+  g++ --version
+
+elif [ "$COMPILER" == "clang" ]; then
+
+  clang_version="20"
+  sudo apt install -y --no-install-recommends "clang-${clang_version}"
+  sudo apt install -y --no-install-recommends "clang-tools-${clang_version}"
+
+  for alt in clang clang++ clang-scan-deps; do
+    if update-alternatives --query "$alt" >/dev/null 2>&1; then
+      sudo update-alternatives --remove-all "$alt"
+    fi
+    sudo update-alternatives --install "/usr/bin/$alt" "$alt" "/usr/bin/${alt}-${clang_version}" 100
+  done
+
+  echo export CC="/usr/bin/clang" >> "${ENV_FILE}"
+  echo export CXX="/usr/bin/clang++" >> "${ENV_FILE}"
+
+  clang --version
+  clang++ --version
+
+else
+  echo "Unknown compiler: $COMPILER"
+fi
 
 # CMake
 echo "cmake version"

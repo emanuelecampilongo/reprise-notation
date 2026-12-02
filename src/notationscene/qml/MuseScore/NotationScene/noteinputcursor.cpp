@@ -19,7 +19,16 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "noteinputcursor.h"
+
+#include "draw/painter.h"
+
+#include "engraving/dom/staff.h"
+
+#include "notation/inotation.h"
+#include "notation/inotationinteraction.h" // IWYU pragma: keep
+#include "notation/inotationnoteinput.h"
 
 using namespace mu::notation;
 using namespace mu::engraving;
@@ -90,7 +99,7 @@ static void drawInputStringMarks(const StaffType& staffType, muse::draw::Painter
     static constexpr double LEDGER_LINE_RIGHTX = 0.75; // in % of cursor rectangle width
 
     const double spatium = staffType.spatium();
-    const double lineDist = staffType.lineDistance().toMM(spatium);
+    const double lineDist = staffType.lineDistance().toAbsolute(spatium);
 
     bool hasFret = false;
     const String text = staffType.tabBassStringPrefix(string, &hasFret);
@@ -122,7 +131,7 @@ static void drawInputStringMarks(const StaffType& staffType, muse::draw::Painter
 
 INotationNoteInputPtr NoteInputCursor::currentNoteInput() const
 {
-    auto notation = globalContext()->currentNotation();
+    auto notation = projectSession()->currentNotation();
     if (!notation) {
         return nullptr;
     }

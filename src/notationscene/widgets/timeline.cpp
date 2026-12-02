@@ -49,10 +49,20 @@
 #include "engraving/dom/timesig.h"
 #include "engraving/types/typesconv.h"
 
+#include "notation/inotationelements.h" // IWYU pragma: keep
+#include "notation/inotationinteraction.h"
+#include "notation/inotationselection.h"
+#include "notation/inotationundostack.h" // IWYU pragma: keep
+
+#include "instrumentsscene/instrumentscommands.h"
+
 #include "log.h"
 
 using namespace mu::notation;
 using namespace mu::engraving;
+using namespace mu::instrumentsscene;
+
+using namespace Qt::StringLiterals;
 
 //---------------------------------------------------------
 //   TRowLabels
@@ -1035,7 +1045,7 @@ void Timeline::drawGrid(int globalRows, int globalCols, int startMeasure, int en
                 }
             }
 
-            graphicsRectItem->setToolTip(initialLetter + QString(" ") + QString::number(currMeasure->no() + 1) + QString(", ") + partName);
+            graphicsRectItem->setToolTip(initialLetter + u" "_s + QString::number(currMeasure->measureNumber() + 1) + u", "_s + partName);
             graphicsRectItem->setPen(QPen(activeTheme().backgroundColor));
             graphicsRectItem->setBrush(QBrush(colorBox(graphicsRectItem)));
             graphicsRectItem->setZValue(-3);
@@ -1511,7 +1521,7 @@ void Timeline::measureMeta(Segment*, int*, int pos)
     }
 
     // Add measure number
-    QString measureNumber = (currMeasure->irregular()) ? "( )" : QString::number(currMeasure->no() + 1);
+    QString measureNumber = (currMeasure->excludeFromNumbering()) ? u"( )"_s : QString::number(currMeasure->measureNumber() + 1);
     QGraphicsTextItem* graphicsTextItem = new QGraphicsTextItem(measureNumber);
     graphicsTextItem->setData(keyItemType, QVariant::fromValue(ItemType::TYPE_META));
     graphicsTextItem->setDefaultTextColor(activeTheme().measureMetaColor);
@@ -2267,7 +2277,7 @@ void Timeline::mousePressEvent(QMouseEvent* event)
             if (event->modifiers() == Qt::ShiftModifier) {
                 if (currMeasure->mmRest()) {
                     currMeasure = currMeasure->mmRest();
-                } else if (currMeasure->mmRestCount() == -1) {
+                } else if (!currMeasure->isMMRest()) {
                     currMeasure = currMeasure->prevMeasureMM();
                 }
 
@@ -2278,7 +2288,7 @@ void Timeline::mousePressEvent(QMouseEvent* event)
                 if (interaction()->selection()->isNone()) {
                     if (currMeasure->mmRest()) {
                         currMeasure = currMeasure->mmRest();
-                    } else if (currMeasure->mmRestCount() == -1) {
+                    } else if (!currMeasure->isMMRest()) {
                         currMeasure = currMeasure->prevMeasureMM();
                     }
 
@@ -2292,7 +2302,7 @@ void Timeline::mousePressEvent(QMouseEvent* event)
             } else {
                 if (currMeasure->mmRest()) {
                     currMeasure = currMeasure->mmRest();
-                } else if (currMeasure->mmRestCount() == -1) {
+                } else if (!currMeasure->isMMRest()) {
                     currMeasure = currMeasure->prevMeasureMM();
                 }
 
@@ -2450,12 +2460,12 @@ void Timeline::mouseReleaseEvent(QMouseEvent*)
                 // Focus selection of mmRests here
                 if (tlMeasure->mmRest()) {
                     tlMeasure = tlMeasure->mmRest();
-                } else if (tlMeasure->mmRestCount() == -1) {
+                } else if (!tlMeasure->isMMRest()) {
                     tlMeasure = tlMeasure->prevMeasureMM();
                 }
                 if (brMeasure->mmRest()) {
                     brMeasure = brMeasure->mmRest();
-                } else if (brMeasure->mmRestCount() == -1) {
+                } else if (!brMeasure->isMMRest()) {
                     brMeasure = brMeasure->prevMeasureMM();
                 }
 
@@ -3057,7 +3067,7 @@ void Timeline::toggleShow(int staff)
     m_notation->undoStack()->prepareChanges(actionName);
     part->undoChangeProperty(Pid::VISIBLE, newShow);
     m_notation->undoStack()->commitChanges();
-    m_notation->notationChanged().notify();
+    m_notation->notationChanged().send(muse::RectF());
 }
 
 //---------------------------------------------------------
@@ -3237,7 +3247,7 @@ void Timeline::updateTimelineTheme()
 
 void Timeline::requestInstrumentDialog()
 {
-    dispatcher()->dispatch("instruments");
+    commandDispatcher()->dispatch(INSTRUMENTS_SELECT_COMMAND);
 }
 
 INotationInteractionPtr Timeline::interaction() const

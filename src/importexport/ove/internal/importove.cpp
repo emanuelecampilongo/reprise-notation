@@ -34,6 +34,7 @@
 #include "engraving/dom/box.h"
 #include "engraving/dom/bracket.h"
 #include "engraving/dom/breath.h"
+#include "engraving/editing/editstaffbrackets.h"
 #include "engraving/dom/chord.h"
 #include "engraving/dom/clef.h"
 #include "engraving/dom/drumset.h"
@@ -60,6 +61,7 @@
 #include "engraving/dom/staff.h"
 #include "engraving/dom/tempotext.h"
 #include "engraving/dom/text.h"
+#include "engraving/types/constants.h"
 #include "engraving/dom/timesig.h"
 #include "engraving/dom/tuplet.h"
 #include "engraving/dom/tremolosinglechord.h"
@@ -68,11 +70,13 @@
 #include "engraving/dom/rehearsalmark.h"
 #include "engraving/dom/marker.h"
 #include "engraving/dom/jump.h"
-#include "engraving/dom/bracketItem.h"
+#include "engraving/dom/bracketitem.h"
 #include "engraving/editing/transpose.h"
 
 #include "modularity/ioc.h"
 #include "importexport/ove/ioveconfiguration.h"
+
+#include "global/realfn.h"
 
 #include "log.h"
 
@@ -235,6 +239,7 @@ private:
     void convertOctaveShifts(Measure* measure, int part, int staff, int track);
 
     ovebase::NoteContainer* getContainerByPos(int part, int staff, const ovebase::MeasurePos& pos);
+    QList<ovebase::NoteContainer*> getContainersByPos(int part, int staff, const ovebase::MeasurePos& pos);
     // ovebase::MusicData* getMusicDataByUnit(int part, int staff, int measure, int unit, ovebase::MusicDataType type);
     ovebase::MusicData* getCrossMeasureElementByPos(int part, int staff, const ovebase::MeasurePos& pos, int voice,
                                                     ovebase::MusicDataType type);
@@ -325,10 +330,10 @@ void OveToMScore::createStructure()
     }
 
     for (i = 0; i < m_ove->getMeasureCount(); ++i) {
-        Measure* measure  = Factory::createMeasure(m_score->dummy()->system());
+        Measure* measure  = Factory::createMeasure(m_score);
         int tick = m_mtt->getTick(i, 0);
         measure->setTick(Fraction::fromTicks(tick));
-        measure->setNo(i);
+        measure->setMeasureNumber(i);
         m_score->measures()->append(measure);
     }
 }
@@ -359,7 +364,7 @@ void addText(VBox*& vbox, Score* s, QString strTxt, TextStyleType stl)
 {
     if (!strTxt.isEmpty()) {
         if (vbox == 0) {
-            vbox = Factory::createVBox(s->dummy()->system());
+            vbox = Factory::createVBox(s);
         }
         Text* text = Factory::createText(vbox, stl);
         text->setPlainText(strTxt);
@@ -431,8 +436,8 @@ void OveToMScore::convertGroups()
 
             // brace
             if (j == 0 && partStaffCount == 2) {
-                staff->setBracketType(0, BracketType::BRACE);
-                staff->setBracketSpan(0, 2);
+                EditStaffBrackets::setBracketType(m_score, staffIndex, 0, BracketType::BRACE);
+                EditStaffBrackets::setBracketSpan(m_score, staffIndex, 0, 2);
                 staff->setBarLineSpan(true);
             }
 
@@ -442,7 +447,8 @@ void OveToMScore::convertGroups()
                 int span = staffPtr->getGroupStaffCount() + 1;
                 int endStaff = staffIndex + span;
                 if (span > 0 && endStaff >= staffIndex && endStaff <= m_ove->getTrackCount()) {
-                    staff->addBracket(Factory::createBracketItem(staff->score()->dummy(), BracketType::NORMAL, span));
+                    EditStaffBrackets::addBracket(m_score, staffIndex,
+                                                  Factory::createBracketItem(m_score->dummy(), BracketType::NORMAL, span));
                     staff->setBarLineSpan(static_cast<bool>(span));
                 }
             }
@@ -771,8 +777,8 @@ void OveToMScore::convertLineBreak()
 
         for (int i = 0; i < m_ove->getLineCount(); ++i) {
             ovebase::Line* line = m_ove->getLine(i);
-            if (measure->no() > 0) {
-                if ((int)line->getBeginBar() + (int)line->getBarCount() - 1 == measure->no()) {
+            if (measure->measureNumber() > 0) {
+                if ((int)line->getBeginBar() + (int)line->getBarCount() - 1 == measure->measureNumber()) {
                     LayoutBreak* lb = Factory::createLayoutBreak(measure);
                     lb->setTrack(0);
                     lb->setLayoutBreakType(LayoutBreakType::LINE);
@@ -962,11 +968,25 @@ void OveToMScore::convertSignatures()
     }
 
     std::map<int, double>::iterator it;
-    int lastTempo = 0;
+    double lastTempo = 0.0;
     for (it=tempos.begin(); it != tempos.end(); ++it) {
-        if (it == tempos.begin() || (*it).second != lastTempo) {
-            double tpo = ((*it).second) / 60.0;
-            m_score->setTempo(Fraction::fromTicks((*it).first), tpo);
+        if (it == tempos.begin() || !muse::RealIsEqual((*it).second, lastTempo)) {
+            const double tpo = ((*it).second) / 60.0;
+            const bool isDefault = it == tempos.begin() && muse::RealIsEqual(tpo, Constants::DEFAULT_TEMPO.val);
+
+            if (!isDefault) {
+                Fraction tick = Fraction::fromTicks((*it).first);
+                Measure* measure = m_score->tick2measure(tick);
+                if (measure) {
+                    Segment* s = measure->getSegment(SegmentType::ChordRest, tick);
+                    TempoText* t = Factory::createTempoText(s);
+                    t->setXmlText(String(u"<sym>metNoteQuarterUp</sym> = %1").arg(qRound(tpo * 60.0)));
+                    t->setTempo(tpo);
+                    t->setVisible(false);
+                    t->setTrack(0);
+                    s->add(t);
+                }
+            }
         }
 
         lastTempo = (*it).second;
@@ -1232,7 +1252,7 @@ void OveToMScore::convertMeasure(Measure* measure)
         int partStaffCount = m_ove->getStaffCount(i);
 
         for (int j = 0; j < partStaffCount; ++j) {
-            int measureID = measure->no();
+            int measureID = measure->measureNumber();
 
             if (measureID >= 0 && measureID < measureCount) {
                 int trackIndex = (staffCount + j) * VOICES;
@@ -1260,7 +1280,7 @@ void OveToMScore::convertLines(Measure* measure)
         int partStaffCount = m_ove->getStaffCount(i);
 
         for (int j = 0; j < partStaffCount; ++j) {
-            int measureID = measure->no();
+            int measureID = measure->measureNumber();
 
             if (measureID >= 0 && measureID < measureCount) {
                 int trackIndex = (staffCount + j) * VOICES;
@@ -1277,15 +1297,15 @@ void OveToMScore::convertLines(Measure* measure)
 
 void OveToMScore::convertMeasureMisc(Measure* measure, int part, int staff, int track)
 {
-    ovebase::Measure* measurePtr = m_ove->getMeasure(measure->no());
-    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->no());
+    ovebase::Measure* measurePtr = m_ove->getMeasure(measure->measureNumber());
+    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->measureNumber());
     if (measurePtr == 0 || measureData == 0) {
         return;
     }
 
     // pickup
     if (measurePtr->getIsPickup()) {
-        measure->setIrregular(true);
+        measure->setExcludeFromNumbering(true);
     }
 
     // multiple measure rest
@@ -1352,7 +1372,7 @@ void OveToMScore::convertMeasureMisc(Measure* measure, int part, int staff, int 
         ovebase::Text* textPtr = static_cast<ovebase::Text*>(texts[i]);
         if (textPtr->getTextType() == ovebase::Text::Type::Rehearsal) {
             Segment* s = measure->getSegment(SegmentType::ChordRest,
-                                             Fraction::fromTicks(m_mtt->getTick(measure->no(), 0)));
+                                             Fraction::fromTicks(m_mtt->getTick(measure->measureNumber(), 0)));
             RehearsalMark* text = Factory::createRehearsalMark(s);
             text->setPlainText(textPtr->getText());
             text->setTrack(track);
@@ -1364,11 +1384,10 @@ void OveToMScore::convertMeasureMisc(Measure* measure, int part, int staff, int 
     QList<ovebase::MusicData*> tempos = measureData->getMusicDatas(ovebase::MusicDataType::Tempo);
     for (i = 0; i < tempos.size(); ++i) {
         ovebase::Tempo* tempoPtr = static_cast<ovebase::Tempo*>(tempos[i]);
-        int absTick = m_mtt->getTick(measure->no(), tempoPtr->getTick());
+        int absTick = m_mtt->getTick(measure->measureNumber(), tempoPtr->getTick());
         Segment* s = measure->getSegment(SegmentType::ChordRest, Fraction::fromTicks(absTick));
         TempoText* t = new TempoText(s);
         double tpo = (tempoPtr->getQuarterTempo()) / 60.0;
-        m_score->setTempo(Fraction::fromTicks(absTick), tpo);
 
         t->setTempo(tpo);
         QString durationTempoL;
@@ -1507,7 +1526,7 @@ Drumset* getDrumset(Score* score, int part)
 void OveToMScore::convertNotes(Measure* measure, int part, int staff, int track)
 {
     int j;
-    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->no());
+    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->measureNumber());
     QList<ovebase::NoteContainer*> containers = measureData->getNoteContainers();
     QList<ovebase::MusicData*> tuplets = measureData->getCrossMeasureElements(ovebase::MusicDataType::Tuplet,
                                                                               ovebase::MeasureData::PairType::Start);
@@ -1518,7 +1537,7 @@ void OveToMScore::convertNotes(Measure* measure, int part, int staff, int track)
     int partStaffCount = m_ove->getStaffCount(part);
 
     if (containers.empty()) {
-        int absTick = m_mtt->getTick(measure->no(), 0);
+        int absTick = m_mtt->getTick(measure->measureNumber(), 0);
         Segment* s = measure->getSegment(SegmentType::ChordRest, Fraction::fromTicks(absTick));
         cr = Factory::createRest(s);
         cr->setTicks(measure->ticks());
@@ -1529,7 +1548,7 @@ void OveToMScore::convertNotes(Measure* measure, int part, int staff, int track)
     QList<mu::engraving::Chord*> graceNotes;
     for (int i = 0; i < containers.size(); ++i) {
         ovebase::NoteContainer* container = containers[i];
-        int tick = m_mtt->getTick(measure->no(), container->getTick());
+        int tick = m_mtt->getTick(measure->measureNumber(), container->getTick());
         int noteTrack = track + container->getVoice();
 
         if (container->getIsRest()) {
@@ -1560,7 +1579,7 @@ void OveToMScore::convertNotes(Measure* measure, int part, int staff, int track)
 
             cr = measure->findChord(Fraction::fromTicks(tick), noteTrack);
             if (cr == 0) {
-                cr = Factory::createChord(m_score->dummy()->segment());
+                cr = Factory::createChord(m_score->dummy());
                 cr->setTrack(noteTrack);
 
                 // grace
@@ -1753,8 +1772,7 @@ void OveToMScore::convertNotes(Measure* measure, int part, int staff, int track)
                     tuplet->setRatio(Fraction(container->getTuplet(), container->getSpace()));
                     TDuration duration = OveNoteType_To_Duration(container->getNoteType());
                     tuplet->setBaseLen(duration);
-                    // tuplet->setTick(tick);
-                    tuplet->setParent(measure);
+                    tuplet->setTick(Fraction::fromTicks(tick));
                     // measure->add(tuplet);
                 }
             }
@@ -2063,7 +2081,7 @@ void OveToMScore::convertArticulation(
 
 void OveToMScore::convertLyrics(Measure* measure, int part, int staff, int track)
 {
-    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->no());
+    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->measureNumber());
     if (measureData == 0) {
         return;
     }
@@ -2072,9 +2090,9 @@ void OveToMScore::convertLyrics(Measure* measure, int part, int staff, int track
 
     for (int i = 0; i < lyrics.size(); ++i) {
         ovebase::Lyric* oveLyric = static_cast<ovebase::Lyric*>(lyrics[i]);
-        int tick = m_mtt->getTick(measure->no(), oveLyric->getTick());
+        int tick = m_mtt->getTick(measure->measureNumber(), oveLyric->getTick());
 
-        Lyrics* lyric = Factory::createLyrics(m_score->dummy()->chord());
+        Lyrics* lyric = Factory::createLyrics(m_score->dummy());
         lyric->setVerse(oveLyric->getVerse());
         lyric->setPlainText(oveLyric->getLyric());
         lyric->setTrack(track);
@@ -2100,7 +2118,7 @@ static const ChordDescription* harmonyFromXml(Harmony* h, const muse::String& ki
 
 void OveToMScore::convertHarmonies(Measure* measure, int part, int staff, int track)
 {
-    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->no());
+    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->measureNumber());
     if (measureData == 0) {
         return;
     }
@@ -2109,9 +2127,9 @@ void OveToMScore::convertHarmonies(Measure* measure, int part, int staff, int tr
 
     for (int i = 0; i < harmonies.size(); ++i) {
         ovebase::Harmony* harmonyPtr = static_cast<ovebase::Harmony*>(harmonies[i]);
-        int absTick = m_mtt->getTick(measure->no(), harmonyPtr->getTick());
+        int absTick = m_mtt->getTick(measure->measureNumber(), harmonyPtr->getTick());
 
-        Harmony* harmony = Factory::createHarmony(m_score->dummy()->segment());
+        Harmony* harmony = Factory::createHarmony(m_score->dummy());
         HarmonyInfo* info = new HarmonyInfo(measure->score());
 
         // TODO - does this need to be key-aware?
@@ -2191,9 +2209,24 @@ ovebase::NoteContainer* OveToMScore::getContainerByPos(int part, int staff, cons
     return 0;
 }
 
+QList<ovebase::NoteContainer*> OveToMScore::getContainersByPos(int part, int staff, const ovebase::MeasurePos& pos)
+{
+    QList<ovebase::NoteContainer*> result;
+    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, pos.getMeasure());
+    if (measureData != 0) {
+        for (ovebase::NoteContainer* container : measureData->getNoteContainers()) {
+            if (pos == container->start()->shiftMeasure(0)) {
+                result.push_back(container);
+            }
+        }
+    }
+
+    return result;
+}
+
 void OveToMScore::convertRepeats(Measure* measure, int part, int staff, int track)
 {
-    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->no());
+    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->measureNumber());
     if (measureData == 0) {
         return;
     }
@@ -2275,8 +2308,8 @@ void OveToMScore::convertRepeats(Measure* measure, int part, int staff, int trac
 
     for (i = 0; i < endings.size(); ++i) {
         ovebase::NumericEnding* ending = static_cast<ovebase::NumericEnding*>(endings[i]);
-        int absTick1 = m_mtt->getTick(measure->no(), 0);
-        int absTick2 = m_mtt->getTick(measure->no() + ending->stop()->getMeasure(), 0);
+        int absTick1 = m_mtt->getTick(measure->measureNumber(), 0);
+        int absTick2 = m_mtt->getTick(measure->measureNumber() + ending->stop()->getMeasure(), 0);
 
         if (absTick1 < absTick2) {
             Volta* volta = Factory::createVolta(m_score->dummy());
@@ -2298,7 +2331,7 @@ void OveToMScore::convertRepeats(Measure* measure, int part, int staff, int trac
 
 void OveToMScore::convertSlurs(Measure* measure, int part, int staff, int track)
 {
-    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->no());
+    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->measureNumber());
     if (measureData == 0) {
         return;
     }
@@ -2394,7 +2427,7 @@ QString OveDynamics_To_Dynamics(ovebase::DynamicsType type)
 
 void OveToMScore::convertDynamics(Measure* measure, int part, int staff, int track)
 {
-    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->no());
+    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->measureNumber());
     if (measureData == 0) {
         return;
     }
@@ -2403,7 +2436,7 @@ void OveToMScore::convertDynamics(Measure* measure, int part, int staff, int tra
 
     for (int i = 0; i < dynamics.size(); ++i) {
         ovebase::Dynamics* dynamicPtr = static_cast<ovebase::Dynamics*>(dynamics[i]);
-        int absTick = m_mtt->getTick(measure->no(), dynamicPtr->getTick());
+        int absTick = m_mtt->getTick(measure->measureNumber(), dynamicPtr->getTick());
         Segment* s = measure->getSegment(SegmentType::ChordRest, Fraction::fromTicks(absTick));
         Dynamic* dynamic = Factory::createDynamic(s);
 
@@ -2416,7 +2449,7 @@ void OveToMScore::convertDynamics(Measure* measure, int part, int staff, int tra
 
 void OveToMScore::convertExpressions(Measure* measure, int part, int staff, int track)
 {
-    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->no());
+    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->measureNumber());
     if (measureData == 0) {
         return;
     }
@@ -2425,7 +2458,7 @@ void OveToMScore::convertExpressions(Measure* measure, int part, int staff, int 
 
     for (int i = 0; i < expressions.size(); ++i) {
         ovebase::Expressions* expressionPtr = static_cast<ovebase::Expressions*>(expressions[i]);
-        int absTick = m_mtt->getTick(measure->no(), expressionPtr->getTick());
+        int absTick = m_mtt->getTick(measure->measureNumber(), expressionPtr->getTick());
         Segment* s = measure->getSegment(SegmentType::ChordRest, Fraction::fromTicks(absTick));
         Text* t = Factory::createText(s, TextStyleType::EXPRESSION);
         t->setPlainText(expressionPtr->getText());
@@ -2437,32 +2470,70 @@ void OveToMScore::convertExpressions(Measure* measure, int part, int staff, int 
 
 void OveToMScore::convertGlissandos(Measure* measure, int part, int staff, int track)
 {
-    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->no());
+    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->measureNumber());
     if (measureData == 0) {
         return;
     }
 
     QList<ovebase::MusicData*> glissandos = measureData->getCrossMeasureElements(ovebase::MusicDataType::Glissando,
-                                                                                 ovebase::MeasureData::PairType::All);
+                                                                                 ovebase::MeasureData::PairType::Start);
+
+    // A glissando has no voice of its own, so it takes the first voice that has a chord at both ends
+    auto chordAt = [this](const Fraction& tick, int noteTrack) -> Chord* {
+        ChordRest* cr = m_score->findCR(tick, noteTrack);
+        return cr && cr->isChord() && cr->tick() == tick ? toChord(cr) : nullptr;
+    };
 
     for (int i = 0; i < glissandos.size(); ++i) {
         ovebase::Glissando* glissandoPtr = static_cast<ovebase::Glissando*>(glissandos[i]);
-        ovebase::NoteContainer* startContainer = getContainerByPos(part, staff, glissandoPtr->start()->shiftMeasure(0));
-        ovebase::NoteContainer* endContainer = getContainerByPos(
-            part,
-            staff,
-            glissandoPtr->stop()->shiftMeasure(glissandoPtr->start()->getMeasure()));
+        const int startMeasure = glissandoPtr->start()->getMeasure();
+        const QList<ovebase::NoteContainer*> startContainers = getContainersByPos(part, staff, glissandoPtr->start()->shiftMeasure(0));
+        const QList<ovebase::NoteContainer*> endContainers = getContainersByPos(part, staff,
+                                                                                glissandoPtr->stop()->shiftMeasure(startMeasure));
 
-        if (startContainer != 0 && endContainer != 0) {
-            int absTick = m_mtt->getTick(measure->no(), glissandoPtr->getTick());
-            ChordRest* cr = measure->findChordRest(Fraction::fromTicks(absTick), track);
-            if (cr != 0) {
-                Glissando* g = Factory::createGlissando(cr);
-                g->setGlissandoType(GlissandoType::WAVY);
-                g->setGlissandoStyle(cr->part()->instrument(cr->tick())->glissandoStyle());
-                cr->add(g);
+        Chord* startChord = nullptr;
+        Chord* endChord = nullptr;
+        for (ovebase::NoteContainer* startContainer : startContainers) {
+            const int noteTrack = track + startContainer->getVoice();
+            startChord = chordAt(Fraction::fromTicks(m_mtt->getTick(startMeasure, startContainer->getTick())), noteTrack);
+            if (!startChord) {
+                continue;
+            }
+            for (ovebase::NoteContainer* endContainer : endContainers) {
+                if (endContainer->getVoice() != startContainer->getVoice()) {
+                    continue;
+                }
+                endChord = chordAt(Fraction::fromTicks(m_mtt->getTick(startMeasure + glissandoPtr->stop()->getMeasure(),
+                                                                      endContainer->getTick())), noteTrack);
+                if (endChord) {
+                    break;
+                }
+            }
+            if (endChord) {
+                break;
             }
         }
+
+        if (!startChord || !endChord || startChord == endChord) {
+            continue;
+        }
+
+        Note* startNote = startChord->upNote();
+        Note* endNote = endChord->upNote();
+
+        Glissando* g = Factory::createGlissando(startNote);
+        g->setGlissandoType(glissandoPtr->getStraightWavy() ? GlissandoType::STRAIGHT : GlissandoType::WAVY);
+        if (!glissandoPtr->getText().isEmpty()) {
+            g->setText(glissandoPtr->getText());
+        }
+        g->setStartElement(startNote);
+        g->setTick(startChord->tick());
+        g->setTrack(startNote->track());
+        g->setEndElement(endNote);
+        g->setTick2(endChord->tick());
+        g->setTrack2(endNote->track());
+        g->setGlissandoStyle(startNote->part()->instrument(startChord->tick())->glissandoStyle());
+        m_score->addElement(g);
     }
 }
 
@@ -2499,7 +2570,7 @@ static HairpinType OveWedgeType_To_Type(ovebase::WedgeType type)
 
 void OveToMScore::convertWedges(Measure* measure, int part, int staff, int track)
 {
-    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->no());
+    ovebase::MeasureData* measureData = m_ove->getMeasureData(part, staff, measure->measureNumber());
     if (measureData == 0) {
         return;
     }
@@ -2510,14 +2581,14 @@ void OveToMScore::convertWedges(Measure* measure, int part, int staff, int track
     for (int i = 0; i < wedges.size(); ++i) {
         ovebase::Wedge* wedgePtr = static_cast<ovebase::Wedge*>(wedges[i]);
         int absTick = m_mtt->getTick(
-            measure->no(),
+            measure->measureNumber(),
             MeasureToTick::unitToTick(wedgePtr->start()->getOffset(), m_ove->getQuarter()));
         int absTick2 = m_mtt->getTick(
-            measure->no() + wedgePtr->stop()->getMeasure(),
+            measure->measureNumber() + wedgePtr->stop()->getMeasure(),
             MeasureToTick::unitToTick(wedgePtr->stop()->getOffset(), m_ove->getQuarter()));
 
         if (absTick2 > absTick) {
-            Hairpin* hp = Factory::createHairpin(m_score->dummy()->segment());
+            Hairpin* hp = Factory::createHairpin(m_score->dummy());
 
             hp->setHairpinType(OveWedgeType_To_Type(wedgePtr->getWedgeType()));
             // hp->setYoff(wedgePtr->getYOffset());
@@ -2525,7 +2596,6 @@ void OveToMScore::convertWedges(Measure* measure, int part, int staff, int track
 
             hp->setTick(Fraction::fromTicks(absTick));
             hp->setTick2(Fraction::fromTicks(absTick2));
-            hp->setAnchor(Spanner::Anchor::SEGMENT);
             m_score->addSpanner(hp);
         }
     }

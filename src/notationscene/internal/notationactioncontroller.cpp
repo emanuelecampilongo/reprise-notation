@@ -19,602 +19,626 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "notationactioncontroller.h"
 
-#include "io/file.h"
+#include "global/io/file.h"
+#include "global/translation.h"
+#include "global/types/ret.h"
 
+#include "engraving/dom/harmony.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/chord.h"
 #include "engraving/dom/text.h"
 #include "engraving/dom/sig.h"
-#include "notation/notationtypes.h"
+#include "engraving/dom/tuplet.h"
+#include "engraving/editing/noteinput.h"
+
+#include "notation/imasternotation.h"
+#include "notation/inotation.h"
+#include "notation/inotationautomation.h" // IWYU pragma: keep
+#include "notation/inotationelements.h"
+#include "notation/inotationmidiinput.h"
+#include "notation/inotationnoteinput.h"
+#include "notation/inotationplayback.h" // IWYU pragma: keep
+#include "notation/inotationselection.h"
+#include "notation/inotationstyle.h"
+#include "notation/inotationundostack.h"
+#include "notation/inotationinteraction.h"
+
+#include "project/inotationproject.h"
 
 #include "qml/MuseScore/NotationScene/abstractelementpopupmodel.h"
+#include "qml/MuseScore/NotationScene/notationviewinputcontroller.h"
 
-#include "translation.h"
+#include "../notationcommands.h"
+#include "../notationcommandsenums.h"
+#include "playback/playbackcommands.h"
+
 #include "log.h"
-
-#include <QGuiApplication>
 
 using namespace mu;
 using namespace muse;
 using namespace muse::io;
-using namespace muse::ui;
+using namespace muse::rcommand;
 using namespace mu::notation;
-using namespace muse::actions;
-using namespace mu::context;
+using namespace mu::engraving;
 
 static constexpr qreal STRETCH_STEP = 0.1;
 static constexpr bool NEAR_NOTE_OR_REST = true;
 
 static constexpr bool DONT_PLAY_CHORD = false;
 
-static const ActionCode UNDO_ACTION_CODE = "action://notation/undo";
-static const ActionCode REDO_ACTION_CODE = "action://notation/redo";
+static const muse::Uri NOTATION_REVIEW_PAGE_URI("musescore://notation/review");
 
-static const QMap<ActionCode, Fraction> DURATIONS_FOR_TEXT_NAVIGATION {
-    { "advance-longa", Fraction(4, 1) },
-    { "advance-breve", Fraction(2, 1) },
-    { "advance-1", Fraction(1, 1) },
-    { "advance-2", Fraction(1, 2) },
-    { "advance-4", Fraction(1, 4) },
-    { "advance-8", Fraction(1, 8) },
-    { "advance-16", Fraction(1, 16) },
-    { "advance-32", Fraction(1, 32) },
-    { "advance-64", Fraction(1, 64) },
-};
-
-using EngravingDebuggingOptions = NotationActionController::EngravingDebuggingOptions;
-const std::unordered_map<ActionCode, bool EngravingDebuggingOptions::*> NotationActionController::engravingDebuggingActions {
-    { "show-element-bounding-rects", &EngravingDebuggingOptions::showElementBoundingRects },
-    { "color-element-shapes", &EngravingDebuggingOptions::colorElementShapes },
-    { "show-segment-shapes", &EngravingDebuggingOptions::showSegmentShapes },
-    { "color-segment-shapes", &EngravingDebuggingOptions::colorSegmentShapes },
-    { "show-skylines", &EngravingDebuggingOptions::showSkylines },
-    { "show-system-bounding-rects", &EngravingDebuggingOptions::showSystemBoundingRects },
-    { "show-element-masks", &EngravingDebuggingOptions::showElementMasks },
-    { "show-line-attach-points", &EngravingDebuggingOptions::showLineAttachPoints },
-    { "mark-empty-staff-visibility-overrides", &EngravingDebuggingOptions::markEmptyStaffVisibilityOverrides },
-    { "mark-corrupted-measures", &EngravingDebuggingOptions::markCorruptedMeasures },
-    { "show-gap-rests", &EngravingDebuggingOptions::showGapRests }
+using EngravingDebuggingOptions = engraving::IEngravingConfiguration::DebuggingOptions;
+static const std::map<muse::rcommand::Command, bool EngravingDebuggingOptions::*> s_debuggingCommands = {
+    { SHOW_ELEMENT_BOUNDING_RECTS_COMMAND, &EngravingDebuggingOptions::showElementBoundingRects },
+    { COLOR_ELEMENT_SHAPES_COMMAND, &EngravingDebuggingOptions::colorElementShapes },
+    { SHOW_SEGMENT_SHAPES_COMMAND, &EngravingDebuggingOptions::showSegmentShapes },
+    { COLOR_SEGMENT_SHAPES_COMMAND, &EngravingDebuggingOptions::colorSegmentShapes },
+    { SHOW_SKYLINES_COMMAND, &EngravingDebuggingOptions::showSkylines },
+    { SHOW_SYSTEM_BOUNDING_RECTS_COMMAND, &EngravingDebuggingOptions::showSystemBoundingRects },
+    { SHOW_ELEMENT_MASKS_COMMAND, &EngravingDebuggingOptions::showElementMasks },
+    { SHOW_LINE_ATTACH_POINTS_COMMAND, &EngravingDebuggingOptions::showLineAttachPoints },
+    { MARK_EMPTY_STAFF_COMMAND, &EngravingDebuggingOptions::markEmptyStaffVisibilityOverrides },
+    { MARK_CORRUPTED_MEASURES_COMMAND, &EngravingDebuggingOptions::markCorruptedMeasures },
+    { SHOW_GAP_RESTS_COMMAND, &EngravingDebuggingOptions::showGapRests },
+    { SHOW_ORIGIN_AND_COMBINED_COMMAND, &EngravingDebuggingOptions::showOriginAndCombinedStaves },
 };
 
 //! NOTE Just for more readable
 using Controller = NotationActionController;
 using Interaction = INotationInteraction;
+using ViewController = INotationViewController;
 
 void NotationActionController::init()
 {
     TRACEFUNC;
 
-    //! NOTE For historical reasons, the name of the action does not match what needs to be done
-    registerAction("action://notation/cancel", &Controller::resetState, &Controller::isNotationPage);
+    // global commands
+    registerCommand(CANCEL_COMMAND, &Controller::resetState);
+    registerCommand(UNDO_COMMAND, &Interaction::undo);
+    registerCommand(REDO_COMMAND, &Interaction::redo);
 
-    registerAction("note-input", &Controller::toggleNoteInput, &Controller::startNoteInputAllowed);
-    registerNoteInputAction("note-input-by-note-name", NoteInputMethod::BY_NOTE_NAME);
-    registerNoteInputAction("note-input-by-duration", NoteInputMethod::BY_DURATION);
-    registerNoteInputAction("note-input-rhythm", NoteInputMethod::RHYTHM);
-    registerNoteInputAction("note-input-repitch", NoteInputMethod::REPITCH);
-    registerNoteInputAction("note-input-realtime-auto", NoteInputMethod::REALTIME_AUTO);
-    registerNoteInputAction("note-input-realtime-manual", NoteInputMethod::REALTIME_MANUAL);
-    registerNoteInputAction("note-input-timewise", NoteInputMethod::TIMEWISE);
+    // navigation and selection commands
 
-    registerAction("realtime-advance", &Controller::realtimeAdvance, &Controller::isNoteInputMode);
+    registerCommand<SelectCommand>(&Controller::select);
+    registerCommand<AddToSelectionCommand>(&Controller::addToSelection);
+    registerCommand<OpenSelectionOptionsCommand>(&Controller::openSelectionMoreOptions);
+    registerCommand<ShowLocationCommand>(&Controller::showLocation);
 
-    registerPadNoteAction("note-longa", Pad::NOTE00);
-    registerPadNoteAction("note-breve", Pad::NOTE0);
-    registerPadNoteAction("pad-note-1", Pad::NOTE1);
-    registerPadNoteAction("pad-note-2", Pad::NOTE2);
-    registerPadNoteAction("pad-note-4", Pad::NOTE4);
-    registerPadNoteAction("pad-note-8", Pad::NOTE8);
-    registerPadNoteAction("pad-note-16", Pad::NOTE16);
-    registerPadNoteAction("pad-note-32", Pad::NOTE32);
-    registerPadNoteAction("pad-note-64", Pad::NOTE64);
-    registerPadNoteAction("pad-note-128", Pad::NOTE128);
-    registerPadNoteAction("pad-note-256", Pad::NOTE256);
-    registerPadNoteAction("pad-note-512", Pad::NOTE512);
-    registerPadNoteAction("pad-note-1024", Pad::NOTE1024);
-    registerPadNoteAction("pad-dot", Pad::DOT);
-    registerPadNoteAction("pad-dot2", Pad::DOT2);
-    registerPadNoteAction("pad-dot3", Pad::DOT3);
-    registerPadNoteAction("pad-dot4", Pad::DOT4);
-    registerPadNoteAction("pad-rest", Pad::REST);
+    // note input commands
+    registerCommand<ToggleNoteInputCommand>(&Controller::toggleNoteInput);
+    registerCommand<ToggleInsertModeCommand>([this]() { return toggleNoteInputInsert(); });
 
-    registerAction("note-action", &Controller::handleNoteAction);
+    registerCommand<SetDurationCommand>(&Controller::setDuration);
+    registerCommand<ChangeDurationCommand>(&Controller::changeDuration);
 
-    registerNoteAction("note-c", NoteName::C);
-    registerNoteAction("note-d", NoteName::D);
-    registerNoteAction("note-e", NoteName::E);
-    registerNoteAction("note-f", NoteName::F);
-    registerNoteAction("note-g", NoteName::G);
-    registerNoteAction("note-a", NoteName::A);
-    registerNoteAction("note-b", NoteName::B);
+    registerCommand<ToggleDotsCommand>(&Controller::toggleDots);
+    registerCommand<ToggleRestCommand>([this]() { return toggleRest(); });
 
-    registerNoteAction("chord-c", NoteName::C, NoteAddingMode::CurrentChord);
-    registerNoteAction("chord-d", NoteName::D, NoteAddingMode::CurrentChord);
-    registerNoteAction("chord-e", NoteName::E, NoteAddingMode::CurrentChord);
-    registerNoteAction("chord-f", NoteName::F, NoteAddingMode::CurrentChord);
-    registerNoteAction("chord-g", NoteName::G, NoteAddingMode::CurrentChord);
-    registerNoteAction("chord-a", NoteName::A, NoteAddingMode::CurrentChord);
-    registerNoteAction("chord-b", NoteName::B, NoteAddingMode::CurrentChord);
+    registerRequestCommand<RequestNoteInputStateCommand>(&Controller::requestNoteInputState);
 
-    registerNoteAction("insert-c", NoteName::C, NoteAddingMode::InsertChord);
-    registerNoteAction("insert-d", NoteName::D, NoteAddingMode::InsertChord);
-    registerNoteAction("insert-e", NoteName::E, NoteAddingMode::InsertChord);
-    registerNoteAction("insert-f", NoteName::F, NoteAddingMode::InsertChord);
-    registerNoteAction("insert-g", NoteName::G, NoteAddingMode::InsertChord);
-    registerNoteAction("insert-a", NoteName::A, NoteAddingMode::InsertChord);
-    registerNoteAction("insert-b", NoteName::B, NoteAddingMode::InsertChord);
+    registerCommand<AddNoteCommand>(&Controller::addNote);
 
-    registerAction("next-text-element", &Controller::nextTextElement, &Controller::textNavigationAvailable);
-    registerAction("prev-text-element", &Controller::prevTextElement, &Controller::textNavigationAvailable);
-    registerAction("next-word", &Controller::nextWord, &Controller::textNavigationAvailable);
-    registerAction("next-beat-TEXT", &Controller::nextBeatTextElement, &Controller::textNavigationByBeatsAvailable);
-    registerAction("prev-beat-TEXT", &Controller::prevBeatTextElement, &Controller::textNavigationByBeatsAvailable);
+    registerCommand<ToggleAccidentalCommand>(&Controller::toggleAccidental);
 
-    for (auto it = DURATIONS_FOR_TEXT_NAVIGATION.cbegin(); it != DURATIONS_FOR_TEXT_NAVIGATION.cend(); ++it) {
-        registerAction(it.key(), [=]() { navigateToTextElementByFraction(it.value()); }, &Controller::textNavigationByFractionAvailable);
-    }
+    // text navigation commands
+    registerCommand(EDITTEXT_NEXT_WORD_COMMAND, [this]() { nextWord(); });
+    registerCommand(EDITTEXT_NEXT_ELEMENT_COMMAND, [this]() { nextTextElement(); });
+    registerCommand(EDITTEXT_PREV_ELEMENT_COMMAND, [this]() { prevTextElement(); });
+    registerCommand(EDITTEXT_NEXT_BEAT_COMMAND, &Controller::nextBeatTextElement, &Controller::textNavigationByBeatsAvailable);
+    registerCommand(EDITTEXT_PREV_BEAT_COMMAND, &Controller::prevBeatTextElement, &Controller::textNavigationByBeatsAvailable);
 
-    registerAction("next-lyric-verse", &Interaction::navigateToLyricsVerse, MoveDirection::Down, PlayMode::NoPlay,
-                   &Controller::isEditingLyrics);
-    registerAction("prev-lyric-verse", &Interaction::navigateToLyricsVerse, MoveDirection::Up, PlayMode::NoPlay,
-                   &Controller::isEditingLyrics);
-    registerAction("next-syllable", &Interaction::navigateToNextSyllable, PlayMode::NoPlay, &Controller::isEditingLyrics);
+    registerNavigationByFractionCommand(EDITTEXT_ADVANCE_LONGA_COMMAND, Fraction(4, 1));
+    registerNavigationByFractionCommand(EDITTEXT_ADVANCE_BREVE_COMMAND, Fraction(2, 1));
+    registerNavigationByFractionCommand(EDITTEXT_ADVANCE_1_COMMAND, Fraction(1, 1));
+    registerNavigationByFractionCommand(EDITTEXT_ADVANCE_2_COMMAND, Fraction(1, 2));
+    registerNavigationByFractionCommand(EDITTEXT_ADVANCE_4_COMMAND, Fraction(1, 4));
+    registerNavigationByFractionCommand(EDITTEXT_ADVANCE_8_COMMAND, Fraction(1, 8));
+    registerNavigationByFractionCommand(EDITTEXT_ADVANCE_16_COMMAND, Fraction(1, 16));
+    registerNavigationByFractionCommand(EDITTEXT_ADVANCE_32_COMMAND, Fraction(1, 32));
+    registerNavigationByFractionCommand(EDITTEXT_ADVANCE_64_COMMAND, Fraction(1, 64));
 
-    registerAction("add-melisma", &Interaction::addMelisma, PlayMode::NoPlay, &Controller::isEditingLyrics);
-    registerAction("add-lyric-verse", &Interaction::addLyricsVerse, PlayMode::NoPlay, &Controller::isEditingLyrics);
+    // lyrics editing commands
+    registerCommand(EDITLYRIC_NEXT_VERSE_COMMAND, &Interaction::navigateToLyricsVerse, MoveDirection::Down);
+    registerCommand(EDITLYRIC_PREV_VERSE_COMMAND, &Interaction::navigateToLyricsVerse, MoveDirection::Up);
+    registerCommand(EDITLYRIC_NEXT_SYLLABLE_COMMAND, &Interaction::navigateToNextSyllable);
+    registerCommand(EDITLYRIC_ADD_MELISMA_COMMAND, &Interaction::addMelisma);
+    registerCommand(EDITLYRIC_ADD_VERSE_COMMAND, &Interaction::addLyricsVerse);
 
-    registerAction("flat2", [this]() { toggleAccidental(AccidentalType::FLAT2); });
-    registerAction("flat", [this]() { toggleAccidental(AccidentalType::FLAT); });
-    registerAction("nat", [this]() { toggleAccidental(AccidentalType::NATURAL); });
-    registerAction("sharp", [this]() { toggleAccidental(AccidentalType::SHARP); });
-    registerAction("sharp2", [this]() { toggleAccidental(AccidentalType::SHARP2); });
+    // text editing commands
+    registerCommand(EDITTEXT_TOGGLE_BOLD_COMMAND, &Interaction::toggleBold);
+    registerCommand(EDITTEXT_TOGGLE_ITALIC_COMMAND, &Interaction::toggleItalic);
+    registerCommand(EDITTEXT_TOGGLE_UNDERLINE_COMMAND, &Interaction::toggleUnderline);
+    registerCommand(EDITTEXT_TOGGLE_STRIKE_COMMAND, &Interaction::toggleStrike);
+    registerCommand(EDITTEXT_TOGGLE_SUBSCRIPT_COMMAND, &Interaction::toggleSubScript);
+    registerCommand(EDITTEXT_TOGGLE_SUPERSCRIPT_COMMAND, &Interaction::toggleSuperScript);
 
-    registerAction("rest", &Interaction::putRestToSelection);
+    registerCommand(REALTIME_ADVANCE_COMMAND, &Controller::realtimeAdvance);
 
-    registerAction("add-marcato", [this]() { toggleArticulation(SymbolId::articMarcatoAbove); });
-    registerAction("add-sforzato", [this]() { toggleArticulation(SymbolId::articAccentAbove); });
-    registerAction("add-tenuto", [this]() { toggleArticulation(SymbolId::articTenutoAbove); });
-    registerAction("add-staccato", [this]() { toggleArticulation(SymbolId::articStaccatoAbove); });
+    registerCommand(EXTEND_TO_NEXT_NOTE_COMMAND, &Interaction::extendToNextNote);
 
-    registerAction("duplet", [this]() { putTuplet(2); }, &Controller::noteOrRestSelected);
-    registerAction("triplet", [this]() { putTuplet(3); }, &Controller::noteOrRestSelected);
-    registerAction("quadruplet", [this]() { putTuplet(4); }, &Controller::noteOrRestSelected);
-    registerAction("quintuplet", [this]() { putTuplet(5); }, &Controller::noteOrRestSelected);
-    registerAction("sextuplet", [this]() { putTuplet(6); }, &Controller::noteOrRestSelected);
-    registerAction("septuplet", [this]() { putTuplet(7); }, &Controller::noteOrRestSelected);
-    registerAction("octuplet", [this]() { putTuplet(8); }, &Controller::noteOrRestSelected);
-    registerAction("nonuplet", [this]() { putTuplet(9); }, &Controller::noteOrRestSelected);
-    registerAction("custom-tuplet", &Controller::putTuplet, &Controller::noteOrRestSelected);
-    registerAction("tuplet-dialog", &Controller::openTupletOtherDialog, &Controller::noteOrRestSelected);
+    registerCommand(TOGGLE_TIE_COMMAND, &Controller::addTie);
+    registerCommand(ADD_SLUR_COMMAND, &Controller::addSlur);
+    registerCommand(TOGGLE_LV_COMMAND, &Controller::addLaissezVib);
+    registerCommand(TOGGLE_MARCATO_COMMAND, [this]() { toggleArticulation(SymbolId::articMarcatoAbove); });
+    registerCommand(TOGGLE_SFORZATO_COMMAND, [this]() { toggleArticulation(SymbolId::articAccentAbove); });
+    registerCommand(TOGGLE_TENUTO_COMMAND, [this]() { toggleArticulation(SymbolId::articTenutoAbove); });
+    registerCommand(TOGGLE_STACCATO_COMMAND, [this]() { toggleArticulation(SymbolId::articStaccatoAbove); });
 
-    registerAction("put-note", &Controller::putNote);
-    registerAction("remove-note", &Controller::removeNote);
+    registerCommand(USE_VOICE_1_COMMAND, [this]() { changeVoice(0); });
+    registerCommand(USE_VOICE_2_COMMAND, [this]() { changeVoice(1); });
+    registerCommand(USE_VOICE_3_COMMAND, [this]() { changeVoice(2); });
+    registerCommand(USE_VOICE_4_COMMAND, [this]() { changeVoice(3); });
+    registerCommand(SWAP_VOICE_X12_COMMAND, [this]() { swapVoices(0, 1); });
+    registerCommand(SWAP_VOICE_X13_COMMAND, [this]() { swapVoices(0, 2); });
+    registerCommand(SWAP_VOICE_X14_COMMAND, [this]() { swapVoices(0, 3); });
+    registerCommand(SWAP_VOICE_X23_COMMAND, [this]() { swapVoices(1, 2); });
+    registerCommand(SWAP_VOICE_X24_COMMAND, [this]() { swapVoices(1, 3); });
+    registerCommand(SWAP_VOICE_X34_COMMAND, [this]() { swapVoices(2, 3); });
 
-    registerAction("toggle-visible", &Interaction::toggleVisible, &Controller::isToggleVisibleAllowed);
+    registerCommand<FlipCommand>(&Controller::flipSelection);
+    registerCommand(FLIP_HORIZONTALLY_COMMAND, &Interaction::flipSelectionHorizontally);
 
-    registerMoveSelectionAction("next-element", MoveSelectionType::EngravingItem, MoveDirection::Right, PlayMode::PlayNote);
-    registerMoveSelectionAction("prev-element", MoveSelectionType::EngravingItem, MoveDirection::Left, PlayMode::PlayNote);
-    registerMoveSelectionAction("next-track", MoveSelectionType::Track, MoveDirection::Right, PlayMode::PlayChord);
-    registerMoveSelectionAction("prev-track", MoveSelectionType::Track, MoveDirection::Left, PlayMode::PlayChord);
-    registerMoveSelectionAction("next-frame", MoveSelectionType::Frame, MoveDirection::Right);
-    registerMoveSelectionAction("prev-frame", MoveSelectionType::Frame, MoveDirection::Left);
-    registerMoveSelectionAction("next-system", MoveSelectionType::System, MoveDirection::Right);
-    registerMoveSelectionAction("prev-system", MoveSelectionType::System, MoveDirection::Left);
+    registerCommandWithParams(ADD_DRUM_NOTE_COMMAND, &Controller::addDrumNote);
 
-    registerAction("notation-move-right", &Controller::move, MoveDirection::Right, false, &Controller::isNotEditingOrHasPopup);
-    registerAction("notation-move-left", &Controller::move, MoveDirection::Left, false, &Controller::isNotEditingOrHasPopup);
-    registerAction("notation-move-right-quickly", &Controller::move, MoveDirection::Right, true, &Controller::measureNavigationAvailable);
-    registerAction("notation-move-left-quickly", &Controller::move, MoveDirection::Left, true, &Controller::measureNavigationAvailable);
-    registerAction("pitch-up", &Controller::move, MoveDirection::Up, false, &Controller::isNotEditingOrHasPopup);
-    registerAction("pitch-down", &Controller::move, MoveDirection::Down, false, &Controller::isNotEditingOrHasPopup);
-    registerAction("pitch-up-octave", &Controller::move, MoveDirection::Up, true, &Controller::isNotEditingOrHasPopup);
-    registerAction("pitch-down-octave", &Controller::move, MoveDirection::Down, true, &Controller::isNotEditingOrHasPopup);
-    registerAction("up-chord", [this]() { moveWithinChord(MoveDirection::Up); }, &Controller::hasSelection);
-    registerAction("down-chord", [this]() { moveWithinChord(MoveDirection::Down); }, &Controller::hasSelection);
+    registerCommand(ENTER_REST_COMMAND, &Interaction::putRestToSelection);
 
-    registerAction("double-duration", &Controller::doubleNoteInputDuration);
-    registerAction("half-duration", &Controller::halveNoteInputDuration);
-    registerAction("inc-duration-dotted", &Interaction::increaseDecreaseDuration, -1, true);
-    registerAction("dec-duration-dotted", &Interaction::increaseDecreaseDuration, 1, true);
+    registerCommand(OPEN_TUPLET_CONFIGURE_COMMAND, [this]() { openTupletOtherDialog(); });
+    registerCommandWithParams(ADD_TUPLET_COMMAND, &Controller::putTuplet);
+    registerCommand(ADD_DUPLET_COMMAND, [this]() { putTuplet(2); });
+    registerCommand(ADD_TRIPLET_COMMAND, [this]() { putTuplet(3); });
+    registerCommand(ADD_QUADRUPLET_COMMAND, [this]() { putTuplet(4); });
+    registerCommand(ADD_QUINTUPLET_COMMAND, [this]() { putTuplet(5); });
+    registerCommand(ADD_SEXTUPLET_COMMAND, [this]() { putTuplet(6); });
+    registerCommand(ADD_SEPTUPLET_COMMAND, [this]() { putTuplet(7); });
+    registerCommand(ADD_OCTUPLET_COMMAND, [this]() { putTuplet(8); });
+    registerCommand(ADD_NONUPLET_COMMAND, [this]() { putTuplet(9); });
 
-    registerAction("action://notation/copy", &Interaction::copySelection, &Controller::hasSelection);
-    registerAction("action://notation/cut", &Controller::cutSelection, &Controller::hasSelection);
-    registerAction("action://notation/paste", [this]() { pasteSelection(PastingType::Default); }, &Controller::isNotationPage);
-    registerAction("notation-paste-half", [this]() { pasteSelection(PastingType::Half); });
-    registerAction("notation-paste-double", [this]() { pasteSelection(PastingType::Double); });
-    registerAction("notation-paste-special", [this]() { pasteSelection(PastingType::Special); });
-    registerAction("notation-swap", &Interaction::swapSelection, &Controller::hasSelection);
-    registerAction("action://notation/delete", &Interaction::deleteSelection, &Controller::hasSelection);
+    registerCommand(INSERT_HBOX_COMMAND, [this]() { addBoxes(BoxType::Horizontal, 1, AddBoxesTarget::BeforeSelection); });
+    registerCommand(INSERT_VBOX_COMMAND, [this]() { addBoxes(BoxType::Vertical, 1, AddBoxesTarget::BeforeSelection); });
+    registerCommand(INSERT_TEXTFRAME_COMMAND, [this]() { addBoxes(BoxType::Text, 1, AddBoxesTarget::BeforeSelection); });
+    registerCommand(INSERT_FRETFRAME_COMMAND, [this]() { addBoxes(BoxType::Fret, 1, AddBoxesTarget::BeforeSelection); });
+    registerCommand(APPEND_HBOX_COMMAND, [this]() { addBoxes(BoxType::Horizontal, 1, AddBoxesTarget::AtEndOfScore); });
+    registerCommand(APPEND_VBOX_COMMAND, [this]() { addBoxes(BoxType::Vertical, 1, AddBoxesTarget::AtEndOfScore); });
+    registerCommand(APPEND_TEXTFRAME_COMMAND, [this]() { addBoxes(BoxType::Text, 1, AddBoxesTarget::AtEndOfScore); });
+    registerCommand(APPEND_FRETFRAME_COMMAND, [this]() { addBoxes(BoxType::Fret, 1, AddBoxesTarget::AtEndOfScore); });
 
-    registerAction("flip", &Interaction::flipSelection, &Controller::hasSelection);
-    registerAction("flip-horizontally", &Interaction::flipSelectionHorizontally, &Controller::hasSelection);
-    registerAction("tie", &Controller::addTie);
-    registerAction("chord-tie", &Controller::chordTie);
-    registerAction("lv", &Controller::addLaissezVib);
-    registerAction("add-slur", &Controller::addSlur);
-    registerAction("hammer-on-pull-off", &Controller::addHammerOnPullOff);
+    registerCommand(ADD_FRETBOARD_DIAGRAM_COMMAND, &Controller::addFretboardDiagram);
 
-    registerAction(UNDO_ACTION_CODE, &Interaction::undo, &Controller::canUndo);
-    registerAction(REDO_ACTION_CODE, &Interaction::redo, &Controller::canRedo);
+    registerCommand(ADD_OTTAVA_8VA_COMMAND, &Interaction::addOttavaToSelection, OttavaType::OTTAVA_8VA);
+    registerCommand(ADD_OTTAVA_8VB_COMMAND, &Interaction::addOttavaToSelection, OttavaType::OTTAVA_8VB);
 
-    registerAction("select-next-chord", &Interaction::addToSelection, MoveDirection::Right, MoveSelectionType::Chord, PlayMode::NoPlay,
-                   &Controller::isNotNoteInputMode);
-    registerAction("select-prev-chord", &Interaction::addToSelection, MoveDirection::Left, MoveSelectionType::Chord, PlayMode::NoPlay,
-                   &Controller::isNotNoteInputMode);
-    registerAction("select-similar", &Controller::selectAllSimilarElements, &Controller::hasSelection);
-    registerAction("select-similar-staff", &Controller::selectAllSimilarElementsInStaff, &Controller::hasSelection);
-    registerAction("select-similar-range", &Controller::selectAllSimilarElementsInRange, &Controller::hasSelection);
-    registerAction("select-dialog", &Controller::openSelectionMoreOptions, &Controller::hasSelection);
-    registerAction("notation-select-all", &Interaction::selectAll);
-    registerAction("notation-select-section", &Interaction::selectSection);
-    registerAction("first-element", &Interaction::selectFirstElement, false, PlayMode::PlayChord);
-    registerAction("last-element", &Interaction::selectLastElement, PlayMode::PlayChord);
-    registerAction("top-chord", [this]() { selectTopOrBottomOfChord(MoveDirection::Up); }, &Controller::hasSelection);
-    registerAction("bottom-chord", [this]() { selectTopOrBottomOfChord(MoveDirection::Down); }, &Controller::hasSelection);
-    registerAction("move-up", &Interaction::moveChordRestToStaff, MoveDirection::Up, &Controller::hasSelection);
-    registerAction("move-down", &Interaction::moveChordRestToStaff, MoveDirection::Down, &Controller::hasSelection);
-    registerAction("move-left", &Interaction::swapChordRest, MoveDirection::Left, &Controller::isNoteInputMode);
-    registerAction("move-right", &Interaction::swapChordRest, MoveDirection::Right, &Controller::isNoteInputMode);
-    registerAction("toggle-snap-to-previous", &Interaction::toggleSnapToPrevious, &Controller::hasSelection);
-    registerAction("toggle-snap-to-next", &Interaction::toggleSnapToNext, &Controller::hasSelection);
-    registerAction("next-segment-element", &Interaction::moveSegmentSelection, MoveDirection::Right, PlayMode::PlayNote);
-    registerAction("prev-segment-element", &Interaction::moveSegmentSelection, MoveDirection::Left, PlayMode::PlayNote);
+    registerCommand(ADD_DYNAMIC_COMMAND, &Interaction::toggleDynamicPopup);
+    registerCommand(ADD_HAIRPIN_COMMAND, &Interaction::addHairpinsToSelection, HairpinType::CRESC_HAIRPIN);
+    registerCommand(ADD_HAIRPIN_REVERSE_COMMAND, &Interaction::addHairpinsToSelection, HairpinType::DIM_HAIRPIN);
+    registerCommand(INCREASE_DYNAMIC_COMMAND, &Interaction::increaseDecreaseSelectedDynamicsValues, /*delta*/ 1);
+    registerCommand(DECREASE_DYNAMIC_COMMAND, &Interaction::increaseDecreaseSelectedDynamicsValues, /*delta*/ -1);
+    registerCommand(ADD_NOTELINE_COMMAND, &Interaction::addAnchoredLineToSelectedNotes);
 
-    registerAction("system-break", &Interaction::toggleLayoutBreak, LayoutBreakType::LINE, PlayMode::NoPlay,
-                   &Controller::toggleLayoutBreakAvailable);
-    registerAction("page-break", &Interaction::toggleLayoutBreak, LayoutBreakType::PAGE, PlayMode::NoPlay,
-                   &Controller::toggleLayoutBreakAvailable);
-    registerAction("section-break", &Interaction::toggleLayoutBreak, LayoutBreakType::SECTION, PlayMode::NoPlay,
-                   &Controller::toggleLayoutBreakAvailable);
+    registerCommand(ADD_IMAGE_COMMAND, [this]() { addImage(); });
 
-    registerAction("apply-system-lock", &Interaction::applySystemLock);
-    registerAction("move-measure-to-prev-system", &Interaction::moveMeasureToPrevSystem);
-    registerAction("move-measure-to-next-system", &Interaction::moveMeasureToNextSystem);
-    registerAction("toggle-system-lock", &Interaction::toggleSystemLock);
-    registerAction("toggle-score-lock", &Interaction::toggleScoreLock);
-    registerAction("make-into-system", &Interaction::makeIntoSystem);
+    registerCommand(ADD_UP_BOW_COMMAND, &Interaction::toggleArticulation, mu::engraving::SymId::stringsUpBow);
+    registerCommand(ADD_DOWN_BOW_COMMAND, &Interaction::toggleArticulation, mu::engraving::SymId::stringsDownBow);
 
-    registerAction("split-measure", &Interaction::splitSelectedMeasure);
-    registerAction("join-measures", &Interaction::joinSelectedMeasures);
+    // add text commands
+    registerCommand(ADD_TITLE_TEXT_COMMAND, [this]() { addText(TextStyleType::TITLE); });
+    registerCommand(ADD_SUBTITLE_TEXT_COMMAND, [this]() { addText(TextStyleType::SUBTITLE); });
+    registerCommand(ADD_COMPOSER_TEXT_COMMAND, [this]() { addText(TextStyleType::COMPOSER); });
+    registerCommand(ADD_LYRICIST_TEXT_COMMAND, [this]() { addText(TextStyleType::LYRICIST); });
+    registerCommand(ADD_PART_TEXT_COMMAND, [this]() { addText(TextStyleType::INSTRUMENT_EXCERPT); });
+    registerCommand(ADD_FRAME_TEXT_COMMAND, [this]() { addText(TextStyleType::FRAME); });
+    registerCommand(ADD_SYSTEM_TEXT_COMMAND, [this]() { addText(TextStyleType::SYSTEM); });
+    registerCommand(ADD_STAFF_TEXT_COMMAND, [this]() { addText(TextStyleType::STAFF); });
+    registerCommand(ADD_EXPRESSION_TEXT_COMMAND, [this]() { addText(TextStyleType::EXPRESSION); });
+    registerCommand(ADD_REHEARSALMARK_TEXT_COMMAND, [this]() { addText(TextStyleType::REHEARSAL_MARK); });
+    registerCommand(ADD_INSTRUMENT_CHANGE_TEXT_COMMAND, [this]() { addText(TextStyleType::INSTRUMENT_CHANGE); });
+    registerCommand(ADD_FINGERING_TEXT_COMMAND, [this]() { addText(TextStyleType::FINGERING); });
+    registerCommand(ADD_STICKING_TEXT_COMMAND, [this]() { addText(TextStyleType::STICKING); });
+    registerCommand(ADD_CHORD_TEXT_COMMAND, [this]() { addText(TextStyleType::HARMONY_A); });
+    registerCommand(ADD_ROMAN_NUMERAL_TEXT_COMMAND, [this]() { addText(TextStyleType::HARMONY_ROMAN); });
+    registerCommand(ADD_NASHVILLE_NUMBER_TEXT_COMMAND, [this]() { addText(TextStyleType::HARMONY_NASHVILLE); });
+    registerCommand(ADD_LYRICS_COMMAND, [this]() { addText(TextStyleType::LYRICS_ODD); });
+    registerCommand(ADD_TEMPO_COMMAND, [this]() { addText(TextStyleType::TEMPO); });
+    registerCommand(ADD_FIGURED_BASS_COMMAND, [this]() { addFiguredBass(); });
 
-    registerAction("insert-measure", [this]() {
-        addBoxes(BoxType::Measure, 1, AddBoxesTarget::BeforeSelection);
-    }, &Controller::hasSelection);
-    registerAction("insert-measures", [this](const ActionData& actionData) {
-        addMeasures(actionData, AddBoxesTarget::BeforeSelection);
-    }, &Controller::hasSelection);
-    registerAction("insert-measures-after-selection", [this](const ActionData& actionData) {
-        addMeasures(actionData, AddBoxesTarget::AfterSelection);
-    }, &Controller::hasSelection);
-    registerAction("insert-measures-at-start-of-score", [this](const ActionData& actionData) {
-        addMeasures(actionData, AddBoxesTarget::AtStartOfScore);
+    // add grace notes commands
+    registerCommand(ADD_ACCIACCATURA_COMMAND, &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::ACCIACCATURA);
+    registerCommand(ADD_APPOGGIATURA_COMMAND, &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::APPOGGIATURA);
+    registerCommand(ADD_GRACE4_COMMAND, &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::GRACE4);
+    registerCommand(ADD_GRACE16_COMMAND, &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::GRACE16);
+    registerCommand(ADD_GRACE32_COMMAND, &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::GRACE32);
+    registerCommand(ADD_GRACE8_AFTER_COMMAND, &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::GRACE8_AFTER);
+    registerCommand(ADD_GRACE16_AFTER_COMMAND, &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::GRACE16_AFTER);
+    registerCommand(ADD_GRACE32_AFTER_COMMAND, &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::GRACE32_AFTER);
+
+    // add beam commands
+    registerCommand(ADD_BEAM_AUTO_COMMAND, &Interaction::addBeamToSelectedChordRests, BeamMode::AUTO);
+    registerCommand(ADD_BEAM_NONE_COMMAND, &Interaction::addBeamToSelectedChordRests, BeamMode::NONE);
+    registerCommand(ADD_BEAM_BEGIN_COMMAND, &Interaction::addBeamToSelectedChordRests, BeamMode::BEGIN);
+    registerCommand(ADD_BEAM_BEGIN16_COMMAND, &Interaction::addBeamToSelectedChordRests, BeamMode::BEGIN16);
+    registerCommand(ADD_BEAM_BEGIN32_COMMAND, &Interaction::addBeamToSelectedChordRests, BeamMode::BEGIN32);
+    registerCommand(ADD_BEAM_MID_COMMAND, &Interaction::addBeamToSelectedChordRests, BeamMode::MID);
+    registerCommand(ADD_BEAM_SELECTED_RANGE_COMMAND, &Interaction::beamSelectedRange);
+
+    // add brackets commands
+    registerCommand(ADD_BRACKETS_COMMAND, &Interaction::addBracketsToSelection, BracketsType::Brackets);
+    registerCommand(ADD_BRACES_COMMAND, &Interaction::addBracketsToSelection, BracketsType::Braces);
+    registerCommand(ADD_PARENTHESES_COMMAND, &Interaction::addBracketsToSelection, BracketsType::Parentheses);
+
+    // add ornament commands
+    registerCommand(ADD_TURN_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTurn);
+    registerCommand(ADD_TURN_INVERTED_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTurnInverted);
+    registerCommand(ADD_TURN_SLASH_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTurnSlash);
+    registerCommand(ADD_TURN_UP_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTurnUp);
+    registerCommand(ADD_TURN_INVERTED_UP_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTurnUpS);
+    registerCommand(ADD_TRILL_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTrill);
+    registerCommand(ADD_SHORT_TRILL_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentShortTrill);
+    registerCommand(ADD_MORDENT_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentMordent);
+    registerCommand(ADD_HAYDN_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentHaydn);
+    registerCommand(ADD_TREMBLEMENT_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTremblement);
+    registerCommand(ADD_PRALL_MORDENT_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentPrallMordent);
+    registerCommand(ADD_SHAKE_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentShake3);
+    registerCommand(ADD_SHAKE_MUFFAT_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentShakeMuffat1);
+    registerCommand(ADD_TREMBLEMENT_COUPERIN_COMMAND, &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTremblementCouperin);
+
+    // clef commands
+    registerCommand(ADD_CLEF_VIOLIN_COMMAND, [this]() { insertClef(mu::engraving::ClefType::G); });
+    registerCommand(ADD_CLEF_BASS_COMMAND, [this]() { insertClef(mu::engraving::ClefType::F); });
+
+    registerCommand(ADD_FULL_MEASURE_REST_COMMAND, &Controller::addFullMeasureRest);
+
+    // interval commands
+    registerCommand(ADD_INTERVAL_PLUS_1_COMMAND, &Interaction::addIntervalToSelectedNotes, 1);
+    registerCommand(ADD_INTERVAL_PLUS_2_COMMAND, &Interaction::addIntervalToSelectedNotes, 2);
+    registerCommand(ADD_INTERVAL_PLUS_3_COMMAND, &Interaction::addIntervalToSelectedNotes, 3);
+    registerCommand(ADD_INTERVAL_PLUS_4_COMMAND, &Interaction::addIntervalToSelectedNotes, 4);
+    registerCommand(ADD_INTERVAL_PLUS_5_COMMAND, &Interaction::addIntervalToSelectedNotes, 5);
+    registerCommand(ADD_INTERVAL_PLUS_6_COMMAND, &Interaction::addIntervalToSelectedNotes, 6);
+    registerCommand(ADD_INTERVAL_PLUS_7_COMMAND, &Interaction::addIntervalToSelectedNotes, 7);
+    registerCommand(ADD_INTERVAL_PLUS_8_COMMAND, &Interaction::addIntervalToSelectedNotes, 8);
+    registerCommand(ADD_INTERVAL_PLUS_9_COMMAND, &Interaction::addIntervalToSelectedNotes, 9);
+    registerCommand(ADD_INTERVAL_PLUS_10_COMMAND, &Interaction::addIntervalToSelectedNotes, 10);
+    registerCommand(ADD_INTERVAL_MINUS_2_COMMAND, &Interaction::addIntervalToSelectedNotes, -2);
+    registerCommand(ADD_INTERVAL_MINUS_3_COMMAND, &Interaction::addIntervalToSelectedNotes, -3);
+    registerCommand(ADD_INTERVAL_MINUS_4_COMMAND, &Interaction::addIntervalToSelectedNotes, -4);
+    registerCommand(ADD_INTERVAL_MINUS_5_COMMAND, &Interaction::addIntervalToSelectedNotes, -5);
+    registerCommand(ADD_INTERVAL_MINUS_6_COMMAND, &Interaction::addIntervalToSelectedNotes, -6);
+    registerCommand(ADD_INTERVAL_MINUS_7_COMMAND, &Interaction::addIntervalToSelectedNotes, -7);
+    registerCommand(ADD_INTERVAL_MINUS_8_COMMAND, &Interaction::addIntervalToSelectedNotes, -8);
+    registerCommand(ADD_INTERVAL_MINUS_9_COMMAND, &Interaction::addIntervalToSelectedNotes, -9);
+    registerCommand(ADD_INTERVAL_MINUS_10_COMMAND, &Interaction::addIntervalToSelectedNotes, -10);
+
+    // editing commands
+    registerCommand(COPY_COMMAND, &Interaction::copySelection);
+    registerCommand(COPY_PASTE_SWAP_COMMAND, &Interaction::swapSelection);
+    registerCommand(COPY_LYRICS_COMMAND, &Interaction::copyLyrics);
+    registerCommand(CUT_COMMAND, &Controller::cutSelection);
+    registerCommand(PASTE_COMMAND, [this]() { pasteSelection(PastingType::Default); });
+    registerCommand(PASTE_HALF_COMMAND, [this]() { pasteSelection(PastingType::Half); });
+    registerCommand(PASTE_DOUBLE_COMMAND, [this]() { pasteSelection(PastingType::Double); });
+    registerCommand(PASTE_SPECIAL_COMMAND, [this]() { pasteSelection(PastingType::Special); });
+    registerCommand(DELETE_COMMAND, &Interaction::deleteSelection);
+
+    // move commands
+    registerCommand(MOVE_RIGHT_COMMAND, [this]() { move(MoveDirection::Right, false); });
+    registerCommand(MOVE_LEFT_COMMAND, [this]() { move(MoveDirection::Left, false); });
+    registerCommand(MOVE_RIGHT_QUICKLY_COMMAND, [this]() { move(MoveDirection::Right, true); });
+    registerCommand(MOVE_LEFT_QUICKLY_COMMAND, [this]() { move(MoveDirection::Left, true); });
+
+    registerCommand(MOVE_UP_COMMAND, &Interaction::moveChordRestToStaff, MoveDirection::Up);
+    registerCommand(MOVE_DOWN_COMMAND, &Interaction::moveChordRestToStaff, MoveDirection::Down);
+    registerCommand(SWAP_LEFT_COMMAND, &Interaction::swapChordRest, MoveDirection::Left);
+    registerCommand(SWAP_RIGHT_COMMAND, &Interaction::swapChordRest, MoveDirection::Right);
+
+    registerCommand(PITCH_UP_COMMAND, [this]() { move(MoveDirection::Up, false); });
+    registerCommand(PITCH_DOWN_COMMAND, [this]() { move(MoveDirection::Down, false); });
+    registerCommand(PITCH_UP_OCTAVE_COMMAND, [this]() { move(MoveDirection::Up, true); });
+    registerCommand(PITCH_DOWN_OCTAVE_COMMAND, [this]() { move(MoveDirection::Down, true); });
+    registerCommand(PITCH_UP_DIATONIC_COMMAND, [this]() { movePitchDiatonic(MoveDirection::Up, false); });
+    registerCommand(PITCH_DOWN_DIATONIC_COMMAND, [this]() { movePitchDiatonic(MoveDirection::Down, false); });
+
+    registerCommand(PITCH_UP_DIATONIC_ALTERATIONS_COMMAND, &Interaction::transposeDiatonicAlterations,
+                    mu::engraving::TransposeDirection::UP,
+                    PlayMode::PlayNote);
+    registerCommand(PITCH_DOWN_DIATONIC_ALTERATIONS_COMMAND, &Interaction::transposeDiatonicAlterations,
+                    mu::engraving::TransposeDirection::DOWN,
+                    PlayMode::PlayNote);
+
+    // properties commands
+    registerCommand(TOGGLE_VISIBLE_COMMAND, &Interaction::toggleVisible);
+
+    // snap commands
+    registerCommand(TOGGLE_SNAP_TO_PREV_COMMAND, &Interaction::toggleSnapToPrevious);
+    registerCommand(TOGGLE_SNAP_TO_NEXT_COMMAND, &Interaction::toggleSnapToNext);
+
+    // layout commands
+    registerCommand(TOGGLE_SYSTEM_BREAK_COMMAND, &Interaction::toggleLayoutBreak, LayoutBreakType::LINE);
+    registerCommand(TOGGLE_PAGE_BREAK_COMMAND, &Interaction::toggleLayoutBreak, LayoutBreakType::PAGE);
+    registerCommand(TOGGLE_SECTION_BREAK_COMMAND, &Interaction::toggleLayoutBreak, LayoutBreakType::SECTION);
+
+    registerCommand(APPLY_SYSTEM_LOCK_COMMAND, &Interaction::applySystemLock);
+    registerCommand(TOGGLE_SYSTEM_LOCK_COMMAND, &Interaction::toggleSystemLock);
+    registerCommand(APPLY_PAGE_LOCK_COMMAND, &Interaction::applyPageLock);
+    registerCommand(TOGGLE_PAGE_LOCK_COMMAND, &Interaction::togglePageLock);
+    registerCommand(TOGGLE_SCORE_LOCK_COMMAND, &Interaction::toggleScoreLock);
+
+    registerCommand(MAKE_INTO_SYSTEM_COMMAND, &Interaction::makeIntoSystem);
+    registerCommand(MAKE_INTO_PAGE_COMMAND, &Interaction::makeIntoPage);
+
+    registerCommand(MOVE_MEASURE_TO_PREV_SYSTEM_COMMAND, &Interaction::moveMeasureToPrevSystem);
+    registerCommand(MOVE_MEASURE_TO_NEXT_SYSTEM_COMMAND, &Interaction::moveMeasureToNextSystem);
+    registerCommand(MOVE_SYSTEM_TO_PREV_PAGE_COMMAND, &Interaction::moveSystemToPrevPage);
+    registerCommand(MOVE_SYSTEM_TO_NEXT_PAGE_COMMAND, &Interaction::moveSystemToNextPage);
+
+    registerCommand(SPLIT_MEASURE_COMMAND, &Interaction::splitSelectedMeasure);
+    registerCommand(JOIN_MEASURES_COMMAND, &Interaction::joinSelectedMeasures);
+    registerCommand(INSERT_MEASURE_COMMAND, [this]() { addBoxes(BoxType::Measure, 1, AddBoxesTarget::BeforeSelection); });
+    registerCommandWithParams(INSERT_MEASURES_COMMAND, [this](const muse::rcommand::Params& params) {
+        return addMeasures(params, AddBoxesTarget::BeforeSelection);
     });
-    registerAction("append-measure", [this]() {
+    registerCommandWithParams(INSERT_MEASURES_AFTER_SELECTION_COMMAND, [this](const muse::rcommand::Params& params) {
+        return addMeasures(params, AddBoxesTarget::AfterSelection);
+    });
+    registerCommandWithParams(INSERT_MEASURES_AT_START_OF_SCORE_COMMAND, [this](const muse::rcommand::Params& params) {
+        return addMeasures(params, AddBoxesTarget::AtStartOfScore);
+    });
+    registerCommand(APPEND_MEASURE_COMMAND, [this]() {
         addBoxes(BoxType::Measure, 1, AddBoxesTarget::AtEndOfScore);
     });
-    registerAction("append-measures", [this](const ActionData& actionData) {
-        addMeasures(actionData, AddBoxesTarget::AtEndOfScore);
+    registerCommandWithParams(APPEND_MEASURES_COMMAND, [this](const muse::rcommand::Params& params) {
+        return addMeasures(params, AddBoxesTarget::AtEndOfScore);
     });
 
-    registerAction("insert-hbox", [this]() { addBoxes(BoxType::Horizontal, 1, AddBoxesTarget::BeforeSelection); });
-    registerAction("insert-vbox", [this]() { addBoxes(BoxType::Vertical, 1, AddBoxesTarget::BeforeSelection); });
-    registerAction("insert-textframe", [this]() { addBoxes(BoxType::Text, 1, AddBoxesTarget::BeforeSelection); });
-    registerAction("insert-fretframe", [this]() { addBoxes(BoxType::Fret, 1, AddBoxesTarget::BeforeSelection); });
-    registerAction("append-hbox", [this]() { addBoxes(BoxType::Horizontal, 1, AddBoxesTarget::AtEndOfScore); });
-    registerAction("append-vbox", [this]() { addBoxes(BoxType::Vertical, 1, AddBoxesTarget::AtEndOfScore); });
-    registerAction("append-textframe", [this]() { addBoxes(BoxType::Text, 1, AddBoxesTarget::AtEndOfScore); });
-    registerAction("append-fretframe", [this]() { addBoxes(BoxType::Fret, 1, AddBoxesTarget::AtEndOfScore); });
+    registerCommand(STRETCH_DECREASE_COMMAND, [this]() { addStretch(-STRETCH_STEP); });
+    registerCommand(STRETCH_INCREASE_COMMAND, [this]() { addStretch(STRETCH_STEP); });
+    registerCommand(STRETCH_RESET_COMMAND, &Controller::resetStretch);
 
-    registerAction("edit-style", &Controller::openEditStyleDialog);
-    registerAction("page-settings", &Controller::openPageSettingsDialog);
-    registerAction("staff-properties", &Controller::openStaffProperties);
-    registerAction("edit-strings", &Controller::openEditStringsDialog);
-    registerAction("measures-per-system", &Controller::openBreaksDialog);
-    registerAction("transpose", &Controller::openTransposeDialog);
-    registerAction("parts", &Controller::openPartsDialog);
-    registerAction("staff-text-properties", &Controller::openStaffTextPropertiesDialog);
-    registerAction("system-text-properties", &Controller::openStaffTextPropertiesDialog);
-    registerAction("measure-properties", &Controller::openMeasurePropertiesDialog);
-    registerAction("config-raster", &Controller::openEditGridSizeDialog);
-    registerAction("realize-chord-symbols", &Controller::openRealizeChordSymbolsDialog);
-    registerAction("add-fretboard-diagram", &Controller::addFretboardDiagram);
+    // open properties
+    registerCommand(OPEN_PAGE_SETTINGS_COMMAND, &Controller::openPageSettingsDialog);
+    registerCommand(OPEN_STAFF_PROPERTIES_COMMAND, &Controller::openStaffProperties);
+    registerCommand(OPEN_EDIT_STRINGS_COMMAND, &Controller::openEditStringsDialog);
+    registerCommand(OPEN_BREAKS_COMMAND, &Controller::openBreaksDialog);
+    registerCommand(OPEN_STAFF_TEXT_PROPERTIES_COMMAND, &Controller::openStaffTextPropertiesDialog);
+    registerCommand(OPEN_SYSTEM_TEXT_PROPERTIES_COMMAND, &Controller::openStaffTextPropertiesDialog);
+    registerCommand(OPEN_MEASURE_PROPERTIES_COMMAND, &Controller::openMeasurePropertiesDialog);
+    registerCommand(OPEN_TRANSPOSE_COMMAND, &Controller::openTransposeDialog);
+    registerCommand(OPEN_PARTS_COMMAND, &Controller::openPartsDialog);
+    registerCommand(OPEN_EDITGRIDSIZE_COMMAND, &Controller::openEditGridSizeDialog);
+    registerCommand(OPEN_REALIZECHORDSYMBOLS_COMMAND, &Controller::openRealizeChordSymbolsDialog);
 
-    registerAction("load-style", &Controller::loadStyle);
-    registerAction("save-style", &Controller::saveStyle);
+    // style commands
+    registerCommand(LOAD_STYLE_COMMAND, &Controller::loadStyle);
+    registerCommand(SAVE_STYLE_COMMAND, &Controller::saveStyle);
+    registerCommandWithParams(OPEN_EDIT_STYLE_COMMAND, &Controller::openEditStyleDialog);
+    registerCommand(TOGGLE_CONCERT_PITCH_COMMAND, &Controller::toggleConcertPitch);
 
-    registerAction("voice-x12", &Interaction::swapVoices, 0, 1);
-    registerAction("voice-x13", &Interaction::swapVoices, 0, 2);
-    registerAction("voice-x14", &Interaction::swapVoices, 0, 3);
-    registerAction("voice-x23", &Interaction::swapVoices, 1, 2);
-    registerAction("voice-x24", &Interaction::swapVoices, 1, 3);
-    registerAction("voice-x34", &Interaction::swapVoices, 2, 3);
+    // reset commands
+    registerCommand(RESET_TEXT_STYLE_OVERRIDES_COMMAND, &Interaction::resetTextStyleOverrides);
+    registerCommand(RESET_BEAMS_COMMAND, &Controller::resetBeamMode);
+    registerCommand(RESET_SHAPES_AND_POSITIONS_COMMAND, &Interaction::resetShapesAndPosition);
+    registerCommand(RESET_TO_DEFAULT_LAYOUT_COMMAND, &Interaction::resetToDefaultLayout);
 
-    registerAction("add-8va", &Interaction::addOttavaToSelection, OttavaType::OTTAVA_8VA);
-    registerAction("add-8vb", &Interaction::addOttavaToSelection, OttavaType::OTTAVA_8VB);
-    registerAction("add-dynamic", &Interaction::toggleDynamicPopup, &Controller::noteOrRestSelected);
-    registerAction("add-hairpin", &Interaction::addHairpinsToSelection, HairpinType::CRESC_HAIRPIN, &Controller::noteOrRestSelected);
-    registerAction("add-hairpin-reverse", &Interaction::addHairpinsToSelection, HairpinType::DIM_HAIRPIN,
-                   &Controller::noteOrRestSelected);
-    registerAction("add-noteline", &Interaction::addAnchoredLineToSelectedNotes);
+    // appearance commands
+    registerCommand(FREEZE_CURRENT_PLACEMENT_COMMAND, &Interaction::freezeSelectionPosition);
 
-    registerAction("add-image", [this]() { addImage(); });
+    // show commands
+    registerCommand(SHOW_INVISIBLE_COMMAND, [this]() { toggleScoreConfig(ScoreConfigType::ShowInvisibleElements); });
+    registerCommand(SHOW_UNPRINTABLE_COMMAND, [this]() { toggleScoreConfig(ScoreConfigType::ShowUnprintableElements); });
+    registerCommand(SHOW_FRAMES_COMMAND, [this]() { toggleScoreConfig(ScoreConfigType::ShowFrames); });
+    registerCommand(SHOW_PAGEBORDERS_COMMAND, [this]() { toggleScoreConfig(ScoreConfigType::ShowPageMargins); });
+    registerCommand(SHOW_SOUNDFLAGS_COMMAND, [this]() { toggleScoreConfig(ScoreConfigType::ShowSoundFlags); });
+    registerCommand(SHOW_IRREGULAR_COMMAND, [this]() { toggleScoreConfig(ScoreConfigType::MarkIrregularMeasures); });
 
-    registerAction("title-text", [this]() { addText(TextStyleType::TITLE); });
-    registerAction("subtitle-text", [this]() { addText(TextStyleType::SUBTITLE); });
-    registerAction("composer-text", [this]() { addText(TextStyleType::COMPOSER); });
-    registerAction("poet-text", [this]() { addText(TextStyleType::LYRICIST); });
-    registerAction("part-text", [this]() { addText(TextStyleType::INSTRUMENT_EXCERPT); });
-    registerAction("frame-text", [this]() { addText(TextStyleType::FRAME); });
+    // staff commands
+    registerCommand(STAFF_EXPLODE_COMMAND, &Interaction::explodeSelectedStaff);
+    registerCommand(STAFF_IMPLODE_COMMAND, &Interaction::implodeSelectedStaff);
 
-    registerAction("system-text", [this]() { addText(TextStyleType::SYSTEM); });
-    registerAction("staff-text", [this]() { addText(TextStyleType::STAFF); });
-    registerAction("expression-text", [this]() { addText(TextStyleType::EXPRESSION); });
-    registerAction("rehearsalmark-text", [this]() { addText(TextStyleType::REHEARSAL_MARK); });
-    registerAction("instrument-change-text", [this]() { addText(TextStyleType::INSTRUMENT_CHANGE); });
-    registerAction("fingering-text", [this]() { addText(TextStyleType::FINGERING); });
-    registerAction("sticking-text", [this]() { addText(TextStyleType::STICKING); });
-    registerAction("chord-text", [this]() { addText(TextStyleType::HARMONY_A); });
-    registerAction("roman-numeral-text", [this]() { addText(TextStyleType::HARMONY_ROMAN); });
-    registerAction("nashville-number-text", [this]() { addText(TextStyleType::HARMONY_NASHVILLE); });
-    registerAction("lyrics", [this]() { addText(TextStyleType::LYRICS_ODD); });
-    registerAction("tempo", [this]() { addText(TextStyleType::TEMPO); });
+    // remove commands
+    registerCommand(REMOVE_SELECTED_RANGE_COMMAND, &Interaction::removeSelectedRange);
+    registerCommand(REMOVE_EMPTY_TRAILING_MEASURES_COMMAND, &Interaction::removeEmptyTrailingMeasures);
 
-    registerAction("figured-bass", [this]() { addFiguredBass(); });
+    // slash commands
+    registerCommand(SLASH_FILL_COMMAND, &Interaction::fillSelectionWithSlashes);
+    registerCommand(SLASH_RHYTHM_COMMAND, &Interaction::replaceSelectedNotesWithSlashes);
 
-    registerAction("stretch-", [this]() { addStretch(-STRETCH_STEP); });
-    registerAction("stretch+", [this]() { addStretch(STRETCH_STEP); });
+    // spelling commands
+    registerCommand(PITCH_SPELL_COMMAND, &Interaction::spellPitches);
+    registerCommand(PITCH_SPELL_SHARPS_COMMAND, &Interaction::spellPitchesWithSharps);
+    registerCommand(PITCH_SPELL_FLATS_COMMAND, &Interaction::spellPitchesWithFlats);
+    registerCommand(ENHARMONIC_SPELL_BOTH_COMMAND, &Interaction::changeEnharmonicSpelling, true);
+    registerCommand(ENHARMONIC_SPELL_CURRENT_COMMAND, &Interaction::changeEnharmonicSpelling, false);
 
-    registerAction("reset-stretch", &Controller::resetStretch);
-    registerAction("reset-text-style-overrides", &Interaction::resetTextStyleOverrides);
-    registerAction("reset-beammode", &Controller::resetBeamMode);
-    registerAction("reset", &Interaction::resetShapesAndPosition, &Controller::hasSelection);
-    registerAction("reset-to-default-layout", &Interaction::resetToDefaultLayout);
+    // screen commands
+    registerCommandWithParams(SCREEN_PUT_NOTE_COMMAND, &Controller::putNote);
+    registerCommandWithParams(SCREEN_REMOVE_NOTE_COMMAND, &Controller::removeNote);
+    registerCommandWithParams(SCREEN_EDIT_TEXT_COMMAND, &Controller::startEditSelectedText);
+    registerCommandWithParams(SCREEN_EDIT_ELEMENT_COMMAND, &Controller::startEditSelectedElement);
 
-    registerAction("show-invisible", [this]() { toggleScoreConfig(ScoreConfigType::ShowInvisibleElements); });
-    registerAction("show-unprintable", [this]() { toggleScoreConfig(ScoreConfigType::ShowUnprintableElements); });
-    registerAction("show-frames", [this]() { toggleScoreConfig(ScoreConfigType::ShowFrames); });
-    registerAction("show-pageborders", [this]() { toggleScoreConfig(ScoreConfigType::ShowPageMargins); });
-    registerAction("show-soundflags", [this]() { toggleScoreConfig(ScoreConfigType::ShowSoundFlags); });
-    registerAction("show-irregular", [this]() { toggleScoreConfig(ScoreConfigType::MarkIrregularMeasures); });
+    registerCommandWithParams(EDIT_ELEMENT_COMMAND, &Controller::startEditSelectedElement); // same as screen edit element command, no params
 
-    registerAction("concert-pitch", &Controller::toggleConcertPitch);
+    // others commands
+    registerCommand(REGROUP_RHYTHMS_COMMAND, &Interaction::regroupNotesAndRests);
+    registerCommand(RESEQUENCE_REHEARSAL_MARKS_COMMAND, &Interaction::resequenceRehearsalMarks);
+    registerCommand(UNROLL_REPEATS_COMMAND, &Controller::unrollRepeats);
+    registerCommand(REPEAT_SELECTION_COMMAND, &Controller::repeatSelection);
+    registerCommand(TRANSPOSE_UP_COMMAND, &Interaction::transposeSemitone, 1, PlayMode::PlayNote);
+    registerCommand(TRANSPOSE_DOWN_COMMAND, &Interaction::transposeSemitone, -1, PlayMode::PlayNote);
+    registerCommand(TOGGLE_MMREST_COMMAND, &Controller::toggleMmrest);
+    registerCommand(TOGGLE_HIDE_EMPTY_COMMAND, &Controller::toggleHideEmpty);
+    registerCommand(MIRROR_NOTEHEAD_COMMAND, &Interaction::mirrorNotes);
+    registerCommand(SET_VISIBLE_COMMAND, &Interaction::setSelectionVisible, true);
+    registerCommand(UNSET_VISIBLE_COMMAND, &Interaction::setSelectionVisible, false);
+    registerCommand(TOGGLE_AUTOPLACE_COMMAND, &Interaction::toggleAutoplace, false);
+    registerCommand(AUTOPLACE_ENABLED_COMMAND, &Interaction::toggleAutoplace, true);
 
-    registerAction("explode", &Interaction::explodeSelectedStaff);
-    registerAction("implode", &Interaction::implodeSelectedStaff);
-    registerAction("extend-to-next-note", &Interaction::extendToNextNote);
-    registerAction("time-delete", &Interaction::removeSelectedRange);
-    registerAction("del-empty-measures", &Interaction::removeEmptyTrailingMeasures);
-    registerAction("slash-fill", &Interaction::fillSelectionWithSlashes);
-    registerAction("slash-rhythm", &Interaction::replaceSelectedNotesWithSlashes);
-    registerAction("pitch-spell", &Interaction::spellPitches);
-    registerAction("pitch-spell-sharps", &Interaction::spellPitchesWithSharps);
-    registerAction("pitch-spell-flats", &Interaction::spellPitchesWithFlats);
-    registerAction("reset-groupings", &Interaction::regroupNotesAndRests);
-    registerAction("resequence-rehearsal-marks", &Interaction::resequenceRehearsalMarks);
+    registerCommand(VOICE_ASSIGNMENT_ALL_IN_INSTR_COMMAND, &Interaction::changeSelectedElementsVoiceAssignment,
+                    VoiceAssignment::ALL_VOICE_IN_INSTRUMENT);
+    registerCommand(VOICE_ASSIGNMENT_ALL_IN_STAFF_COMMAND, &Interaction::changeSelectedElementsVoiceAssignment,
+                    VoiceAssignment::ALL_VOICE_IN_STAFF);
 
-    registerAction("unroll-repeats", &Controller::unrollRepeats);
-
-    registerAction("copy-lyrics-to-clipboard", &Interaction::copyLyrics);
-    registerAction("acciaccatura", &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::ACCIACCATURA);
-    registerAction("appoggiatura", &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::APPOGGIATURA);
-    registerAction("grace4", &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::GRACE4);
-    registerAction("grace16", &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::GRACE16);
-    registerAction("grace32", &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::GRACE32);
-    registerAction("grace8after", &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::GRACE8_AFTER);
-    registerAction("grace16after", &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::GRACE16_AFTER);
-    registerAction("grace32after", &Interaction::addGraceNotesToSelectedNotes, GraceNoteType::GRACE32_AFTER);
-
-    registerAction("beam-auto", &Interaction::addBeamToSelectedChordRests, BeamMode::AUTO);
-    registerAction("beam-none", &Interaction::addBeamToSelectedChordRests, BeamMode::NONE);
-    registerAction("beam-break-left", &Interaction::addBeamToSelectedChordRests, BeamMode::BEGIN);
-    registerAction("beam-break-inner-8th", &Interaction::addBeamToSelectedChordRests, BeamMode::BEGIN16);
-    registerAction("beam-break-inner-16th", &Interaction::addBeamToSelectedChordRests, BeamMode::BEGIN32);
-    registerAction("beam-join", &Interaction::addBeamToSelectedChordRests, BeamMode::MID);
-
-    registerAction("add-brackets", &Interaction::addBracketsToSelection, BracketsType::Brackets);
-    registerAction("add-parentheses", &Interaction::addBracketsToSelection, BracketsType::Parentheses);
-    registerAction("add-braces", &Interaction::addBracketsToSelection, BracketsType::Braces);
-
-    registerAction("enh-both", &Interaction::changeEnharmonicSpelling, true);
-    registerAction("enh-current", &Interaction::changeEnharmonicSpelling, false);
-
-    registerAction("edit-element", &Controller::startEditSelectedElement);
-    registerAction("edit-text", &Controller::startEditSelectedText);
-
-    registerAction("text-b", &Interaction::toggleBold, &Controller::isEditingText);
-    registerAction("text-i", &Interaction::toggleItalic, &Controller::isEditingText);
-    registerAction("text-u", &Interaction::toggleUnderline, &Controller::isEditingText);
-    registerAction("text-s", &Interaction::toggleStrike, &Controller::isEditingText);
-    registerAction("text-sub", &Interaction::toggleSubScript, &Controller::isEditingText);
-    registerAction("text-sup", &Interaction::toggleSuperScript, &Controller::isEditingText);
-
-    registerAction("select-next-measure", &Interaction::addToSelection, MoveDirection::Right, MoveSelectionType::Measure, PlayMode::NoPlay,
-                   &Controller::isNotNoteInputMode);
-    registerAction("select-prev-measure", &Interaction::addToSelection, MoveDirection::Left, MoveSelectionType::Measure, PlayMode::NoPlay,
-                   &Controller::isNotNoteInputMode);
-    registerAction("select-begin-line", &Interaction::expandSelection, ExpandSelectionMode::BeginSystem, PlayMode::NoPlay,
-                   &Controller::isNotNoteInputMode);
-    registerAction("select-end-line", &Interaction::expandSelection, ExpandSelectionMode::EndSystem, PlayMode::NoPlay,
-                   &Controller::isNotNoteInputMode);
-    registerAction("select-begin-score", &Interaction::expandSelection, ExpandSelectionMode::BeginScore, PlayMode::NoPlay,
-                   &Controller::isNotNoteInputMode);
-    registerAction("select-end-score", &Interaction::expandSelection, ExpandSelectionMode::EndScore, PlayMode::NoPlay,
-                   &Controller::isNotNoteInputMode);
-    registerAction("select-staff-above", &Interaction::addToSelection, MoveDirection::Up, MoveSelectionType::Track, PlayMode::NoPlay,
-                   &Controller::isNotNoteInputMode);
-    registerAction("select-staff-below", &Interaction::addToSelection, MoveDirection::Down, MoveSelectionType::Track, PlayMode::NoPlay,
-                   &Controller::isNotNoteInputMode);
-    registerAction("top-staff", &Interaction::selectTopStaff, PlayMode::PlayChord);
-    registerAction("empty-trailing-measure", &Interaction::selectEmptyTrailingMeasure);
-    registerAction("pitch-up-diatonic", &Controller::movePitchDiatonic, MoveDirection::Up, false);
-    registerAction("pitch-down-diatonic", &Controller::movePitchDiatonic, MoveDirection::Down, false);
-
-    registerAction("repeat-sel", &Controller::repeatSelection);
-
-    registerAction("add-turn", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTurn);
-    registerAction("add-turn-inverted", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTurnInverted);
-    registerAction("add-turn-slash", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTurnSlash);
-    registerAction("add-turn-up", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTurnUp);
-    registerAction("add-turn-inverted-up", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTurnUpS);
-    registerAction("add-trill", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTrill);
-    registerAction("add-short-trill", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentShortTrill);
-    registerAction("add-mordent", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentMordent);
-    registerAction("add-haydn", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentHaydn);
-    registerAction("add-tremblement", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTremblement);
-    registerAction("add-prall-mordent", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentPrallMordent);
-    registerAction("add-shake", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentShake3);
-    registerAction("add-shake-muffat", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentShakeMuffat1);
-    registerAction("add-tremblement-couperin", &Interaction::toggleOrnament, mu::engraving::SymId::ornamentTremblementCouperin);
-
-    registerAction("add-up-bow", &Interaction::toggleArticulation, mu::engraving::SymId::stringsUpBow);
-    registerAction("add-down-bow", &Interaction::toggleArticulation, mu::engraving::SymId::stringsDownBow);
-    registerAction("transpose-up", &Interaction::transposeSemitone, 1, PlayMode::PlayNote);
-    registerAction("transpose-down", &Interaction::transposeSemitone, -1, PlayMode::PlayNote);
-    registerAction("toggle-insert-mode", [this]() { toggleNoteInputInsert(); }, &NotationActionController::isNotEditingElement);
-
-    registerAction("get-location", &Interaction::getLocation, &Controller::isNotationPage);
-    registerAction("toggle-mmrest", &Interaction::execute, &mu::engraving::Score::cmdToggleMmrest,
-                   TranslatableString("undoableAction", "Toggle multimeasure rests"));
-    registerAction("toggle-hide-empty", &Interaction::execute, &mu::engraving::Score::cmdToggleHideEmpty,
-                   TranslatableString("undoableAction", "Toggle empty staves"));
-
-    registerAction("mirror-note", &Interaction::execute, &mu::engraving::Score::cmdMirrorNoteHead,
-                   TranslatableString("undoableAction", "Mirror notehead"));
-
-    registerAction("clef-violin", [this]() { insertClef(mu::engraving::ClefType::G); });
-    registerAction("clef-bass", [this]() { insertClef(mu::engraving::ClefType::F); });
-
-    registerAction("sharp2-post", &Interaction::changeAccidental, mu::engraving::AccidentalType::SHARP2, PlayMode::PlayNote);
-    registerAction("sharp-post", &Interaction::changeAccidental, mu::engraving::AccidentalType::SHARP, PlayMode::PlayNote);
-    registerAction("nat-post", &Interaction::changeAccidental, mu::engraving::AccidentalType::NATURAL, PlayMode::PlayNote);
-    registerAction("flat-post", &Interaction::changeAccidental, mu::engraving::AccidentalType::FLAT, PlayMode::PlayNote);
-    registerAction("flat2-post", &Interaction::changeAccidental, mu::engraving::AccidentalType::FLAT2, PlayMode::PlayNote);
-    registerAction("pitch-up-diatonic-alterations", &Interaction::transposeDiatonicAlterations, mu::engraving::TransposeDirection::UP,
-                   PlayMode::PlayNote);
-    registerAction("pitch-down-diatonic-alterations", &Interaction::transposeDiatonicAlterations, mu::engraving::TransposeDirection::DOWN,
-                   PlayMode::PlayNote);
-    registerAction("full-measure-rest", &Interaction::execute, &mu::engraving::Score::cmdFullMeasureRest,
-                   TranslatableString("undoableAction", "Enter full-measure rest"));
-    registerAction("set-visible", &Interaction::execute, &mu::engraving::Score::cmdSetVisible,
-                   TranslatableString("undoableAction", "Make element(s) visible"));
-    registerAction("unset-visible", &Interaction::execute, &mu::engraving::Score::cmdUnsetVisible,
-                   TranslatableString("undoableAction", "Make element(s) invisible"));
-    registerAction("toggle-autoplace", &Interaction::toggleAutoplace, false);
-    registerAction("autoplace-enabled", &Interaction::toggleAutoplace, true);
-
-    for (int i = MIN_NOTES_INTERVAL; i <= MAX_NOTES_INTERVAL; ++i) {
-        if (isNotesIntervalValid(i)) {
-            registerAction("interval" + std::to_string(i), &Interaction::addIntervalToSelectedNotes, i, PlayMode::PlayChord);
-        }
-    }
-
-    for (voice_idx_t i = 0; i < mu::engraving::VOICES; ++i) {
-        registerAction("voice-" + std::to_string(i + 1), [this, i]() { changeVoice(static_cast<int>(i)); });
-    }
-
-    registerAction("voice-assignment-all-in-instrument", &Interaction::changeSelectedElementsVoiceAssignment,
-                   VoiceAssignment::ALL_VOICE_IN_INSTRUMENT);
-    registerAction("voice-assignment-all-in-staff", &Interaction::changeSelectedElementsVoiceAssignment,
-                   VoiceAssignment::ALL_VOICE_IN_STAFF);
+    registerCommand(TOGGLE_AUTOMATION_COMMAND, &Controller::toggleAutomation);
+    registerCommandWithParams(SELECT_AUTOMATION_TYPE_COMMAND, &Controller::selectAutomationType);
 
     // TAB
-    registerAction("string-above", &Controller::move, MoveDirection::Up, false, &Controller::isTablatureStaff);
-    registerAction("string-below", &Controller::move, MoveDirection::Down, false, &Controller::isTablatureStaff);
-    registerTabPadNoteAction("pad-note-1-TAB", Pad::NOTE1);
-    registerTabPadNoteAction("pad-note-2-TAB", Pad::NOTE2);
-    registerTabPadNoteAction("pad-note-4-TAB", Pad::NOTE4);
-    registerTabPadNoteAction("pad-note-8-TAB", Pad::NOTE8);
-    registerTabPadNoteAction("pad-note-16-TAB", Pad::NOTE16);
-    registerTabPadNoteAction("pad-note-32-TAB", Pad::NOTE32);
-    registerTabPadNoteAction("pad-note-64-TAB", Pad::NOTE64);
-    registerTabPadNoteAction("pad-note-128-TAB", Pad::NOTE128);
-    registerTabPadNoteAction("pad-note-256-TAB", Pad::NOTE256);
-    registerTabPadNoteAction("pad-note-512-TAB", Pad::NOTE512);
-    registerTabPadNoteAction("pad-note-1024-TAB", Pad::NOTE1024);
-    registerAction("rest-TAB", &Interaction::putRestToSelection);
+    registerCommand(SET_DURATION_WHOLE_TAB_COMMAND, [this]() { setDuration(DurationType::V_WHOLE); });
+    registerCommand(SET_DURATION_HALF_TAB_COMMAND, [this]() { setDuration(DurationType::V_HALF); });
+    registerCommand(SET_DURATION_QUARTER_TAB_COMMAND, [this]() { setDuration(DurationType::V_QUARTER); });
+    registerCommand(SET_DURATION_EIGHTH_TAB_COMMAND, [this]() { setDuration(DurationType::V_EIGHTH); });
+    registerCommand(SET_DURATION_16TH_TAB_COMMAND, [this]() { setDuration(DurationType::V_16TH); });
+    registerCommand(SET_DURATION_32ND_TAB_COMMAND, [this]() { setDuration(DurationType::V_32ND); });
+    registerCommand(SET_DURATION_64TH_TAB_COMMAND, [this]() { setDuration(DurationType::V_64TH); });
+    registerCommand(SET_DURATION_128TH_TAB_COMMAND, [this]() { setDuration(DurationType::V_128TH); });
+    registerCommand(SET_DURATION_256TH_TAB_COMMAND, [this]() { setDuration(DurationType::V_256TH); });
+    registerCommand(SET_DURATION_512TH_TAB_COMMAND, [this]() { setDuration(DurationType::V_512TH); });
+    registerCommand(SET_DURATION_1024TH_TAB_COMMAND, [this]() { setDuration(DurationType::V_1024TH); });
 
-    registerAction("standard-bend", [this]() { addGuitarBend(GuitarBendType::BEND); });
-    registerAction("pre-bend",  [this]() { addGuitarBend(GuitarBendType::PRE_BEND); });
-    registerAction("grace-note-bend",  [this]() { addGuitarBend(GuitarBendType::GRACE_NOTE_BEND); });
-    registerAction("slight-bend",  [this]() { addGuitarBend(GuitarBendType::SLIGHT_BEND); });
+    registerCommand(ENTER_FRET_0_COMMAND, [this]() { addFret(0); });
+    registerCommand(ENTER_FRET_1_COMMAND, [this]() { addFret(1); });
+    registerCommand(ENTER_FRET_2_COMMAND, [this]() { addFret(2); });
+    registerCommand(ENTER_FRET_3_COMMAND, [this]() { addFret(3); });
+    registerCommand(ENTER_FRET_4_COMMAND, [this]() { addFret(4); });
+    registerCommand(ENTER_FRET_5_COMMAND, [this]() { addFret(5); });
+    registerCommand(ENTER_FRET_6_COMMAND, [this]() { addFret(6); });
+    registerCommand(ENTER_FRET_7_COMMAND, [this]() { addFret(7); });
+    registerCommand(ENTER_FRET_8_COMMAND, [this]() { addFret(8); });
+    registerCommand(ENTER_FRET_9_COMMAND, [this]() { addFret(9); });
+    registerCommand(ENTER_FRET_10_COMMAND, [this]() { addFret(10); });
+    registerCommand(ENTER_FRET_11_COMMAND, [this]() { addFret(11); });
+    registerCommand(ENTER_FRET_12_COMMAND, [this]() { addFret(12); });
+    registerCommand(ENTER_FRET_13_COMMAND, [this]() { addFret(13); });
+    registerCommand(ENTER_FRET_14_COMMAND, [this]() { addFret(14); });
 
-    registerAction("dive", [this]() { addGuitarBend(GuitarBendType::DIVE); });
-    registerAction("pre-dive",  [this]() { addGuitarBend(GuitarBendType::PRE_DIVE); });
-    registerAction("dip",  [this]() { addGuitarBend(GuitarBendType::DIP); });
-    registerAction("scoop",  [this]() { addGuitarBend(GuitarBendType::SCOOP); });
+    registerCommand(ENTER_REST_TAB_COMMAND, &Interaction::putRestToSelection);
 
-    for (int i = 0; i < MAX_FRET; ++i) {
-        registerAction("fret-" + std::to_string(i), [i, this]() { addFret(i); }, &Controller::isTablatureStaff);
+    registerCommand(ADD_STANDARD_BEND_COMMAND, [this]() { addGuitarBend(GuitarBendType::BEND); });
+    registerCommand(ADD_PRE_BEND_COMMAND, [this]() { addGuitarBend(GuitarBendType::PRE_BEND); });
+    registerCommand(ADD_GRACE_NOTE_BEND_COMMAND, [this]() { addGuitarBend(GuitarBendType::GRACE_NOTE_BEND); });
+    registerCommand(ADD_SLIGHT_BEND_COMMAND, [this]() { addGuitarBend(GuitarBendType::SLIGHT_BEND); });
+    registerCommand(ADD_DIVE_COMMAND, [this]() { addGuitarBend(GuitarBendType::DIVE); });
+    registerCommand(ADD_PRE_DIVE_COMMAND, [this]() { addGuitarBend(GuitarBendType::PRE_DIVE); });
+    registerCommand(ADD_DIP_COMMAND, [this]() { addGuitarBend(GuitarBendType::DIP); });
+    registerCommand(ADD_SCOOP_COMMAND, [this]() { addGuitarBend(GuitarBendType::SCOOP); });
+
+    registerCommand(ADD_HAMMER_ON_PULL_OFF_COMMAND, [this]() { addHammerOnPullOff(); });
+
+    registerCommand(GOTO_STRING_ABOVE_COMMAND, [this]() { move(MoveDirection::Up, false); });
+    registerCommand(GOTO_STRING_BELOW_COMMAND, [this]() { move(MoveDirection::Down, false); });
+
+    // view commands
+    registerViewCommand(ZOOM_IN_COMMAND, &ViewController::zoomIn);
+    registerViewCommand(ZOOM_OUT_COMMAND, &ViewController::zoomOut);
+    registerViewCommand(ZOOM_TO_PAGE_WIDTH_COMMAND, &ViewController::zoomToPageWidth);
+    registerViewCommand(ZOOM_TO_WHOLE_PAGE_COMMAND, &ViewController::zoomToWholePage);
+    registerViewCommand(ZOOM_TO_TWO_PAGES_COMMAND, &ViewController::zoomToTwoPages);
+    registerViewCommand(ZOOM_TO_100_COMMAND, &ViewController::setZoom, 100);
+    registerCommandWithParams(ZOOM_TO_PERCENT_COMMAND, &Controller::zoomToPercent);
+
+    registerViewCommand(VIEW_MODE_PAGE_COMMAND, &ViewController::setViewMode, ViewMode::PAGE);
+    registerViewCommand(VIEW_MODE_FLOAT_COMMAND, &ViewController::setViewMode, ViewMode::FLOAT);
+    registerViewCommand(VIEW_MODE_CONTINUOUS_COMMAND, &ViewController::setViewMode, ViewMode::LINE);
+    registerViewCommand(VIEW_MODE_SINGLE_COMMAND, &ViewController::setViewMode, ViewMode::SYSTEM);
+
+    registerViewCommand(NEXT_SCREEN_COMMAND, &ViewController::nextScreen);
+    registerViewCommand(PREV_SCREEN_COMMAND, &ViewController::previousScreen);
+    registerViewCommand(NEXT_PAGE_COMMAND, &ViewController::nextPage);
+    registerViewCommand(PREV_PAGE_COMMAND, &ViewController::previousPage);
+    registerViewCommand(TOP_OF_FIRST_PAGE_COMMAND, &ViewController::startOfScore);
+    registerViewCommand(BOTTOM_OF_LAST_PAGE_COMMAND, &ViewController::endOfScore);
+
+    registerViewCommand(CONTEXT_MENU_OF_SELECTION_COMMAND, &ViewController::openContextMenuOfSelection);
+
+    registerViewCommand(SHOW_SEARCH_COMMAND, &ViewController::showSearch);
+
+    registerCommandWithParams(PIANO_KEYBOARD_SET_NUMBER_OF_KEYS_COMMAND, &Controller::setPianoKeyboardNumberOfKeys);
+
+    // diagnostic commands
+    registerViewCommand(DIAGNOSTIC_VIEW_REDRAW_COMMAND, &ViewController::redrawView);
+
+    registerCommand(CHECK_FOR_SCORE_CORRUPTIONS_COMMAND, &Controller::checkForScoreCorruptions);
+
+    // debugging commands
+    for (auto& [command, member] : s_debuggingCommands) {
+        registerCommand(command, [this, member = member]() {
+            EngravingDebuggingOptions options = engravingConfiguration()->debuggingOptions();
+            options.*member = !(options.*member);
+            engravingConfiguration()->setDebuggingOptions(options);
+        });
     }
 
     // listen on state changes
-    globalContext()->currentNotationChanged().onNotify(this, [this]() {
-        auto notation = globalContext()->currentNotation();
+    projectSession()->currentNotationChanged().onNotify(this, [this]() {
+        auto notation = projectSession()->currentNotation();
         if (notation) {
-            notation->interaction()->noteInput()->stateChanged().onNotify(this, [this]() {
-                m_currentNotationNoteInputChanged.notify();
+            auto interaction = notation->interaction();
+
+            interaction->selectionChanged().onNotify(this, [this]() {
+                m_selectionChanged.notify();
             }, Asyncable::Mode::SetReplace);
+
+            interaction->noteInput()->stateChanged().onNotify(this, [this]() {
+                m_noteInputStateChanged.notify();
+            }, Asyncable::Mode::SetReplace);
+
+            interaction->textEditingStarted().onNotify(this, [this]() {
+                m_textEditingChanged.send(true);
+            }, Asyncable::Mode::SetReplace);
+            interaction->textEditingEnded().onReceive(this, [this](TextBase*) {
+                m_textEditingChanged.send(false);
+            }, Asyncable::Mode::SetReplace);
+
+            interaction->scoreConfigChanged().onReceive(this, [this](ScoreConfigType configType) {
+                m_scoreConfigChanged.send(configType);
+            }, Asyncable::Mode::SetReplace);
+
+            auto undoStack = notation->undoStack();
+            undoStack->stackChanged().onNotify(this, [this]() {
+                m_stackChanged.notify();
+            }, Asyncable::Mode::SetReplace);
+
+            notation->style()->styleChanged().onNotify(this, [this]() {
+                m_currentNotationStyleChanged.notify();
+            }, Asyncable::Mode::SetReplace);
+
+            if (const IMasterNotationPtr masterNotation = notation->masterNotation()) {
+                masterNotation->automation()->automationModeEnabledChanged().onNotify(this, [this]() {
+                    m_automationModeEnabledChanged.notify();
+                }, Asyncable::Mode::SetReplace);
+            }
         }
-        m_currentNotationNoteInputChanged.notify();
+
+        m_textEditingChanged.send(isTextEditing());
+        m_noteInputStateChanged.notify();
+        m_currentNotationStyleChanged.notify();
     });
 
-    // Register engraving debugging options actions
-    for (auto& [code, member] : engravingDebuggingActions) {
-        dispatcher()->reg(this, code, [this, member = member]() {
-            EngravingDebuggingOptions options = engravingConfiguration()->debuggingOptions();
-            bool showGapRests = options.showGapRests;
-            options.*member = !(options.*member);
-            engravingConfiguration()->setDebuggingOptions(options);
-            if (options.showGapRests != showGapRests) {
-                currentNotation()->interaction()->toggleDebugShowGapRests();
-            }
-        });
-    }
-    dispatcher()->reg(this, "check-for-score-corruptions", [this] { checkForScoreCorruptions(); });
+    playbackController()->isPlayingChanged().onReceive(this, [this](bool) {
+        m_isNoteInputAllowedChanged.send(isNoteInputAllowed());
+    }, Asyncable::Mode::SetReplace);
 }
 
-bool NotationActionController::canReceiveAction(const ActionCode& code) const
+void NotationActionController::setViewController(INotationViewController* controller)
 {
-    // If no notation is loaded, we cannot handle any action.
-    auto masterNotation = currentMasterNotation();
-    if (!masterNotation) {
-        return false;
-    }
+    m_viewController = controller;
+    LOGD() << "view controller changed";
+}
 
-    if (code == UNDO_ACTION_CODE) {
-        return canUndo();
-    }
-
-    if (code == REDO_ACTION_CODE) {
-        return canRedo();
-    }
-
-    // Actions other than undo and redo can only be handled when the current
-    // notation contains at least one part.
-    if (!masterNotation->hasParts()) {
-        return false;
-    }
-
-    auto iter = m_isEnabledMap.find(code);
-    if (iter != m_isEnabledMap.end()) {
-        bool enabled = iter->second();
-        return enabled;
-    }
-
-    return true;
+INotationViewController* NotationActionController::viewController() const
+{
+    return m_viewController;
 }
 
 INotationPtr NotationActionController::currentNotation() const
 {
-    return globalContext()->currentNotation();
+    return projectSession()->currentNotation();
 }
 
 IMasterNotationPtr NotationActionController::currentMasterNotation() const
 {
-    return globalContext()->currentMasterNotation();
+    return projectSession()->masterNotation();
 }
 
 INotationInteractionPtr NotationActionController::currentNotationInteraction() const
@@ -634,7 +658,12 @@ INotationElementsPtr NotationActionController::currentNotationElements() const
 
 muse::async::Notification NotationActionController::currentNotationChanged() const
 {
-    return globalContext()->currentNotationChanged();
+    return projectSession()->currentNotationChanged();
+}
+
+muse::async::Notification NotationActionController::currentMasterNotationChanged() const
+{
+    return projectSession()->masterNotationChanged();
 }
 
 INotationNoteInputPtr NotationActionController::currentNotationNoteInput() const
@@ -645,11 +674,6 @@ INotationNoteInputPtr NotationActionController::currentNotationNoteInput() const
     }
 
     return interaction->noteInput();
-}
-
-muse::async::Notification NotationActionController::currentNotationNoteInputChanged() const
-{
-    return m_currentNotationNoteInputChanged;
 }
 
 INotationUndoStackPtr NotationActionController::currentNotationUndoStack() const
@@ -677,7 +701,7 @@ mu::engraving::Score* NotationActionController::currentNotationScore() const
     return currentNotationElements() ? currentNotationElements()->msScore() : nullptr;
 }
 
-INotationStylePtr NotationActionController::currentNotationStyle() const
+INotationStylePtr NotationActionController::notationStyle() const
 {
     auto notation = currentNotation();
     if (!notation) {
@@ -687,9 +711,9 @@ INotationStylePtr NotationActionController::currentNotationStyle() const
     return notation->style();
 }
 
-muse::async::Notification NotationActionController::currentNotationStyleChanged() const
+muse::async::Notification NotationActionController::notationStyleChanged() const
 {
-    return currentNotationStyle() ? currentNotationStyle()->styleChanged() : muse::async::Notification();
+    return m_currentNotationStyleChanged;
 }
 
 void NotationActionController::resetState()
@@ -697,7 +721,7 @@ void NotationActionController::resetState()
     TRACEFUNC;
 
     if (playbackController()->isPlaying()) {
-        playbackController()->reset();
+        commandDispatcher()->dispatch(playback::STOP_COMMAND);
     }
 
     auto noteInput = currentNotationNoteInput();
@@ -706,7 +730,7 @@ void NotationActionController::resetState()
     }
 
     if (noteInput->isNoteInputMode()) {
-        toggleNoteInput();
+        noteInput->endNoteInput();
         return;
     }
 
@@ -731,75 +755,191 @@ void NotationActionController::resetState()
     if (!interaction->selection()->isNone()) {
         interaction->clearSelection();
     }
+
+    if (automation()) {
+        automation()->resetEditStateRequested().notify();
+    }
 }
 
-void NotationActionController::toggleNoteInput()
+muse::Ret NotationActionController::select(const SelectCommand& command)
+{
+    return select(command.target, command.playMode);
+}
+
+muse::Ret NotationActionController::select(SelectionTarget target, PlayMode playMode)
+{
+    auto interaction = currentNotationInteraction();
+    if (!interaction) {
+        return muse::make_ret(Ret::Code::InternalError);
+    }
+
+    Ret ret = interaction->select(target);
+    if (!ret) {
+        return ret;
+    }
+
+    seekSelectedElement();
+    if (playMode != PlayMode::NoPlay) {
+        playSelectedElement(playMode == PlayMode::PlayChord);
+    }
+
+    return muse::make_ok();
+}
+
+muse::Ret NotationActionController::addToSelection(const AddToSelectionCommand& command)
+{
+    return addToSelection(command.target);
+}
+
+muse::Ret NotationActionController::addToSelection(SelectionTarget target)
+{
+    auto interaction = currentNotationInteraction();
+    if (!interaction) {
+        return muse::make_ret(Ret::Code::InternalError);
+    }
+
+    return interaction->addToSelection(target);
+}
+
+bool NotationActionController::isNoteInputAllowed() const
+{
+    return !playbackController()->isPlaying();
+}
+
+muse::async::Channel<bool> NotationActionController::isNoteInputAllowedChanged() const
+{
+    return m_isNoteInputAllowedChanged;
+}
+
+muse::async::Notification NotationActionController::noteInputStateChanged() const
+{
+    return m_noteInputStateChanged;
+}
+
+bool NotationActionController::isNoteInputMode() const
+{
+    auto noteInput = currentNotationNoteInput();
+    if (!noteInput) {
+        return false;
+    }
+
+    return noteInput->isNoteInputMode();
+}
+
+NoteInputMethod NotationActionController::noteInputMethod() const
+{
+    auto noteInput = currentNotationNoteInput();
+    if (!noteInput) {
+        return NoteInputMethod::UNKNOWN;
+    }
+
+    return noteInput->state().noteEntryMethod();
+}
+
+muse::Ret NotationActionController::toggleNoteInput(const ToggleNoteInputCommand& command)
+{
+    return toggleNoteInput(command.method);
+}
+
+muse::Ret NotationActionController::toggleNoteInput(NoteInputMethod method)
 {
     TRACEFUNC;
 
     INotationNoteInputPtr noteInput = currentNotationNoteInput();
     if (!noteInput) {
-        return;
+        return muse::make_ret(Ret::Code::InternalError);
     }
 
-    if (noteInput->isNoteInputMode()) {
-        noteInput->endNoteInput();
-        return;
-    }
-
-    // If the Braille panel or Note Input toolbar has focus, stay there.
-    noteInput->startNoteInput(configuration()->defaultNoteInputMethod(), /*focusNotation*/ false);
-}
-
-void NotationActionController::toggleNoteInputMethod(NoteInputMethod method)
-{
-    TRACEFUNC;
-
-    INotationNoteInputPtr noteInput = currentNotationNoteInput();
-    if (!noteInput) {
-        return;
+    if (method == NoteInputMethod::DEFAULT) {
+        method = configuration()->defaultNoteInputMethod();
     }
 
     if (!noteInput->isNoteInputMode()) {
         noteInput->startNoteInput(method);
     } else if (noteInput->usingNoteInputMethod(method)) {
-        toggleNoteInput();
+        noteInput->endNoteInput();
     } else {
         noteInput->setNoteInputMethod(method);
     }
+
+    return muse::make_ok();
 }
 
-void NotationActionController::toggleNoteInputInsert()
+muse::Ret NotationActionController::toggleNoteInputInsert()
 {
     if (!currentNotationNoteInput()->usingNoteInputMethod(NoteInputMethod::TIMEWISE)) {
-        toggleNoteInputMethod(NoteInputMethod::TIMEWISE);
+        toggleNoteInput(NoteInputMethod::TIMEWISE);
     } else {
-        toggleNoteInputMethod(NoteInputMethod::BY_NOTE_NAME);
+        toggleNoteInput(NoteInputMethod::BY_NOTE_NAME);
     }
+    return muse::make_ok();
 }
 
-void NotationActionController::handleNoteAction(NoteName note, NoteAddingMode addingMode)
+muse::RetVal<RequestNoteInputStateCommand::Output> NotationActionController::requestNoteInputState() const
 {
-    startNoteInput();
+    INotationNoteInputPtr noteInput = currentNotationNoteInput();
+    if (!noteInput) {
+        return muse::RetVal<RequestNoteInputStateCommand::Output>::make_ret(Ret::Code::InternalError);
+    }
 
+    RequestNoteInputStateCommand::Output output;
+    output.enabled = noteInput->isNoteInputMode();
+    if (output.enabled) {
+        const NoteInputState& state = noteInput->state();
+        output.method = state.noteEntryMethod();
+    }
+
+    return muse::RetVal<RequestNoteInputStateCommand::Output>::make_ok(output);
+}
+
+muse::Ret NotationActionController::flipSelection()
+{
+    INotationInteractionPtr interaction = currentNotationInteraction();
+    if (!interaction) {
+        return muse::make_ret(Ret::Code::InternalError);
+    }
+
+    interaction->flipSelection();
+    return muse::make_ok();
+}
+
+muse::Ret NotationActionController::addNote(const AddNoteCommand& command)
+{
+    return addNote(command.note, command.mode);
+}
+
+muse::Ret NotationActionController::addNote(NoteName note, NoteAddingMode mode)
+{
     NoteInputParams params;
-    const bool addFlag = addingMode == NoteAddingMode::CurrentChord;
-    bool ok = currentNotationScore()->resolveNoteInputParams(static_cast<int>(note), addFlag, params);
+    const bool addFlag = mode == NoteAddingMode::CurrentChord;
+    bool ok = mu::engraving::NoteInput::resolveNoteInputParams(currentNotationScore(), static_cast<int>(note), addFlag, params);
     if (!ok) {
         LOGE() << "Could not resolve note input params, note: " << (int)note << ", addFlag: " << addFlag;
-        return;
+        return muse::make_ret(Ret::Code::InternalError);
     }
 
-    handleNoteAction(ActionData::make_arg2<NoteInputParams, NoteAddingMode>(params, addingMode));
+    doAddNote(params, mode);
+    return muse::make_ok();
 }
 
-void NotationActionController::handleNoteAction(const muse::actions::ActionData& args)
+muse::Ret NotationActionController::addDrumNote(const muse::rcommand::Params& params)
 {
     TRACEFUNC;
 
-    IF_ASSERT_FAILED(args.count() > 1) {
-        return;
-    }
+    int pitch = params.at("pitch").toInt();
+    NoteAddingMode mode = EnumContract<NoteAddingMode>::get(params);
+
+    NoteInputParams noteInputParams;
+    noteInputParams.drumPitch = pitch;
+
+    doAddNote(noteInputParams, mode);
+
+    return muse::make_ok();
+}
+
+void NotationActionController::doAddNote(const NoteInputParams& params, const NoteAddingMode& addingMode)
+{
+    TRACEFUNC;
 
     INotationNoteInputPtr noteInput = currentNotationNoteInput();
     if (!noteInput) {
@@ -807,9 +947,6 @@ void NotationActionController::handleNoteAction(const muse::actions::ActionData&
     }
 
     startNoteInput();
-
-    const NoteInputParams params = args.arg<NoteInputParams>(0);
-    const NoteAddingMode addingMode = args.arg<NoteAddingMode>(1);
 
     if (addingMode == NoteAddingMode::NextChord) {
         if (noteInput->usingNoteInputMethod(NoteInputMethod::BY_DURATION)) {
@@ -829,132 +966,506 @@ void NotationActionController::handleNoteAction(const muse::actions::ActionData&
     seekAndPlaySelectedElement();
 }
 
-void NotationActionController::padNote(const Pad& pad)
+muse::Ret NotationActionController::setDuration(const SetDurationCommand& command)
+{
+    return setDuration(command.duration);
+}
+
+muse::Ret NotationActionController::setDuration(DurationType duration)
 {
     TRACEFUNC;
 
     INotationInteractionPtr interaction = currentNotationInteraction();
     if (!interaction) {
-        return;
+        return muse::make_ret(Ret::Code::InternalError);
     }
 
     INotationNoteInputPtr noteInput = interaction->noteInput();
-    if (!noteInput) {
-        return;
-    }
-
-    const bool reprise = qgetenv("REPRISE_TOOLS") != "0";
-    const bool isDuration = pad >= Pad::NOTE00 && pad <= Pad::NOTE1024;
-    if (reprise && isDuration && noteInput->usingNoteInputMethod(NoteInputMethod::REPITCH)) {
-        noteInput->setNoteInputMethod(NoteInputMethod::BY_NOTE_NAME);
-    }
-
-    if (interaction->selection()->isNone() || (reprise && isDuration && !noteInput->isNoteInputMode())) {
-        if (!noteInput->isNoteInputMode() && !startNoteInputAllowed()) {
-            return;
+    if (interaction->selection()->isNone()) {
+        if (!noteInput->isNoteInputMode() && !toggleNoteInputAllowed()) {
+            return muse::make_ret(Ret::Code::NotAllowed);
         }
 
-        if (reprise && isDuration && !noteInput->isNoteInputMode()) {
-            noteInput->startNoteInput(NoteInputMethod::BY_NOTE_NAME);
-        } else {
-            startNoteInput();
-        }
+        startNoteInput();
+    }
+    if (noteInput->isNoteInputMode() && !noteInput->state().isValid()) {
+        return muse::make_ret(Ret::Code::InternalError);
     }
 
-    if (pad >= Pad::DOT && pad <= Pad::DOT4) {
-        if (reprise && pad == Pad::DOT
-            && (!noteInput->isNoteInputMode() || noteInput->usingNoteInputMethod(NoteInputMethod::BY_NOTE_NAME))) {
-            const auto* element = interaction->selection()->element();
-            if (element && (element->isNote() || element->isChordRest())) {
-                const auto* chordRest = element->isNote() ? toNote(element)->chord() : toChordRest(element);
-                interaction->toggleDotsForSelection(chordRest->dots() == 0 ? Pad::DOT : Pad::DOT2);
-                return;
-            }
-        }
-        if (!noteInput->isNoteInputMode() || (reprise && noteInput->usingNoteInputMethod(NoteInputMethod::BY_NOTE_NAME))
-            || !configuration()->addAccidentalDotsArticulationsToNextNoteEntered()) {
-            interaction->toggleDotsForSelection(pad);
-            return;
-        }
-    }
-
-    noteInput->padNote(pad);
+    noteInput->setDuration(duration);
 
     if (noteInput->usingNoteInputMethod(NoteInputMethod::BY_DURATION)
         || noteInput->usingNoteInputMethod(NoteInputMethod::RHYTHM)) {
         seekAndPlaySelectedElement();
     }
+
+    return muse::make_ok();
 }
 
-void NotationActionController::putNote(const ActionData& args)
-{
-    TRACEFUNC;
-
-    INotationNoteInputPtr noteInput = currentNotationNoteInput();
-    if (!noteInput) {
-        return;
-    }
-
-    IF_ASSERT_FAILED(args.count() > 2) {
-        return;
-    }
-
-    PointF pos = args.arg<PointF>(0);
-    bool replace = args.arg<bool>(1);
-    bool insert = args.arg<bool>(2);
-
-    Ret ret = noteInput->putNote(pos, replace, insert);
-    if (ret) {
-        seekAndPlaySelectedElement();
-    }
-}
-
-void NotationActionController::removeNote(const ActionData& args)
-{
-    TRACEFUNC;
-
-    INotationNoteInputPtr noteInput = currentNotationNoteInput();
-    if (!noteInput) {
-        return;
-    }
-
-    IF_ASSERT_FAILED(args.count() == 1) {
-        return;
-    }
-
-    PointF pos = args.arg<PointF>(0);
-    noteInput->removeNote(pos);
-    seekSelectedElement();
-}
-
-void NotationActionController::toggleAccidental(AccidentalType type)
+muse::Ret NotationActionController::toggleRest()
 {
     TRACEFUNC;
 
     INotationInteractionPtr interaction = currentNotationInteraction();
     if (!interaction) {
-        return;
+        return muse::make_ret(Ret::Code::InternalError);
     }
 
     INotationNoteInputPtr noteInput = interaction->noteInput();
-    if (!noteInput) {
-        return;
-    }
-
     if (interaction->selection()->isNone()) {
-        if (!noteInput->isNoteInputMode() && !startNoteInputAllowed()) {
-            return;
+        if (!noteInput->isNoteInputMode() && !toggleNoteInputAllowed()) {
+            return muse::make_ret(Ret::Code::NotAllowed);
         }
 
         startNoteInput();
     }
 
-    if (noteInput->isNoteInputMode() && configuration()->addAccidentalDotsArticulationsToNextNoteEntered()) {
-        noteInput->setAccidental(type);
-    } else {
-        interaction->toggleAccidentalForSelection(type);
+    noteInput->toggleRest();
+
+    if (noteInput->usingNoteInputMethod(NoteInputMethod::BY_DURATION)
+        || noteInput->usingNoteInputMethod(NoteInputMethod::RHYTHM)) {
+        seekSelectedElement();
+    }
+
+    return muse::make_ok();
+}
+
+muse::Ret NotationActionController::toggleDots(const ToggleDotsCommand& command)
+{
+    return toggleDots(command.dots);
+}
+
+muse::Ret NotationActionController::toggleDots(uint dots)
+{
+    TRACEFUNC;
+
+    if (dots > engraving::MAX_DOTS) {
+        return muse::make_ret(Ret::Code::BadArgs);
+    }
+
+    INotationInteractionPtr interaction = currentNotationInteraction();
+    if (!interaction) {
+        return muse::make_ret(Ret::Code::InternalError);
+    }
+
+    INotationNoteInputPtr noteInput = interaction->noteInput();
+    if (interaction->selection()->isNone()) {
+        if (!noteInput->isNoteInputMode() && !toggleNoteInputAllowed()) {
+            return muse::make_ret(Ret::Code::NotAllowed);
+        }
+
+        startNoteInput();
+    }
+
+    if (!noteInput->isNoteInputMode() || !configuration()->addAccidentalDotsArticulationsToNextNoteEntered()) {
+        interaction->toggleDotsForSelection(dots);
+        return muse::make_ok();
+    }
+
+    noteInput->toggleDots(dots);
+
+    if (noteInput->usingNoteInputMethod(NoteInputMethod::BY_DURATION)
+        || noteInput->usingNoteInputMethod(NoteInputMethod::RHYTHM)) {
         seekAndPlaySelectedElement();
     }
+
+    return muse::make_ok();
+}
+
+DurationType NotationActionController::currentDurationType() const
+{
+    constexpr DurationType INVALID_DURATION_TYPE = DurationType::V_INVALID;
+
+    INotationInteractionPtr interaction = currentNotationInteraction();
+    if (!interaction) {
+        return INVALID_DURATION_TYPE;
+    }
+
+    INotationNoteInputPtr noteInput = interaction->noteInput();
+    if (!noteInput) {
+        return INVALID_DURATION_TYPE;
+    }
+
+    INotationSelectionPtr selection = interaction->selection();
+    if (!selection) {
+        return INVALID_DURATION_TYPE;
+    }
+
+    if (noteInput->isNoteInputMode()) {
+        return noteInput->state().duration().type();
+    }
+
+    if (selection->isNone() || selection->isRange()) {
+        return INVALID_DURATION_TYPE;
+    }
+
+    const std::vector<EngravingItem*>& selectedElements = selection->elements();
+    if (selectedElements.empty()) {
+        return INVALID_DURATION_TYPE;
+    }
+
+    auto elementToChordRest = [](const EngravingItem* element) -> const ChordRest* {
+        if (!element) {
+            return nullptr;
+        }
+        if (element->isChordRest()) {
+            return toChordRest(element);
+        }
+        if (element->isNote()) {
+            return toNote(element)->chord();
+        }
+        if (element->isStem()) {
+            return toStem(element)->chord();
+        }
+        if (element->isHook()) {
+            return toHook(element)->chord();
+        }
+        return nullptr;
+    };
+
+    DurationType result = INVALID_DURATION_TYPE;
+    bool isFirstElement = true;
+    for (const EngravingItem* element: selectedElements) {
+        const ChordRest* chordRest = elementToChordRest(element);
+        if (!chordRest) {
+            continue;
+        }
+
+        if (isFirstElement) {
+            result = chordRest->durationType().type();
+            isFirstElement = false;
+        } else if (result != chordRest->durationType().type()) {
+            return INVALID_DURATION_TYPE;
+        }
+    }
+
+    return result;
+}
+
+int NotationActionController::currentDotCount() const
+{
+    INotationInteractionPtr interaction = currentNotationInteraction();
+    if (!interaction) {
+        return 0;
+    }
+
+    return interaction->noteInput()->state().duration().dots();
+}
+
+bool NotationActionController::currentIsRest() const
+{
+    INotationInteractionPtr interaction = currentNotationInteraction();
+    if (!interaction) {
+        return false;
+    }
+
+    INotationNoteInputPtr noteInput = interaction->noteInput();
+    if (!noteInput) {
+        return false;
+    }
+
+    if (noteInput->isNoteInputMode()) {
+        return noteInput->state().rest();
+    }
+
+    INotationSelectionPtr selection = interaction->selection();
+    if (!selection) {
+        return false;
+    }
+
+    if (selection->isNone() || selection->isRange()) {
+        return false;
+    }
+
+    for (const EngravingItem* element: selection->elements()) {
+        if (!element->isRest()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+AccidentalType NotationActionController::currentAccidentalType() const
+{
+    INotationInteractionPtr interaction = currentNotationInteraction();
+    if (!interaction) {
+        return AccidentalType::NONE;
+    }
+
+    return interaction->noteInput()->state().accidentalType();
+}
+
+std::set<SymbolId> NotationActionController::currentArticulations() const
+{
+    INotationInteractionPtr interaction = currentNotationInteraction();
+    if (!interaction) {
+        return {};
+    }
+
+    INotationNoteInputPtr noteInput = interaction->noteInput();
+    if (!noteInput) {
+        return {};
+    }
+
+    if (noteInput->isNoteInputMode()) {
+        return mu::engraving::splitArticulations(noteInput->state().articulationIds());
+    }
+
+    INotationSelectionPtr selection = interaction->selection();
+    if (!selection) {
+        return {};
+    }
+
+    if (selection->isNone()) {
+        return {};
+    }
+
+    auto chordArticulations = [](const Chord* chord) {
+        std::set<SymbolId> result;
+        for (Articulation* articulation: chord->articulations()) {
+            result.insert(articulation->symId());
+        }
+
+        result = mu::engraving::flipArticulations(result, mu::engraving::PlacementV::ABOVE);
+        return mu::engraving::splitArticulations(result);
+    };
+
+    std::set<SymbolId> result;
+    bool isFirstNote = true;
+    for (const EngravingItem* element: selection->elements()) {
+        if (!element->isNote()) {
+            continue;
+        }
+
+        const Note* note = toNote(element);
+        if (isFirstNote) {
+            result = chordArticulations(note->chord());
+            isFirstNote = false;
+        } else {
+            std::set<SymbolId> currentNoteArticulations = chordArticulations(note->chord());
+            for (auto it = result.begin(); it != result.end();) {
+                if (std::find(currentNoteArticulations.begin(), currentNoteArticulations.end(),
+                              *it) == currentNoteArticulations.end()) {
+                    it = result.erase(it);
+                } else {
+                    ++it;
+                }
+            }
+        }
+    }
+
+    return result;
+}
+
+voice_idx_t NotationActionController::currentVoice() const
+{
+    constexpr voice_idx_t INVALID_VOICE = muse::nidx;
+
+    INotationInteractionPtr interaction = currentNotationInteraction();
+    if (!interaction) {
+        return INVALID_VOICE;
+    }
+
+    INotationNoteInputPtr noteInput = interaction->noteInput();
+    if (!noteInput) {
+        return INVALID_VOICE;
+    }
+
+    if (noteInput->isNoteInputMode()) {
+        return noteInput->state().voice();
+    }
+
+    INotationSelectionPtr selection = interaction->selection();
+    if (!selection) {
+        return INVALID_VOICE;
+    }
+
+    if (selection->isNone()) {
+        return INVALID_VOICE;
+    }
+
+    const std::vector<EngravingItem*>& selectedElements = selection->elements();
+    if (selectedElements.empty()) {
+        return INVALID_VOICE;
+    }
+
+    voice_idx_t voice = INVALID_VOICE;
+    for (const EngravingItem* element : selectedElements) {
+        if (element->hasVoiceAssignmentProperties()) {
+            VoiceAssignment voiceAssignment = element->getProperty(Pid::VOICE_ASSIGNMENT).value<VoiceAssignment>();
+            if (voiceAssignment == VoiceAssignment::ALL_VOICE_IN_INSTRUMENT || voiceAssignment == VoiceAssignment::ALL_VOICE_IN_STAFF) {
+                return INVALID_VOICE;
+            }
+        }
+        voice_idx_t elementVoice = element->voice();
+        if (elementVoice != voice && voice != INVALID_VOICE) {
+            return INVALID_VOICE;
+        }
+
+        voice = elementVoice;
+    }
+
+    return voice;
+}
+
+muse::async::Notification NotationActionController::selectionChanged() const
+{
+    return m_selectionChanged;
+}
+
+bool NotationActionController::selectionHasTie() const
+{
+    INotationInteractionPtr interaction = currentNotationInteraction();
+    if (!interaction) {
+        return false;
+    }
+
+    std::vector<Note*> tiedNotes = interaction->selection()->notes(NoteFilter::WithTie);
+    if (tiedNotes.empty()) {
+        return false;
+    }
+
+    bool hasTie = true;
+    for (const Note* note: tiedNotes) {
+        if (!note->tieFor()) {
+            hasTie = false;
+            break;
+        }
+        if (note->laissezVib()) {
+            hasTie = false;
+            break;
+        }
+    }
+
+    return hasTie;
+}
+
+bool NotationActionController::selectionHasLaissezVib() const
+{
+    INotationInteractionPtr interaction = currentNotationInteraction();
+    if (!interaction) {
+        return false;
+    }
+
+    std::vector<Note*> tiedNotes = interaction->selection()->notes(NoteFilter::WithTie);
+    if (tiedNotes.empty()) {
+        return false;
+    }
+
+    bool hasLaissezVib = true;
+    for (const Note* note: tiedNotes) {
+        if (!note->laissezVib()) {
+            hasLaissezVib = false;
+            break;
+        }
+    }
+    return hasLaissezVib;
+}
+
+bool NotationActionController::selectionHasSlur() const
+{
+    INotationInteractionPtr interaction = currentNotationInteraction();
+    if (!interaction) {
+        return false;
+    }
+
+    bool hasSlur = interaction->noteInput()->state().slur() != nullptr;
+    return hasSlur;
+}
+
+muse::Ret NotationActionController::putNote(const muse::rcommand::Params& params)
+{
+    TRACEFUNC;
+
+    INotationNoteInputPtr noteInput = currentNotationNoteInput();
+    if (!noteInput) {
+        return muse::make_ret(Ret::Code::NotSupported);
+    }
+
+    IF_ASSERT_FAILED(params.contains("pos_x") && params.contains("pos_y")) {
+        return muse::make_ret(Ret::Code::BadArgs);
+    }
+
+    float posX = params.at("pos_x").toFloat();
+    float posY = params.at("pos_y").toFloat();
+    bool replace = params.at("replace", Val(false)).toBool();
+    bool insert = params.at("insert", Val(false)).toBool();
+
+    PointF pos = PointF(posX, posY);
+
+    Ret ret = noteInput->putNote(pos, replace, insert);
+    if (ret) {
+        seekAndPlaySelectedElement();
+    }
+
+    return muse::make_ok();
+}
+
+muse::Ret NotationActionController::removeNote(const muse::rcommand::Params& params)
+{
+    TRACEFUNC;
+
+    INotationNoteInputPtr noteInput = currentNotationNoteInput();
+    if (!noteInput) {
+        return muse::make_ret(Ret::Code::NotSupported);
+    }
+
+    IF_ASSERT_FAILED(params.contains("pos_x") && params.contains("pos_y")) {
+        return muse::make_ret(Ret::Code::BadArgs);
+    }
+
+    float posX = params.at("pos_x").toFloat();
+    float posY = params.at("pos_y").toFloat();
+
+    PointF pos = PointF(posX, posY);
+    noteInput->removeNote(pos);
+    seekSelectedElement();
+
+    return muse::make_ok();
+}
+
+muse::Ret NotationActionController::toggleAccidental(const ToggleAccidentalCommand& command)
+{
+    //! TODO The methods `toggleAccidental` and `changeAccidental` have been combined as-is. Refactoring is required.
+
+    INotationInteractionPtr interaction = currentNotationInteraction();
+    if (!interaction) {
+        return muse::make_ret(muse::Ret::Code::InternalError);
+    }
+
+    const AccidentalType type = command.type;
+
+    if (command.affectNoteInput) {
+        INotationNoteInputPtr noteInput = interaction->noteInput();
+        if (!noteInput) {
+            return muse::make_ret(muse::Ret::Code::InternalError);
+        }
+
+        if (interaction->selection()->isNone()) {
+            if (!noteInput->isNoteInputMode() && !toggleNoteInputAllowed()) {
+                return muse::make_ret(muse::Ret::Code::NotSupported);
+            }
+
+            startNoteInput();
+        }
+
+        if (noteInput->isNoteInputMode() && configuration()->addAccidentalDotsArticulationsToNextNoteEntered()) {
+            noteInput->setAccidental(type);
+        } else {
+            interaction->toggleAccidentalForSelection(type);
+            seekAndPlaySelectedElement();
+        }
+    } else {
+        interaction->changeAccidental(type);
+
+        seekSelectedElement();
+        if (command.playMode != PlayMode::NoPlay) {
+            playSelectedElement(command.playMode == PlayMode::PlayChord);
+        }
+    }
+
+    return muse::make_ok();
 }
 
 void NotationActionController::toggleArticulation(SymbolId articulationSymbolId)
@@ -972,7 +1483,7 @@ void NotationActionController::toggleArticulation(SymbolId articulationSymbolId)
     }
 
     if (interaction->selection()->isNone()) {
-        if (!noteInput->isNoteInputMode() && !startNoteInputAllowed()) {
+        if (!noteInput->isNoteInputMode() && !toggleNoteInputAllowed()) {
             return;
         }
 
@@ -986,15 +1497,17 @@ void NotationActionController::toggleArticulation(SymbolId articulationSymbolId)
     }
 }
 
-void NotationActionController::putTuplet(const ActionData& data)
+muse::Ret NotationActionController::putTuplet(const muse::rcommand::Params& params)
 {
-    IF_ASSERT_FAILED(data.count() == 1) {
-        return;
-    }
-
-    TupletOptions options = data.arg<TupletOptions>(0);
+    TupletOptions options;
+    options.ratio = engraving::Fraction::fromString(muse::String::fromStdString(params.at("ratio").toString()));
+    options.numberType = EnumContract<TupletNumberType>::get(params);
+    options.bracketType = EnumContract<TupletBracketType>::get(params);
+    options.autoBaseLen = params.at("auto-baselen", Val(false)).toBool();
+    options.selectedDurationAs = EnumContract<TupletSelectedDuration>::get(params);
 
     putTuplet(options);
+    return muse::make_ok();
 }
 
 void NotationActionController::putTuplet(const TupletOptions& options)
@@ -1007,11 +1520,6 @@ void NotationActionController::putTuplet(const TupletOptions& options)
 
     auto noteInput = interaction->noteInput();
     if (!noteInput) {
-        return;
-    }
-
-    if (!interaction->canAddTupletToSelectedChordRests()) {
-        interactive()->error(muse::trc("notation", "Cannot create tuplet"), muse::trc("notation", "Note value is too short"));
         return;
     }
 
@@ -1030,51 +1538,67 @@ void NotationActionController::putTuplet(int tupletCount)
     options.ratio.setNumerator(tupletCount);
     options.ratio.setDenominator(2);
     options.autoBaseLen = true;
+    options.selectedDurationAs = configuration()->tupletCommandsSelectedDurationAs();
+    if (options.selectedDurationAs == TupletSelectedDuration::SUBDIVISION) {
+        // e.g. a triplet of the selected duration
+        options.ratio.setDenominator(engraving::Tuplet::conventionalTupletDenominator(tupletCount));
+    }
     // get the bracket type from score style settings
-    if (INotationStylePtr style = currentNotationStyle()) {
+    if (INotationStylePtr style = notationStyle()) {
         int bracketType = style->styleValue(StyleId::tupletBracketType).toInt();
-        options.bracketType = static_cast<TupletBracketType>(bracketType);
+        options.bracketType = static_cast<engraving::TupletBracketType>(bracketType);
         int numberType = style->styleValue(StyleId::tupletNumberType).toInt();
-        options.numberType = static_cast<TupletNumberType>(numberType);
+        options.numberType = static_cast<engraving::TupletNumberType>(numberType);
     }
 
     putTuplet(options);
 }
 
-void NotationActionController::doubleNoteInputDuration()
+muse::Ret NotationActionController::changeDuration(const ChangeDurationCommand& command)
 {
-    TRACEFUNC;
-
-    INotationInteractionPtr interaction = currentNotationInteraction();
-    if (!interaction) {
-        return;
-    }
-
-    INotationNoteInputPtr noteInput = interaction->noteInput();
-
-    if (noteInput->isNoteInputMode()) {
-        noteInput->doubleNoteInputDuration();
-    } else {
-        interaction->increaseDecreaseDuration(-1, false);
-    }
+    return changeDuration(command.mode);
 }
 
-void NotationActionController::halveNoteInputDuration()
+muse::Ret NotationActionController::changeDuration(ChangeDurationMode mode)
 {
     TRACEFUNC;
 
     INotationInteractionPtr interaction = currentNotationInteraction();
     if (!interaction) {
-        return;
+        return muse::make_ret(muse::Ret::Code::InternalError);
     }
 
     INotationNoteInputPtr noteInput = interaction->noteInput();
 
     if (noteInput->isNoteInputMode()) {
-        noteInput->halveNoteInputDuration();
+        switch (mode) {
+        case ChangeDurationMode::Double:
+        case ChangeDurationMode::DoubleDotted:
+            noteInput->doubleNoteInputDuration();
+            break;
+        case ChangeDurationMode::Halve:
+        case ChangeDurationMode::HalveDotted:
+            noteInput->halveNoteInputDuration();
+            break;
+        }
     } else {
-        interaction->increaseDecreaseDuration(1, false);
+        switch (mode) {
+        case ChangeDurationMode::Double:
+            interaction->increaseDecreaseDuration(-1, false);
+            break;
+        case ChangeDurationMode::Halve:
+            interaction->increaseDecreaseDuration(1, false);
+            break;
+        case ChangeDurationMode::DoubleDotted:
+            interaction->increaseDecreaseDuration(-1, true);
+            break;
+        case ChangeDurationMode::HalveDotted:
+            interaction->increaseDecreaseDuration(1, true);
+            break;
+        }
     }
+
+    return muse::make_ok();
 }
 
 void NotationActionController::realtimeAdvance()
@@ -1089,37 +1613,47 @@ void NotationActionController::realtimeAdvance()
     midiInput->onRealtimeAdvance();
 }
 
-bool NotationActionController::moveSelectionAvailable(MoveSelectionType type) const
+bool NotationActionController::isMoveSelectionAvailable(MoveSelectionType type) const
 {
     auto interaction = currentNotationInteraction();
     return interaction && interaction->moveSelectionAvailable(type);
 }
 
-void NotationActionController::moveSelection(MoveSelectionType type, MoveDirection direction)
+bool NotationActionController::isToggleLayoutBreakAvailable() const
+{
+    auto interaction = currentNotationInteraction();
+    return interaction && interaction->toggleLayoutBreakAvailable();
+}
+
+ScoreConfig NotationActionController::scoreConfig() const
 {
     auto interaction = currentNotationInteraction();
     if (!interaction) {
-        return;
+        return ScoreConfig();
     }
-
-    interaction->moveSelection(direction, type);
-    seekSelectedElement();
+    return interaction->scoreConfig();
 }
 
-void NotationActionController::move(MoveDirection direction, bool quickly)
+muse::async::Channel<ScoreConfigType> NotationActionController::scoreConfigChanged() const
+{
+    return m_scoreConfigChanged;
+}
+
+muse::Ret NotationActionController::moveWithRet(MoveDirection direction, bool quickly)
 {
     TRACEFUNC;
     auto interaction = currentNotationInteraction();
     if (!interaction) {
-        return;
+        return muse::make_ret(muse::Ret::Code::InternalError);
     }
 
+    const NoteInputState& state = interaction->noteInput()->state();
     const bool previousSelectionExists = currentNotationScore() && currentNotationScore()->selection().currentCR();
-    if (interaction->selection()->isNone() && previousSelectionExists) {
+    if (interaction->selection()->isNone() && previousSelectionExists && !state.beyondScore()) {
         // Try to restore the previous selection...
-        interaction->moveSelection(direction, MoveSelectionType::EngravingItem);
+        interaction->moveSelectionDeprecated(direction, MoveSelectionType::EngravingItem);
         seekAndPlaySelectedElement(true);
-        return;
+        return muse::make_ok();
     }
 
     const EngravingItem* selectedElement = interaction->selection()->element();
@@ -1135,17 +1669,17 @@ void NotationActionController::move(MoveDirection direction, bool quickly)
             interaction->nudge(direction, quickly);
         } else if (selectedElement && selectedElement->hasGrips() && interaction->isGripEditStarted()) {
             interaction->nudgeAnchors(direction);
-        } else if (noteInput->isNoteInputMode() && noteInput->usingNoteInputMethod(NoteInputMethod::BY_DURATION)) {
+        } else if (state.isValid() && noteInput->isNoteInputMode() && noteInput->usingNoteInputMethod(NoteInputMethod::BY_DURATION)) {
             moveInputNotes(direction == MoveDirection::Up, quickly ? PitchMode::OCTAVE : PitchMode::DIATONIC);
-            return;
+            return muse::make_ok();
         } else if (noteInput->isNoteInputMode() && noteInput->state().staffGroup() == mu::engraving::StaffGroup::TAB) {
             if (quickly) {
                 interaction->movePitch(direction, PitchMode::OCTAVE);
             }
-            interaction->moveSelection(direction, MoveSelectionType::String);
-            return;
-        } else if (interaction->selection()->isNone()) {
-            interaction->selectFirstElement(false);
+            interaction->moveSelectionDeprecated(direction, MoveSelectionType::String);
+            return muse::make_ok();
+        } else if (interaction->selection()->isNone() && !state.beyondScore()) {
+            interaction->select(SelectionTarget::FirstItem);
         } else {
             interaction->movePitch(direction, quickly ? PitchMode::OCTAVE : PitchMode::CHROMATIC);
         }
@@ -1153,7 +1687,7 @@ void NotationActionController::move(MoveDirection direction, bool quickly)
     case MoveDirection::Right:
     case MoveDirection::Left:
         if (playbackController()->isPlaying()) {
-            MeasureBeat beat = playbackController()->currentBeat();
+            engraving::MeasureBeat beat = playbackController()->currentBeat();
             int targetBeatIdx = static_cast<int>(beat.beat);
             int targetMeasureIdx = beat.measureIndex;
             int increment = (direction == MoveDirection::Right ? 1 : -1);
@@ -1182,12 +1716,12 @@ void NotationActionController::move(MoveDirection direction, bool quickly)
             }
 
             playbackController()->seekBeat(targetMeasureIdx, targetBeatIdx);
-            return;
+            return muse::make_ok();
         }
 
         if (interaction->isTextEditingStarted() && textNavigationAvailable()) {
             navigateToTextElementInNearMeasure(direction);
-            return;
+            return muse::make_ok();
         }
 
         if (selectedElement && selectedElement->isTextBase()) {
@@ -1195,10 +1729,10 @@ void NotationActionController::move(MoveDirection direction, bool quickly)
         } else if (selectedElement && selectedElement->hasGrips() && interaction->isGripEditStarted()) {
             interaction->nudgeAnchors(direction);
         } else {
-            if (interaction->selection()->isNone()) {
-                interaction->selectFirstElement(false);
+            if (interaction->selection()->isNone() && !state.beyondScore()) {
+                interaction->select(SelectionTarget::FirstItem);
             }
-            interaction->moveSelection(direction, quickly ? MoveSelectionType::Measure : MoveSelectionType::Chord);
+            interaction->moveSelectionDeprecated(direction, quickly ? MoveSelectionType::Measure : MoveSelectionType::Chord);
             playChord = true;
         }
         break;
@@ -1207,6 +1741,13 @@ void NotationActionController::move(MoveDirection direction, bool quickly)
     }
 
     seekAndPlaySelectedElement(playChord);
+
+    return muse::make_ok();
+}
+
+void NotationActionController::move(MoveDirection direction, bool quickly)
+{
+    moveWithRet(direction, quickly);
 }
 
 void NotationActionController::moveInputNotes(bool up, PitchMode mode)
@@ -1233,37 +1774,13 @@ void NotationActionController::movePitchDiatonic(MoveDirection direction, bool)
     }
 
     INotationNoteInputPtr noteInput = interaction->noteInput();
-    if (noteInput->isNoteInputMode() && noteInput->usingNoteInputMethod(NoteInputMethod::BY_DURATION)) {
+    if (noteInput->state().isValid() && noteInput->isNoteInputMode() && noteInput->usingNoteInputMethod(NoteInputMethod::BY_DURATION)) {
         moveInputNotes(direction == MoveDirection::Up, PitchMode::DIATONIC);
         return;
     }
 
     interaction->movePitch(direction, PitchMode::DIATONIC);
     seekAndPlaySelectedElement(true);
-}
-
-void NotationActionController::moveWithinChord(MoveDirection direction)
-{
-    TRACEFUNC;
-    auto interaction = currentNotationInteraction();
-    if (!interaction) {
-        return;
-    }
-
-    interaction->moveChordNoteSelection(direction);
-    seekAndPlaySelectedElement(DONT_PLAY_CHORD);
-}
-
-void NotationActionController::selectTopOrBottomOfChord(MoveDirection direction)
-{
-    TRACEFUNC;
-    auto interaction = currentNotationInteraction();
-    if (!interaction) {
-        return;
-    }
-
-    interaction->selectTopOrBottomOfChord(direction);
-    seekAndPlaySelectedElement(DONT_PLAY_CHORD);
 }
 
 void NotationActionController::changeVoice(voice_idx_t voiceIndex)
@@ -1281,7 +1798,7 @@ void NotationActionController::changeVoice(voice_idx_t voiceIndex)
     }
 
     if (interaction->selection()->isNone()) {
-        if (!noteInput->isNoteInputMode() && !startNoteInputAllowed()) {
+        if (!noteInput->isNoteInputMode() && !toggleNoteInputAllowed()) {
             return;
         }
 
@@ -1293,6 +1810,17 @@ void NotationActionController::changeVoice(voice_idx_t voiceIndex)
     if (!noteInput->isNoteInputMode()) {
         interaction->changeSelectedElementsVoice(voiceIndex);
     }
+}
+
+void NotationActionController::swapVoices(voice_idx_t voiceIndex1, voice_idx_t voiceIndex2)
+{
+    TRACEFUNC;
+    auto interaction = currentNotationInteraction();
+    if (!interaction) {
+        return;
+    }
+
+    interaction->swapVoices(voiceIndex1, voiceIndex2);
 }
 
 void NotationActionController::cutSelection()
@@ -1371,28 +1899,7 @@ void NotationActionController::addTie()
         noteInput->addTie();
         seekAndPlaySelectedElement(true);
     } else {
-        interaction->addTieToSelection();
-    }
-}
-
-void NotationActionController::chordTie()
-{
-    TRACEFUNC;
-    auto interaction = currentNotationInteraction();
-    if (!interaction) {
-        return;
-    }
-
-    auto noteInput = interaction->noteInput();
-    if (!noteInput) {
-        return;
-    }
-
-    if (noteInput->isNoteInputMode()) {
-        noteInput->addTie();
-        seekAndPlaySelectedElement(true);
-    } else {
-        interaction->addTiedNoteToChord();
+        interaction->toggleTieForSelection();
     }
 }
 
@@ -1558,84 +2065,16 @@ void NotationActionController::addFretboardDiagram()
     interaction->addFretboardDiagram();
 }
 
-void NotationActionController::selectAllSimilarElements()
-{
-    TRACEFUNC;
-    auto notationElements = currentNotationElements();
-    auto interaction = currentNotationInteraction();
-    if (!notationElements || !interaction) {
-        return;
-    }
-
-    EngravingItem* selectedElement = interaction->selection()->element();
-    if (!selectedElement) {
-        return;
-    }
-
-    FilterElementsOptions options = elementsFilterOptions(selectedElement);
-    std::vector<EngravingItem*> elements = notationElements->elements(options);
-    if (elements.empty()) {
-        return;
-    }
-
-    interaction->clearSelection();
-
-    interaction->select(elements, SelectType::ADD);
-}
-
-void NotationActionController::selectAllSimilarElementsInStaff()
-{
-    TRACEFUNC;
-    auto notationElements = currentNotationElements();
-    auto interaction = currentNotationInteraction();
-    if (!notationElements || !interaction) {
-        return;
-    }
-
-    EngravingItem* selectedElement = interaction->selection()->element();
-    if (!selectedElement) {
-        return;
-    }
-
-    FilterElementsOptions options = elementsFilterOptions(selectedElement);
-    options.staffStart = static_cast<int>(selectedElement->staffIdx());
-    options.staffEnd = options.staffStart + 1;
-
-    std::vector<EngravingItem*> elements = notationElements->elements(options);
-    if (elements.empty()) {
-        return;
-    }
-
-    interaction->clearSelection();
-
-    interaction->select(elements, SelectType::ADD);
-}
-
-void NotationActionController::selectAllSimilarElementsInRange()
-{
-    auto elements = currentNotationElements();
-    mu::engraving::EngravingItem* lastHit = currentNotationSelection()->lastElementHit();
-    if (!elements || !lastHit) {
-        return;
-    }
-
-    mu::engraving::Score* score = elements->msScore();
-    score->selectSimilarInRange(lastHit);
-    if (score->selectionChanged()) {
-        currentNotationInteraction()->selectionChanged().notify();
-    }
-}
-
-void NotationActionController::openSelectionMoreOptions()
+muse::Ret NotationActionController::openSelectionMoreOptions()
 {
     auto interaction = currentNotationInteraction();
     if (!interaction) {
-        return;
+        return muse::make_ret(Ret::Code::InternalError);
     }
 
     auto item = interaction->contextItem();
     if (!item) {
-        return;
+        return muse::make_ret(Ret::Code::InternalError);
     }
 
     bool noteSelected = item->isNote();
@@ -1645,78 +2084,101 @@ void NotationActionController::openSelectionMoreOptions()
     } else {
         interactive()->open("musescore://notation/selectelement");
     }
+
+    return muse::make_ok();
 }
 
-void NotationActionController::startEditSelectedElement(const ActionData& args)
+muse::Ret NotationActionController::showLocation()
 {
     auto interaction = currentNotationInteraction();
     if (!interaction) {
-        return;
+        return muse::make_ret(Ret::Code::InternalError);
+    }
+
+    interaction->showLocation();
+    seekSelectedElement();
+    return muse::make_ok();
+}
+
+muse::Ret NotationActionController::startEditSelectedElement(const muse::rcommand::Params& params)
+{
+    auto interaction = currentNotationInteraction();
+    if (!interaction) {
+        return muse::make_ret(Ret::Code::NotSupported);
     }
 
     auto selection = interaction->selection();
     if (!selection) {
-        return;
+        return muse::make_ret(Ret::Code::BadArgs);
     }
 
     mu::engraving::EngravingItem* element = selection->element();
     if (!element) {
-        return;
+        return muse::make_ret(Ret::Code::BadArgs);
     }
 
     if (element->isInstrumentName()) {
         openStaffProperties();
-        return;
+        return muse::make_ok();
     }
 
     if (elementHasPopup(element) && !interaction->textEditingAllowed(element)) {
-        dispatcher()->dispatch("notation-popup-menu", ActionData::make_arg1<EngravingItem*>(element));
-        return;
+        IF_ASSERT_FAILED(m_viewController) {
+            return muse::make_ret(Ret::Code::NotSupported);
+        }
+        m_viewController->togglePopupForItemIfSupports(element);
+        return muse::make_ok();
     }
 
     if (element->isText()) {
         TextStyleType styleType = mu::engraving::toText(element)->textStyleType();
 
         if (styleType == mu::engraving::TextStyleType::HEADER || styleType == mu::engraving::TextStyleType::FOOTER) {
-            openEditStyleDialog(ActionData::make_arg1<QString>("header-and-footer"));
-            return;
+            openEditStyleDialog({ { "page_code", Val("header-and-footer") } });
+            return muse::make_ok();
         }
     }
 
     if (interaction->textEditingAllowed(element)) {
-        PointF cursorPos = !args.empty() ? args.arg<PointF>(0) : PointF();
+        float posX = params.at("pos_x").toFloat();
+        float posY = params.at("pos_y").toFloat();
+        PointF cursorPos = PointF(posX, posY);
         interaction->startEditText(element, cursorPos);
     } else {
         interaction->startEditElement(element);
     }
+
+    return muse::make_ok();
 }
 
-void NotationActionController::startEditSelectedText(const ActionData& args)
+muse::Ret NotationActionController::startEditSelectedText(const muse::rcommand::Params& params)
 {
     auto interaction = currentNotationInteraction();
     if (!interaction) {
-        return;
+        return muse::make_ret(Ret::Code::NotSupported);
     }
 
     auto selection = interaction->selection();
     if (!selection) {
-        return;
+        return muse::make_ret(Ret::Code::BadArgs);
     }
 
     mu::engraving::EngravingItem* element = selection->element();
 
     if (interaction->textEditingAllowed(element)) {
-        PointF cursorPos = !args.empty() ? args.arg<PointF>(0) : PointF();
+        float posX = params.at("pos_x").toFloat();
+        float posY = params.at("pos_y").toFloat();
+        PointF cursorPos = PointF(posX, posY);
         interaction->startEditText(element, cursorPos);
     }
+
+    return muse::make_ok();
 }
 
-void NotationActionController::addMeasures(const ActionData& actionData, AddBoxesTarget target)
+muse::Ret NotationActionController::addMeasures(const muse::rcommand::Params& params, AddBoxesTarget target)
 {
-    TRACEFUNC;
-
-    if (!actionData.empty()) {
-        int count = actionData.arg<int>();
+    if (params.contains("count")) {
+        int count = params.at("count").toInt();
         addBoxes(BoxType::Measure, count, target);
     } else {
         interactive()->open("musescore://notation/selectmeasurescount")
@@ -1725,6 +2187,8 @@ void NotationActionController::addMeasures(const ActionData& actionData, AddBoxe
             addBoxes(BoxType::Measure, count, target);
         });
     }
+
+    return muse::make_ok();
 }
 
 void NotationActionController::addBoxes(BoxType boxType, int count, AddBoxesTarget target)
@@ -1742,6 +2206,36 @@ void NotationActionController::unrollRepeats()
 {
     NOT_IMPLEMENTED;
     // TODO: https://github.com/musescore/MuseScore/issues/9670
+}
+
+void NotationActionController::toggleMmrest()
+{
+    auto interaction = currentNotationInteraction();
+    if (!interaction) {
+        return;
+    }
+
+    interaction->execute(&mu::engraving::Score::cmdToggleMmrest, TranslatableString("undoableAction", "Toggle multimeasure rests"));
+}
+
+void NotationActionController::toggleHideEmpty()
+{
+    auto interaction = currentNotationInteraction();
+    if (!interaction) {
+        return;
+    }
+
+    interaction->execute(&mu::engraving::Score::cmdToggleHideEmpty, TranslatableString("undoableAction", "Toggle empty staves"));
+}
+
+void NotationActionController::addFullMeasureRest()
+{
+    auto interaction = currentNotationInteraction();
+    if (!interaction) {
+        return;
+    }
+
+    interaction->execute(&mu::engraving::Score::cmdFullMeasureRest, TranslatableString("undoableAction", "Enter full measure rest"));
 }
 
 void NotationActionController::addStretch(qreal value)
@@ -1802,19 +2296,20 @@ void NotationActionController::resetBeamMode()
     }
 }
 
-void NotationActionController::openEditStyleDialog(const ActionData& args)
+muse::Ret NotationActionController::openEditStyleDialog(const muse::rcommand::Params& params)
 {
     UriQuery uri("musescore://notation/style");
 
-    if (args.count() > 0) {
-        uri.addParam("currentPageCode", Val(args.arg<QString>(0)));
-    }
+    if (params.contains("page_code")) {
+        uri.addParam("currentPageCode", Val(params.at("page_code").toString()));
 
-    if (args.count() > 1) {
-        uri.addParam("currentSubPageCode", Val(args.arg<QString>(1)));
+        if (params.contains("sub_page_code")) {
+            uri.addParam("currentSubPageCode", Val(params.at("sub_page_code").toString()));
+        }
     }
 
     interactive()->open(uri);
+    return muse::make_ok();
 }
 
 void NotationActionController::openPageSettingsDialog()
@@ -1872,7 +2367,7 @@ void NotationActionController::loadStyle()
                                  f.errorString());
             return;
         }
-        if (!currentNotationStyle()->loadStyle(path.toQString(), false)) {
+        if (!notationStyle()->loadStyle(path.toQString(), false)) {
             auto promise = interactive()->warning(
                 muse::trc("notation",
                           "Since this style file is from a different version of MuseScore Studio, your score is not guaranteed to display correctly."),
@@ -1881,7 +2376,7 @@ void NotationActionController::loadStyle()
 
             promise.onResolve(this, [this, path](const IInteractive::Result& res) {
                 if (res.isButton(IInteractive::Button::Ok)) {
-                    currentNotationStyle()->loadStyle(path.toQString(), true);
+                    notationStyle()->loadStyle(path.toQString(), true);
                 }
             });
         }
@@ -1893,43 +2388,38 @@ void NotationActionController::saveStyle()
     TRACEFUNC;
     auto path = selectStyleFile(false);
     if (!path.empty()) {
-        if (!currentNotationStyle()->saveStyle(path)) {
+        if (!notationStyle()->saveStyle(path)) {
             interactive()->error(muse::trc("notation", "The style file could not be saved."),
                                  muse::trc("notation", "An error occurred."));
         }
     }
 }
 
-FilterElementsOptions NotationActionController::elementsFilterOptions(const EngravingItem* element) const
+bool NotationActionController::isTextEditing() const
 {
-    TRACEFUNC;
-    FilterElementsOptions options;
-    options.elementType = element->type();
-
-    if (element->isNote()) {
-        const mu::engraving::Note* note = dynamic_cast<const mu::engraving::Note*>(element);
-        if (note->chord()->isGrace()) {
-            options.subtype = -1;
-        } else {
-            options.subtype = element->subtype();
-        }
-    } else if (element->isHairpinSegment() || element->isHarmony()) {
-        options.subtype = element->subtype();
-        options.bySubtype = true;
+    auto interaction = currentNotationInteraction();
+    if (!interaction) {
+        return false;
     }
 
-    return options;
+    return interaction->isTextEditingStarted();
 }
 
-bool NotationActionController::measureNavigationAvailable() const
+bool NotationActionController::isLyricsEditing() const
 {
-    return isNotEditingOrHasPopup() || textNavigationAvailable();
+    auto interaction = currentNotationInteraction();
+    if (!interaction) {
+        return false;
+    }
+
+    return interaction->isTextEditingStarted()
+           && interaction->selection()->element()
+           && interaction->selection()->element()->isLyrics();
 }
 
-bool NotationActionController::toggleLayoutBreakAvailable() const
+muse::async::Channel<bool> NotationActionController::textEditingChanged() const
 {
-    INotationInteractionPtr interaction = currentNotationInteraction();
-    return interaction && interaction->toggleLayoutBreakAvailable();
+    return m_textEditingChanged;
 }
 
 bool NotationActionController::textNavigationAvailable() const
@@ -1985,19 +2475,26 @@ bool NotationActionController::resolveTextNavigationAvailable(TextNavigationType
     return false;
 }
 
-void NotationActionController::nextTextElement()
+muse::Ret NotationActionController::nextTextElement()
 {
     navigateToTextElement(MoveDirection::Right, NEAR_NOTE_OR_REST);
+    return muse::make_ok();
 }
 
-void NotationActionController::prevTextElement()
+muse::Ret NotationActionController::prevTextElement()
 {
     navigateToTextElement(MoveDirection::Left, NEAR_NOTE_OR_REST);
+    return muse::make_ok();
 }
 
-void NotationActionController::nextWord()
+muse::Ret NotationActionController::nextWord()
 {
+    if (!textNavigationAvailable()) {
+        return muse::make_ret(Ret::Code::NotSupported);
+    }
+
     navigateToTextElement(MoveDirection::Right, NEAR_NOTE_OR_REST, false);
+    return muse::make_ok();
 }
 
 void NotationActionController::nextBeatTextElement()
@@ -2020,7 +2517,7 @@ void NotationActionController::navigateToTextElement(MoveDirection direction, bo
     if (element->isLyrics()) {
         currentNotationInteraction()->navigateToLyrics(direction, moveOnly);
     } else if (element->isHarmony()) {
-        const Harmony* chordSymbol = editedChordSymbol();
+        const engraving::Harmony* chordSymbol = editedChordSymbol();
 
         // otherwise, chord symbol will be deleted when navigating away from it
         const bool canPlay = chordSymbol && !chordSymbol->harmonyName().empty();
@@ -2037,7 +2534,7 @@ void NotationActionController::navigateToTextElement(MoveDirection direction, bo
     }
 }
 
-void NotationActionController::navigateToTextElementByFraction(const Fraction& fraction)
+void NotationActionController::navigateToTextItemByFraction(const Fraction& fraction)
 {
     const mu::engraving::EngravingItem* element = selectedElement();
     if (!element) {
@@ -2045,7 +2542,7 @@ void NotationActionController::navigateToTextElementByFraction(const Fraction& f
     }
 
     if (element->isHarmony()) {
-        const Harmony* chordSymbol = editedChordSymbol();
+        const engraving::Harmony* chordSymbol = editedChordSymbol();
 
         // otherwise, chord symbol will be deleted when navigating away from it
         const bool canPlay = chordSymbol && !chordSymbol->harmonyName().empty();
@@ -2068,7 +2565,7 @@ void NotationActionController::navigateToTextElementInNearMeasure(MoveDirection 
     }
 
     if (element->isHarmony()) {
-        const Harmony* chordSymbol = editedChordSymbol();
+        const engraving::Harmony* chordSymbol = editedChordSymbol();
 
         // otherwise, chord symbol will be deleted when navigating away from it
         const bool canPlay = chordSymbol && !chordSymbol->harmonyName().empty();
@@ -2091,37 +2588,6 @@ bool NotationActionController::isEditingText() const
     }
 
     return interaction->isTextEditingStarted();
-}
-
-bool NotationActionController::isEditingLyrics() const
-{
-    auto interaction = currentNotationInteraction();
-    if (!interaction) {
-        return false;
-    }
-
-    return interaction->isTextEditingStarted() && interaction->selection()->element()
-           && interaction->selection()->element()->isLyrics();
-}
-
-bool NotationActionController::isNoteInputMode() const
-{
-    auto interaction = currentNotationInteraction();
-    if (!interaction) {
-        return false;
-    }
-
-    auto noteInput = interaction->noteInput();
-    if (!noteInput) {
-        return false;
-    }
-
-    return noteInput->isNoteInputMode();
-}
-
-bool NotationActionController::isNotNoteInputMode() const
-{
-    return currentNotationInteraction() && !isNoteInputMode();
 }
 
 void NotationActionController::openTupletOtherDialog()
@@ -2161,35 +2627,16 @@ void NotationActionController::toggleScoreConfig(ScoreConfigType configType)
 
     ScoreConfig config = interaction->scoreConfig();
 
-    switch (configType) {
-    case ScoreConfigType::ShowInvisibleElements:
-        config.isShowInvisibleElements = !config.isShowInvisibleElements;
-        break;
-    case ScoreConfigType::ShowUnprintableElements:
-        config.isShowUnprintableElements = !config.isShowUnprintableElements;
-        break;
-    case ScoreConfigType::ShowFrames:
-        config.isShowFrames = !config.isShowFrames;
-        break;
-    case ScoreConfigType::ShowPageMargins:
-        config.isShowPageMargins = !config.isShowPageMargins;
-        break;
-    case ScoreConfigType::ShowSoundFlags:
-        config.isShowSoundFlags = !config.isShowSoundFlags;
-        break;
-    case ScoreConfigType::MarkIrregularMeasures:
-        config.isMarkIrregularMeasures = !config.isMarkIrregularMeasures;
-        break;
-    }
+    bool isShow = config.isShown(configType);
+    config.setShown(configType, !isShow);
 
     interaction->setScoreConfig(config);
-    interaction->scoreConfigChanged().send(configType);
 }
 
 void NotationActionController::toggleConcertPitch()
 {
     TRACEFUNC;
-    INotationStylePtr style = currentNotationStyle();
+    INotationStylePtr style = notationStyle();
     if (!style) {
         return;
     }
@@ -2245,20 +2692,18 @@ void NotationActionController::playSelectedElement(bool playChord)
     currentNotationScore()->setPlayNote(false);
 }
 
-bool NotationActionController::startNoteInputAllowed() const
+bool NotationActionController::toggleNoteInputAllowed() const
 {
-    if (isEditingElement() || QGuiApplication::applicationState() != Qt::ApplicationActive) {
+    if (!isNoteInputAllowed()) {
         return false;
     }
 
-    const UiContext& ctx = uiContextResolver()->currentUiContext();
-    const INavigationControl* ctrl = navigationController()->activeControl();
-    const auto* panel = navigationController()->activePanel();
+    //! NOTE: We're more strict about starting note input mode than exiting it.
+    if (!isNoteInputMode() && isEditingElement()) {
+        return false;
+    }
 
-    return ctx == ui::UiCtxProjectFocused
-           || ctx == ui::UiCtxBrailleFocused
-           || (qgetenv("REPRISE_TOOLS") != "0" && panel && panel->name() == QStringLiteral("NoteInputBar"))
-           || (ctrl && ctrl->name().startsWith("note-input")); // Toolbar buttons.
+    return true;
 }
 
 void NotationActionController::startNoteInput()
@@ -2274,13 +2719,23 @@ bool NotationActionController::hasSelection() const
     return currentNotationSelection() ? !currentNotationSelection()->isNone() : false;
 }
 
+bool NotationActionController::isSingleSelection() const
+{
+    return currentNotationSelection() ? currentNotationSelection()->isSingle() : false;
+}
+
+bool NotationActionController::isRangeSelection() const
+{
+    return currentNotationSelection() ? currentNotationSelection()->isRange() : false;
+}
+
 mu::engraving::EngravingItem* NotationActionController::selectedElement() const
 {
     auto selection = currentNotationSelection();
     return selection ? selection->element() : nullptr;
 }
 
-bool NotationActionController::noteOrRestSelected() const
+bool NotationActionController::isNoteOrRestSelected() const
 {
     if (isNoteInputMode()) {
         return true;
@@ -2288,6 +2743,12 @@ bool NotationActionController::noteOrRestSelected() const
 
     INotationSelectionPtr selection = currentNotationInteraction() ? currentNotationInteraction()->selection() : nullptr;
     return selection && selection->elementsSelected(NOTE_REST_TYPES);
+}
+
+bool NotationActionController::isHairpinSelected() const
+{
+    INotationSelectionPtr selection = currentNotationInteraction() ? currentNotationInteraction()->selection() : nullptr;
+    return selection && selection->element() && selection->element()->isHairpinSegment();
 }
 
 const mu::engraving::Harmony* NotationActionController::editedChordSymbol() const
@@ -2320,14 +2781,44 @@ bool NotationActionController::canRedo() const
     return currentNotationUndoStack() ? currentNotationUndoStack()->canRedo() : false;
 }
 
-bool NotationActionController::isNotationPage() const
+muse::async::Notification NotationActionController::stackChanged() const
 {
-    return uiContextResolver()->matchWithCurrent(context::UiCtxProjectOpened);
+    return m_stackChanged;
 }
 
 bool NotationActionController::isTablatureStaff() const
 {
     return isNotEditingElement() && currentNotationScore()->inputState().staffGroup() == mu::engraving::StaffGroup::TAB;
+}
+
+INotationAutomationPtr NotationActionController::automation() const
+{
+    return currentMasterNotation() ? currentMasterNotation()->automation() : nullptr;
+}
+
+bool NotationActionController::isAutomationModeEnabled() const
+{
+    return automation() ? automation()->isAutomationModeEnabled() : false;
+}
+
+muse::async::Notification NotationActionController::automationModeEnabledChanged() const
+{
+    return m_automationModeEnabledChanged;
+}
+
+bool NotationActionController::isDebuggingCommandEnabled(const muse::rcommand::Command& command) const
+{
+    auto it = s_debuggingCommands.find(command);
+    if (it != s_debuggingCommands.cend()) {
+        return engravingConfiguration()->debuggingOptions().*(it->second);
+    }
+
+    return false;
+}
+
+muse::async::Notification NotationActionController::debuggingOptionsChanged() const
+{
+    return engravingConfiguration()->debuggingOptionsChanged();
 }
 
 bool NotationActionController::isEditingElement() const
@@ -2344,29 +2835,9 @@ bool NotationActionController::isNotEditingElement() const
     return !isEditingElement();
 }
 
-bool NotationActionController::isNotEditingOrHasPopup() const
-{
-    const EngravingItem* element = selectedElement();
-
-    if (!element) {
-        return isNotEditingElement();
-    }
-
-    return elementHasPopup(element) || isNotEditingElement();
-}
-
-bool NotationActionController::isToggleVisibleAllowed() const
-{
-    auto interaction = currentNotationInteraction();
-    if (interaction) {
-        return !(interaction->isTextEditingStarted());
-    }
-    return false;
-}
-
 void NotationActionController::checkForScoreCorruptions()
 {
-    project::INotationProjectPtr project = globalContext()->currentProject();
+    project::INotationProjectPtr project = projectSession()->project();
     if (!project) {
         return;
     }
@@ -2381,7 +2852,7 @@ void NotationActionController::checkForScoreCorruptions()
     } else {
         std::string title = muse::mtrc("project", "File “%1” is corrupted").arg(fileName).toStdString();
         IInteractive::Text text;
-        text.text = muse::trc("project", "This file contains errors that could cause Reprise Notation to malfunction. "
+        text.text = muse::trc("project", "This file contains errors that could cause MuseScore Studio to malfunction. "
                                          "Please fix those at the earliest, to prevent crashes and further corruptions.");
         text.detailedText = ret.text();
 
@@ -2389,100 +2860,186 @@ void NotationActionController::checkForScoreCorruptions()
     }
 }
 
-void NotationActionController::registerAction(const ActionCode& code,
-                                              std::function<void()> handler, bool (NotationActionController::* isEnabled)() const)
+void NotationActionController::toggleAutomation()
 {
-    m_isEnabledMap[code] = std::bind(isEnabled, this);
-    dispatcher()->reg(this, code, handler);
+    TRACEFUNC;
+
+    IMasterNotationPtr masterNotation = currentMasterNotation();
+    if (!masterNotation) {
+        return;
+    }
+
+    const bool isEnabled = masterNotation->automation()->isAutomationModeEnabled();
+    masterNotation->automation()->setAutomationModeEnabled(!isEnabled);
 }
 
-void NotationActionController::registerAction(const ActionCode& code,
-                                              std::function<void(const ActionData&)> handler,
-                                              bool (NotationActionController::* isEnabled)() const)
+muse::Ret NotationActionController::selectAutomationType(const muse::rcommand::Params& params)
 {
-    m_isEnabledMap[code] = std::bind(isEnabled, this);
-    dispatcher()->reg(this, code, handler);
+    const std::optional<AutomationLane> lane = automationLaneFromString(params.at("type").toString());
+    if (!lane) {
+        return muse::make_ret(Ret::Code::BadArgs);
+    }
+
+    configuration()->setCurrentAutomationLane(*lane);
+
+    return muse::make_ok();
 }
 
-void NotationActionController::registerAction(const ActionCode& code,
-                                              void (NotationActionController::* handler)(const ActionData& data),
-                                              bool (NotationActionController::* isEnabled)() const)
+bool NotationActionController::isNoteInputActionAllowed() const
 {
-    m_isEnabledMap[code] = std::bind(isEnabled, this);
-    dispatcher()->reg(this, code, this, handler);
-}
-
-void NotationActionController::registerAction(const ActionCode& code,
-                                              void (NotationActionController::* handler)(),
-                                              bool (NotationActionController::* isEnabled)() const)
-{
-    m_isEnabledMap[code] = std::bind(isEnabled, this);
-    dispatcher()->reg(this, code, this, handler);
-}
-
-void NotationActionController::registerNoteInputAction(const ActionCode& code, NoteInputMethod inputMethod)
-{
-    registerAction(code, [this, inputMethod]() { toggleNoteInputMethod(inputMethod); }, &Controller::startNoteInputAllowed);
-}
-
-bool NotationActionController::noteInputActionAllowed() const
-{
-    if (!isNoteInputMode() && !startNoteInputAllowed()) {
+    if (!isNoteInputMode() && !toggleNoteInputAllowed()) {
         return false;
     }
 
     return !isTablatureStaff();
 }
 
-void NotationActionController::registerNoteAction(const ActionCode& code, NoteName noteName, NoteAddingMode addingMode)
+// COMMANDS
+template<muse::rcommand::TypedCommand C>
+void NotationActionController::registerCommand(std::function<muse::Ret()> handler)
 {
-    registerAction(code, [this, noteName, addingMode]()
-    {
-        handleNoteAction(noteName, addingMode);
-    }, &Controller::noteInputActionAllowed);
-}
-
-void NotationActionController::registerPadNoteAction(const ActionCode& code, Pad padding)
-{
-    registerAction(code, [this, padding, code]()
-    {
-        padNote(padding);
+    commandDispatcher()->onRequest<C>(this, [this, handler](const C&) {
+        if (!commandsState()->commandState(C::id).enabled) {
+            return muse::make_ret(Ret::Code::NotSupported);
+        }
+        return handler();
     });
 }
 
-void NotationActionController::registerTabPadNoteAction(const ActionCode& code, Pad padding)
+template<muse::rcommand::TypedCommand C>
+void NotationActionController::registerCommand(muse::Ret (NotationActionController::* handler)())
 {
-    registerAction(code, [this, padding, code]()
-    {
-        padNote(padding);
-    }, &NotationActionController::isTablatureStaff);
-}
-
-void NotationActionController::registerMoveSelectionAction(const ActionCode& code, MoveSelectionType type,
-                                                           MoveDirection direction, PlayMode playMode)
-{
-    auto moveSelectionFunc = [this, type, direction, playMode]() {
-        moveSelection(type, direction);
-
-        if (playMode != PlayMode::NoPlay) {
-            playSelectedElement(playMode == PlayMode::PlayChord);
+    commandDispatcher()->onRequest<C>(this, [this, handler](const C&) {
+        if (!commandsState()->commandState(C::id).enabled) {
+            return muse::make_ret(Ret::Code::NotSupported);
         }
-    };
-
-    auto moveSelectionAvailableFunc = [this, type]() {
-        return moveSelectionAvailable(type);
-    };
-
-    m_isEnabledMap[code] = moveSelectionAvailableFunc;
-    dispatcher()->reg(this, code, moveSelectionFunc);
+        return (this->*handler)();
+    });
 }
 
-void NotationActionController::registerAction(const ActionCode& code,
-                                              void (INotationInteraction::* handler)(), PlayMode playMode,
-                                              bool (NotationActionController::* enabler)() const)
+template<muse::rcommand::TypedCommand C>
+void NotationActionController::registerCommand(muse::Ret (NotationActionController::* handler)(const C&))
 {
-    registerAction(code, [this, handler, playMode]()
+    commandDispatcher()->onRequest<C>(this, [this, handler](const C& command) {
+        if (!commandsState()->commandState(C::id).enabled) {
+            LOGD() << "command: " << C::id.toString() << " is disabled";
+            return muse::make_ret(Ret::Code::NotAllowed);
+        }
+
+        muse::Ret ret = (this->*handler)(command);
+        return ret;
+    });
+}
+
+template<muse::rcommand::HasOutput C>
+void NotationActionController::registerRequestCommand(muse::RetVal<typename C::Output>(NotationActionController::* handler)() const)
+{
+    commandDispatcher()->onRequest<C>(this, [this, handler](const C&) {
+        if (!commandsState()->commandState(C::id).enabled) {
+            return muse::RetVal<typename C::Output>::make_ret(Ret::Code::NotAllowed);
+        }
+
+        muse::RetVal<typename C::Output> ret = (this->*handler)();
+        return ret;
+    });
+}
+
+template<muse::rcommand::HasOutput C>
+void NotationActionController::registerRequestCommand(muse::RetVal<typename C::Output>(NotationActionController::* handler)(const C&) const)
+{
+    commandDispatcher()->onRequest<C>(this, [this, handler](const C& command) {
+        if (!commandsState()->commandState(C::id).enabled) {
+            return muse::RetVal<typename C::Output>::make_ret(Ret::Code::NotAllowed);
+        }
+
+        muse::RetVal<typename C::Output> ret = (this->*handler)(command);
+        return ret;
+    });
+}
+
+void NotationActionController::registerCommand(const muse::rcommand::Command& command, std::function<void()> handler)
+{
+    registerCommand(command, handler, nullptr);
+}
+
+void NotationActionController::registerCommand(const muse::rcommand::Command& command,
+                                               std::function<void()> handler,
+                                               bool (NotationActionController::* enabler)() const)
+{
+    commandDispatcher()->onRequest(this, command, [this, command, handler, enabler]() {
+        if (!commandsState()->commandState(command).enabled) {
+            return muse::make_ret(Ret::Code::NotAllowed);
+        }
+
+        if (enabler && !(this->*enabler)()) {
+            return muse::make_ret(Ret::Code::NotAllowed);
+        }
+
+        handler();
+        return muse::make_ok();
+    });
+}
+
+void NotationActionController::registerCommandWithParams(const muse::rcommand::Command& command,
+                                                         std::function<muse::Ret(const muse::rcommand::Params&)> handler)
+{
+    commandDispatcher()->onRequest(this, command, [this, command, handler](const rcommand::Request& request) {
+        if (!commandsState()->commandState(command).enabled) {
+            return rcommand::make_response(request, muse::make_ret(Ret::Code::NotSupported));
+        }
+
+        muse::Ret ret = handler(request.params);
+        return rcommand::make_response(request, ret);
+    });
+}
+
+void NotationActionController::registerCommand(const muse::rcommand::Command& command, void (NotationActionController::* handler)())
+{
+    registerCommand(command, handler, nullptr);
+}
+
+void NotationActionController::registerCommand(const muse::rcommand::Command& command,
+                                               void (NotationActionController::* handler)(),
+                                               bool (NotationActionController::* enabler)() const)
+{
+    commandDispatcher()->onRequest(this, command, [this, command, handler, enabler]() {
+        if (!commandsState()->commandState(command).enabled) {
+            return muse::make_ret(Ret::Code::NotSupported);
+        }
+
+        if (enabler && !(this->*enabler)()) {
+            return muse::make_ret(Ret::Code::NotSupported);
+        }
+
+        (this->*handler)();
+        return muse::make_ok();
+    });
+}
+
+void NotationActionController::registerCommandWithParams(const muse::rcommand::Command& command,
+                                                         muse::Ret (NotationActionController::* handler)(const muse::rcommand::Params&))
+{
+    commandDispatcher()->onRequest(this, command, [this, command, handler](const rcommand::Request& request) {
+        if (!commandsState()->commandState(command).enabled) {
+            return rcommand::make_response(request, muse::make_ret(Ret::Code::NotSupported));
+        }
+
+        muse::Ret ret = (this->*handler)(request.params);
+        return rcommand::make_response(request, ret);
+    });
+}
+
+void NotationActionController::registerCommand(const muse::rcommand::Command& command,
+                                               void (INotationInteraction::* handler)(),
+                                               PlayMode playMode,
+                                               bool (NotationActionController::* enabler)() const)
+{
+    registerCommand(command, [this, handler, playMode, enabler]()
     {
+        if (enabler && !(this->*enabler)()) {
+            return muse::make_ret(Ret::Code::NotSupported);
+        }
+
         INotationPtr notation = currentNotation();
         if (notation) {
             (notation->interaction().get()->*handler)();
@@ -2493,60 +3050,18 @@ void NotationActionController::registerAction(const ActionCode& code,
                 playSelectedElement(playMode == PlayMode::PlayChord);
             }
         }
-    }, enabler);
-}
 
-void NotationActionController::registerAction(const ActionCode& code,
-                                              void (NotationActionController::* handler)(MoveDirection,
-                                                                                         bool), MoveDirection direction, bool quickly,
-                                              bool (NotationActionController::* enabler)() const)
-{
-    registerAction(code, [this, handler, direction, quickly]() { (this->*handler)(direction, quickly); }, enabler);
-}
-
-void NotationActionController::registerAction(const muse::actions::ActionCode& code,
-                                              void (NotationActionController::* handler)(), Ret (INotationInteraction::*enabler)() const)
-{
-    auto _enabler = [this, enabler]() {
-        INotationPtr notation = currentNotation();
-        if (notation) {
-            return ((*notation->interaction()).*enabler)().success();
-        }
-
-        return false;
-    };
-
-    m_isEnabledMap[code] = _enabler;
-    dispatcher()->reg(this, code, this, handler);
-}
-
-void NotationActionController::registerAction(const muse::actions::ActionCode& code, std::function<void()> handler,
-                                              Ret (INotationInteraction::*enabler)() const)
-{
-    auto _enabler = [this, enabler]() {
-        INotationPtr notation = currentNotation();
-        if (notation) {
-            return ((*notation->interaction()).*enabler)().success();
-        }
-
-        return false;
-    };
-
-    m_isEnabledMap[code] = _enabler;
-    dispatcher()->reg(this, code, handler);
-}
-
-void NotationActionController::registerAction(const ActionCode& code,
-                                              void (INotationInteraction::* handler)(), bool (NotationActionController::* enabler)() const)
-{
-    registerAction(code, handler, PlayMode::NoPlay, enabler);
+        return muse::make_ok();
+    });
 }
 
 template<class P1>
-void NotationActionController::registerAction(const ActionCode& code, void (INotationInteraction::* handler)(P1),
-                                              P1 param1, PlayMode playMode, bool (NotationActionController::* enabler)() const)
+void NotationActionController::registerCommand(const muse::rcommand::Command& command,
+                                               void (INotationInteraction::* handler)(P1), P1 param1,
+                                               PlayMode playMode,
+                                               bool (NotationActionController::* enabler)() const)
 {
-    registerAction(code, [this, handler, param1, playMode]()
+    registerCommand(command, [this, handler, param1, playMode]()
     {
         INotationPtr notation = currentNotation();
         if (notation) {
@@ -2561,29 +3076,100 @@ void NotationActionController::registerAction(const ActionCode& code, void (INot
     }, enabler);
 }
 
-template<class P1>
-void NotationActionController::registerAction(const ActionCode& code,
-                                              void (INotationInteraction::* handler)(
-                                                  P1), P1 param1, bool (NotationActionController::* enabler)() const)
+void NotationActionController::registerNavigationByFractionCommand(const muse::rcommand::Command& command, const Fraction& fraction)
 {
-    registerAction(code, handler, param1, PlayMode::NoPlay, enabler);
+    registerCommand(command, [this, fraction]() {
+        navigateToTextItemByFraction(
+            fraction);
+    }, &NotationActionController::textNavigationByFractionAvailable);
 }
 
-template<typename P1, typename P2, typename Q1, typename Q2>
-void NotationActionController::registerAction(const ActionCode& code, void (INotationInteraction::* handler)(P1, P2),
-                                              Q1 param1, Q2 param2, PlayMode playMode, bool (NotationActionController::* enabler)() const)
+void NotationActionController::registerGetCommand(const muse::rcommand::Command& command,
+                                                  std::function<muse::RetVal<muse::rcommand::Params>()> handler)
 {
-    registerAction(code, [this, handler, param1, param2, playMode]()
-    {
-        INotationPtr notation = currentNotation();
-        if (notation) {
-            (notation->interaction().get()->*handler)(param1, param2);
-
-            seekSelectedElement();
-
-            if (playMode != PlayMode::NoPlay) {
-                playSelectedElement(playMode == PlayMode::PlayChord);
-            }
+    commandDispatcher()->onRequest(this, command, [this, command, handler](const rcommand::Request& request) {
+        if (!commandsState()->commandState(command).enabled) {
+            return rcommand::make_response(request, muse::make_ret(Ret::Code::NotSupported));
         }
-    }, enabler);
+
+        muse::RetVal<muse::rcommand::Params> rv = handler();
+        return rcommand::make_response(request, rv.ret, rv.val);
+    });
+}
+
+void NotationActionController::registerGetCommand(const muse::rcommand::Command& command,
+                                                  muse::RetVal<muse::rcommand::Params>(NotationActionController::* handler)() const)
+{
+    commandDispatcher()->onRequest(this, command, [this, command, handler](const rcommand::Request& request) {
+        if (!commandsState()->commandState(command).enabled) {
+            return rcommand::make_response(request, muse::make_ret(Ret::Code::NotSupported));
+        }
+
+        muse::RetVal<muse::rcommand::Params> rv = (this->*handler)();
+        return rcommand::make_response(request, rv.ret, rv.val);
+    });
+}
+
+void NotationActionController::registerViewCommand(const muse::rcommand::Command& command, void (INotationViewController::* handler)())
+{
+    commandDispatcher()->onRequest(this, command, [this, command, handler]() {
+        if (!commandsState()->commandState(command).enabled) {
+            return muse::make_ret(Ret::Code::NotSupported);
+        }
+
+        if (!m_viewController) {
+            LOGE() << "command: " << command.isValid() << " NotSupported, viewController is null";
+            return muse::make_ret(Ret::Code::NotSupported);
+        }
+
+        (m_viewController->*handler)();
+        return muse::make_ok();
+    });
+}
+
+template<typename P1>
+void NotationActionController::registerViewCommand(const muse::rcommand::Command& command,
+                                                   void (INotationViewController::* handler)(P1),
+                                                   P1 p1)
+{
+    commandDispatcher()->onRequest(this, command, [this, command, handler, p1]() {
+        if (!commandsState()->commandState(command).enabled) {
+            return muse::make_ret(Ret::Code::NotSupported);
+        }
+
+        if (!m_viewController) {
+            LOGE() << "command: " << command.isValid() << " NotSupported, viewController is null";
+            return muse::make_ret(Ret::Code::NotSupported);
+        }
+
+        (m_viewController->*handler)(p1);
+        return muse::make_ok();
+    });
+}
+
+muse::Ret NotationActionController::zoomToPercent(const muse::rcommand::Params& params)
+{
+    if (!params.contains("percent")) {
+        return muse::make_ret(Ret::Code::BadArgs);
+    }
+
+    if (!m_viewController) {
+        LOGE() << "command: " << ZOOM_TO_PERCENT_COMMAND.toString() << " NotSupported, viewController is null";
+        return muse::make_ret(Ret::Code::NotSupported);
+    }
+
+    int zoomPercentage = params.at("percent").toInt();
+    m_viewController->setZoom(zoomPercentage);
+    return muse::make_ok();
+}
+
+muse::Ret NotationActionController::setPianoKeyboardNumberOfKeys(const muse::rcommand::Params& params)
+{
+    if (!params.contains("keys")) {
+        return muse::make_ret(Ret::Code::BadArgs);
+    }
+
+    int numberOfKeys = params.at("keys").toInt();
+    sceneConfiguration()->setPianoKeyboardNumberOfKeys(numberOfKeys);
+    return muse::make_ok();
 }

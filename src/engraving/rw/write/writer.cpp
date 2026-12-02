@@ -28,6 +28,9 @@
 #include "dom/part.h"
 #include "dom/excerpt.h"
 #include "dom/staff.h"
+#include "dom/segment.h"
+
+#include "global/io/buffer.h"
 
 #include "../xmlwriter.h"
 #include "../inoutdata.h"
@@ -39,8 +42,7 @@ using namespace muse;
 using namespace mu::engraving;
 using namespace mu::engraving::write;
 
-Writer::Writer(const muse::modularity::ContextPtr& iocCtx)
-    : muse::Contextable(iocCtx)
+Writer::Writer()
 {
 }
 
@@ -87,34 +89,9 @@ void Writer::write(Score* score, XmlWriter& xml, WriteContext& ctx, compat::Writ
 {
     TRACEFUNC;
 
-    // if we have multi measure rests and some parts are hidden,
-    // then some layout information is missing:
-    // relayout with all parts set visible (but rollback at end)
-
-    std::vector<Part*> hiddenParts;
-    bool unhide = false;
-    if (score->style().styleB(Sid::createMultiMeasureRests)) {
-        for (Part* part : score->m_parts) {
-            if (!part->show()) {
-                if (!unhide) {
-                    score->startCmd(TranslatableString::untranslatable("Unhide instruments for save"));
-                    unhide = true;
-                }
-                part->undoChangeProperty(Pid::VISIBLE, true);
-                hiddenParts.push_back(part);
-            }
-        }
-    }
-    if (unhide) {
-        score->doLayout();
-        for (Part* p : hiddenParts) {
-            p->setShow(false);
-        }
-    }
-
     xml.startElement(score);
 
-    TWrite::writeItemEid(score, xml, ctx);
+    TWrite::writeItemEid(score, xml);
 
     if (Excerpt* e = score->excerpt()) {
         if (!e->name().empty()) {
@@ -138,11 +115,6 @@ void Writer::write(Score* score, XmlWriter& xml, WriteContext& ctx, compat::Writ
     }
     if (score->isLayoutMode(LayoutMode::SYSTEM)) {
         xml.tag("layoutMode", "system");
-    }
-
-    if (score->m_audio) {
-        xml.tag("playMode", int(score->m_playMode));
-        TWrite::write(score->m_audio, xml, ctx);
     }
 
     if (score->isMaster() && !MScore::testMode) {
@@ -232,8 +204,10 @@ void Writer::write(Score* score, XmlWriter& xml, WriteContext& ctx, compat::Writ
 
     ctx.setCurTrack(0);
 
-    // Let's decide: write midi mapping to a file or not
-    score->masterScore()->checkMidiMapping();
+    if (score->isMaster()) {
+        // Let's decide: write midi mapping to a file or not
+        score->masterScore()->checkMidiMapping();
+    }
 
     auto shouldWritePart = [&ctx, score, staffStart, staffEnd](const Part* part) {
         if (!ctx.shouldWriteRange()) {
@@ -263,33 +237,113 @@ void Writer::write(Score* score, XmlWriter& xml, WriteContext& ctx, compat::Writ
     }
     ctx.setCurTrack(muse::nidx);
 
+    TWrite::writeScoreSpanners(score, xml, ctx);
+
     hook.onWriteExcerpts302(score, xml, ctx);
 
+    TWrite::writePageLocks(score, xml);
     TWrite::writeSystemLocks(score, xml);
     TWrite::writeSystemDividers(score, xml, ctx);
 
     xml.endElement(); // score
-
-    if (unhide) {
-        score->endCmd(true);
-    }
 }
 
-void Writer::writeSegments(XmlWriter& xml, SelectionFilter* filter, track_idx_t strack, track_idx_t etrack,
-                           Segment* sseg, Segment* eseg, bool writeSystemElements, bool forceTimeSig, Fraction& curTick)
+void Writer::writeSegments(XmlWriter& xml, WriteContext& ctx, track_idx_t strack, track_idx_t etrack,
+                           Segment* sseg, Segment* eseg, bool writeSystemElements, bool forceTimeSig)
 {
-    WriteContext ctx(sseg->score());
-    ctx.setClipboardmode(true);
-    ctx.setFilter(*filter);
     ctx.setCurTrack(strack);
-    ctx.setCurTick(curTick);
     TWrite::writeSegments(xml, ctx, strack, etrack, sseg, eseg, writeSystemElements, forceTimeSig);
-    curTick = ctx.curTick();
 }
 
 void Writer::doWriteItem(const EngravingItem* item, XmlWriter& xml)
 {
-    WriteContext ctx(item->score());
-    ctx.setClipboardmode(true);
+    WriteContext ctx(item->score(), /* clipboardMode = */ true);
     TWrite::writeItem(item, xml, ctx);
+}
+
+muse::ByteArray Writer::writeStaffSelection(Score* score, const SelectionFilter& filter, staff_idx_t staffStart, staff_idx_t staffEnd,
+                                            const Fraction& tickStart, const Fraction& tickEnd, Segment* startSegment,
+                                            Segment* endSegment)
+{
+    auto buffer = io::Buffer::opened(io::IODevice::WriteOnly);
+    XmlWriter xml(&buffer);
+
+    xml.startDocument();
+
+    Fraction ticks = tickEnd - tickStart;
+    int staves = static_cast<int>(staffEnd - staffStart);
+
+    XmlWriter::Attributes staffListAttributes = {
+        { "version", (MScore::testMode ? "2.00" : Constants::MSC_VERSION_STR) },
+        { "tick", tickStart.toString() },
+        { "len", ticks.toString() },
+        { "staff", staffStart },
+        { "staves", staves },
+    };
+
+    // Note: canCopy() ensures that the whole selection has a single time stretch ratio.
+    Fraction timeStretch = score->staff(staffStart)->timeStretch(tickStart);
+    if (timeStretch != Fraction(1, 1)) {
+        staffListAttributes.push_back({ "timeStretch", timeStretch.toString() });
+    }
+
+    xml.startElement("StaffList", staffListAttributes);
+
+    WriteContext ctx(score, /* clipboardMode = */ true);
+    ctx.setFilter(filter);
+    ctx.setFirstClipboardTick(tickStart);
+
+    for (staff_idx_t staffIdx = staffStart; staffIdx < staffEnd; ++staffIdx) {
+        track_idx_t startTrack = staffIdx * VOICES;
+        track_idx_t endTrack   = startTrack + VOICES;
+
+        xml.startElement("Staff", { { "id", staffIdx } });
+
+        Staff* staff = score->staff(staffIdx);
+        Part* part = staff->part();
+        Interval interval = part->instrument(startSegment->tick())->transpose();
+        if (interval.chromatic) {
+            xml.tag("transposeChromatic", interval.chromatic);
+        }
+        if (interval.diatonic) {
+            xml.tag("transposeDiatonic", interval.diatonic);
+        }
+        writeSegments(xml, ctx, startTrack, endTrack, startSegment, endSegment, false, false);
+        xml.endElement();
+    }
+
+    TWrite::writeScoreSpanners(score, staff2track(staffStart), staff2track(staffEnd), startSegment, endSegment, xml, ctx);
+
+    xml.endElement();
+    xml.flush();
+    return buffer.data();
+}
+
+muse::ByteArray Writer::writeSymbolListSelection(track_idx_t fromTrack, track_idx_t toTrack,
+                                                 const std::vector<SelectedSymbol>& symbols)
+{
+    auto buffer = io::Buffer::opened(io::IODevice::WriteOnly);
+    XmlWriter xml(&buffer);
+
+    xml.startDocument();
+
+    xml.startElement("SymbolList", { { "version", Constants::MSC_VERSION_STR },
+                         { "fromtrack", fromTrack },
+                         { "totrack", toTrack } });
+
+    track_idx_t currTrack = muse::nidx;
+    for (const SelectedSymbol& symbol : symbols) {
+        if (currTrack != symbol.track) {
+            xml.tag("trackOffset", static_cast<int>(symbol.track - fromTrack));
+            currTrack = symbol.track;
+        }
+        xml.tag("tickOffset", symbol.tickOffset);
+        xml.tag("segDelta", symbol.segDelta);
+        doWriteItem(symbol.element, xml);
+    }
+
+    xml.endElement();
+    xml.flush();
+    buffer.close();
+    return buffer.data();
 }

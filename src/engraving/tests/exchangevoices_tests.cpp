@@ -28,7 +28,10 @@
 #include "engraving/dom/note.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/score.h"
-#include "engraving/editing/undo.h"
+#include "engraving/editing/editvoice.h"
+#include "engraving/editing/exchangevoices.h"
+#include "engraving/editing/transaction/transaction.h"
+#include "engraving/editing/transaction/undostack.h"
 
 #include "utils/scorerw.h"
 #include "utils/scorecomp.h"
@@ -44,7 +47,7 @@ class Engraving_ExchangevoicesTests : public ::testing::Test
 TEST_F(Engraving_ExchangevoicesTests, slurs)
 {
     Score* score = ScoreRW::readScore(EXCHVOICES_DATA_DIR + "exchangevoices-slurs.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     score->doLayout();
 
     // select all
@@ -54,7 +57,7 @@ TEST_F(Engraving_ExchangevoicesTests, slurs)
 
     // do
     score->startCmd(TranslatableString::untranslatable("Exchange voices tests"));
-    score->cmdExchangeVoice(0, 1);
+    ExchangeVoices::exchangeVoicesInSelection(score, 0, 1);
     score->endCmd();
 
     // compare
@@ -64,7 +67,7 @@ TEST_F(Engraving_ExchangevoicesTests, slurs)
 TEST_F(Engraving_ExchangevoicesTests, glissandi)
 {
     Score* score = ScoreRW::readScore(EXCHVOICES_DATA_DIR + u"exchangevoices-gliss.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     score->doLayout();
 
     // select all
@@ -74,7 +77,7 @@ TEST_F(Engraving_ExchangevoicesTests, glissandi)
 
     // do
     score->startCmd(TranslatableString::untranslatable("Exchange voices tests"));
-    score->cmdExchangeVoice(0, 1);
+    ExchangeVoices::exchangeVoicesInSelection(score, 0, 1);
     score->endCmd();
 
     // compare
@@ -85,7 +88,7 @@ TEST_F(Engraving_ExchangevoicesTests, rangeSelection)
 {
     // Change voice of range selection including lyrics, lyrics lines, partial ties, slur, glissando, note anchored line, dynamics
     Score* score = ScoreRW::readScore(EXCHVOICES_DATA_DIR + u"exchangevoices-range.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     score->doLayout();
 
     score->startCmd(TranslatableString::untranslatable("Exchange voices select all"));
@@ -93,7 +96,7 @@ TEST_F(Engraving_ExchangevoicesTests, rangeSelection)
     score->endCmd();
 
     score->startCmd(TranslatableString::untranslatable("Exchange voices tests"));
-    score->cmdExchangeVoice(0, 1);
+    ExchangeVoices::exchangeVoicesInSelection(score, 0, 1);
     score->endCmd();
 
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, u"exchangevoices-range.mscx",
@@ -115,7 +118,7 @@ TEST_F(Engraving_ExchangevoicesTests, undoChangeVoice)
     String reference2(EXCHVOICES_DATA_DIR + u"undoChangeVoice02-ref.mscx");
 
     MasterScore* score = ScoreRW::readScore(readFile);
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     score->doLayout();
 
     // do
@@ -130,7 +133,7 @@ TEST_F(Engraving_ExchangevoicesTests, undoChangeVoice)
     }
     // change voice
     score->startCmd(TranslatableString::untranslatable("Exchange voices tests"));
-    score->changeSelectedElementsVoice(1);
+    EditVoice::changeSelectedElementsVoice(score->transactionManager()->currentOrDummyTransaction(), score, 1);
     score->endCmd(false, /*layoutAllParts = */ true);
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, writeFile1, reference1));
 

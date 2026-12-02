@@ -27,7 +27,7 @@
 #include <memory>
 #include <map>
 
-#include "global/internal/baseapplication.h"
+#include "global/internal/consoleapplication.h"
 #include "../cmdoptions.h"
 
 #include "global/globalmodule.h"
@@ -37,10 +37,14 @@
 #include "global/iapplication.h"
 #include "converter/iconvertercontroller.h"
 #include "engraving/devtools/drawdata/idiagnosticdrawprovider.h"
-#include "autobot/iautobot.h"
-#include "audioplugins/iregisteraudiopluginsscenario.h"
+#include "muse_framework_config.h"
+#ifdef MUSE_MODULE_TESTFLOW
+#include "testflow/itestflowcmdrunner.h"
+#endif
 
 #include "ui/iuiconfiguration.h"
+#include "network/inetworkconfiguration.h"
+#include "audio/main/iaudioconfiguration.h"
 #include "notation/inotationconfiguration.h"
 #include "project/iprojectconfiguration.h"
 #include "playback/isoundprofilesrepository.h"
@@ -52,9 +56,11 @@
 #include "importexport/musicxml/imusicxmlconfiguration.h"
 
 namespace mu::app {
-class ConsoleApp : public muse::BaseApplication, public std::enable_shared_from_this<ConsoleApp>
+class MuseScoreConsoleApp : public muse::ConsoleApplication
 {
     muse::GlobalInject<muse::ui::IUiConfiguration> uiConfiguration;
+    muse::GlobalInject<muse::network::INetworkConfiguration> networkConfiguration;
+    muse::GlobalInject<muse::audio::IAudioConfiguration> audioConfiguration;
     muse::GlobalInject<notation::INotationConfiguration> notationConfiguration;
     muse::GlobalInject<project::IProjectConfiguration> projectConfiguration;
     muse::GlobalInject<iex::imagesexport::IImagesExportConfiguration> imagesExportConfiguration;
@@ -63,48 +69,22 @@ class ConsoleApp : public muse::BaseApplication, public std::enable_shared_from_
     muse::GlobalInject<iex::videoexport::IVideoExportConfiguration> videoExportConfiguration;
     muse::GlobalInject<iex::guitarpro::IGuitarProConfiguration> guitarProConfiguration;
     muse::GlobalInject<iex::musicxml::IMusicXmlConfiguration> musicXmlConfiguration;
-
-    muse::ContextInject<converter::IConverterController> converter = { this };
-    muse::ContextInject<engraving::IDiagnosticDrawProvider> diagnosticDrawProvider = { this };
-    muse::ContextInject<muse::autobot::IAutobot> autobot = { this };
-    muse::ContextInject<muse::audioplugins::IRegisterAudioPluginsScenario> registerAudioPluginsScenario = { this };
-    muse::ContextInject<playback::ISoundProfilesRepository> soundProfilesRepository = { this };
+    muse::GlobalInject<engraving::IDiagnosticDrawProvider> diagnosticDrawProvider;
+#ifdef MUSE_MODULE_TESTFLOW
+    muse::GlobalInject<muse::testflow::ITestflowCmdRunner> testflowCmdRunner;
+#endif
 
 public:
-    ConsoleApp(const CmdOptions& options, const muse::modularity::ContextPtr& ctx);
+    MuseScoreConsoleApp(const std::shared_ptr<MuseScoreCmdOptions>& options);
 
-    void addModule(muse::modularity::IModuleSetup* module);
-
-    void setup() override;
-    void finish() override;
-
-    muse::modularity::ContextPtr setupNewContext() override;
-    int contextCount() const override;
-    std::vector<muse::modularity::ContextPtr> contexts() const override;
+    void showSplash() override;
 
 private:
-    void applyCommandLineOptions(const CmdOptions& options, muse::IApplication::RunMode runMode);
-    int processConverter(const CmdOptions::ConverterTask& task);
-    int processDiagnostic(const CmdOptions::Diagnostic& task);
-    int processAudioPluginRegistration(const CmdOptions::AudioPluginRegistration& task);
-    void processAutobot(const CmdOptions::Autobot& task);
-
-    std::vector<muse::modularity::IContextSetup*>& contextSetups(const muse::modularity::ContextPtr& ctx);
-
-    CmdOptions m_options;
-
-    //! NOTE Separately to initialize logger and profiler as early as possible
-    muse::GlobalModule m_globalModule;
-
-    std::vector<muse::modularity::IModuleSetup*> m_modules;
-    muse::modularity::ContextPtr m_context;
-
-    struct Context {
-        muse::modularity::ContextPtr ctx;
-        std::vector<muse::modularity::IContextSetup*> setups;
-    };
-
-    std::vector<Context> m_contexts;
+    void applyCommandLineOptions(const std::shared_ptr<muse::CmdOptions>& options) override;
+    void doStartupScenario(const muse::modularity::ContextPtr& ctxId) override;
+    int processConverter(const MuseScoreCmdOptions::ConverterTask& task, const muse::modularity::ContextPtr& ctx);
+    int processDiagnostic(const MuseScoreCmdOptions::Diagnostic& task, const muse::modularity::ContextPtr& ctx);
+    int processAudioPluginRegistration(const MuseScoreCmdOptions::AudioPluginRegistration& task, const muse::modularity::ContextPtr& ctx);
 };
 }
 

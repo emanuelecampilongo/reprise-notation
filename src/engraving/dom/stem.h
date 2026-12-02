@@ -26,6 +26,7 @@
 
 namespace mu::engraving {
 class Chord;
+class Transaction;
 
 class Stem final : public EngravingItem
 {
@@ -38,6 +39,7 @@ public:
     Stem& operator=(const Stem&) = delete;
 
     Stem* clone() const override { return new Stem(*this); }
+    void setOwnershipParent(DummyParentOr<Chord> parent) { EngravingItem::setOwnershipParent(parent); }
 
     EngravingItem* elementBase() const override;
 
@@ -47,7 +49,7 @@ public:
     void dragGrip(EditData&) override;
 
     bool acceptDrop(EditData&) const override;
-    EngravingItem* drop(EditData&) override;
+    EngravingItem* drop(Transaction& tx, EditData&) override;
 
     void reset() override;
     PropertyValue getProperty(Pid propertyId) const override;
@@ -56,7 +58,7 @@ public:
 
     staff_idx_t vStaffIdx() const override;
 
-    Chord* chord() const { return toChord(explicitParent()); }
+    Chord* chord() const { return toChord(ownershipParent()); }
     bool up() const;
 
     Spatium baseLength() const { return m_baseLength; }
@@ -86,7 +88,7 @@ public:
 
 private:
     friend class Factory;
-    Stem(Chord* parent = 0);
+    Stem(DummyParentOr<Chord> parent);
 
     Spatium m_baseLength = 0.0_sp;
 

@@ -25,19 +25,21 @@
 #include <QMouseEvent>
 #include <QDragEnterEvent>
 #include <QMimeData>
+#include <QVBoxLayout>
 
 #include "keyedit.h"
 
 #include "modularity/ioc.h"
 #include "translation.h"
 
-#include "engraving/compat/dummyelement.h"
 #include "engraving/dom/accidental.h"
 #include "engraving/dom/clef.h"
+#include "engraving/dom/dummyparent.h"
 #include "engraving/dom/factory.h"
 #include "engraving/dom/keysig.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/mscore.h"
+#include "engraving/rendering/iscorerenderer.h"
 #include "engraving/rw/rwregister.h"
 #include "engraving/style/defaultstyle.h"
 #include "engraving/types/symnames.h"
@@ -61,7 +63,8 @@ KeyCanvas::KeyCanvas(QWidget* parent)
     : QFrame(parent), muse::Contextable(muse::iocCtxForQWidget(this))
 {
     setAcceptDrops(true);
-    qreal mag = configuration()->paletteSpatium() * configuration()->paletteScaling() / gpaletteScore->style().spatium();
+    qreal mag = configuration()->paletteSpatium() * configuration()->paletteScaling()
+                / paletteScoreProvider()->paletteScore()->style().spatium();
     _matrix = QTransform(mag, 0.0, 0.0, mag, 0.0, 0.0);
     imatrix = _matrix.inverted();
     dragElement = 0;
@@ -69,7 +72,7 @@ KeyCanvas::KeyCanvas(QWidget* parent)
     QAction* a = new QAction("delete", this);
     a->setShortcut(Qt::Key_Delete);
     addAction(a);
-    clef = Factory::createClef(gpaletteScore->dummy()->segment());
+    clef = Factory::createClef(paletteScoreProvider()->paletteScore()->dummy());
     clef->setClefType(ClefType::G);
     connect(a, &QAction::triggered, this, &KeyCanvas::deleteElement);
 }
@@ -115,7 +118,8 @@ void KeyCanvas::paintEvent(QPaintEvent*)
     qreal ww = double(width());
     double y = wh * .5 - 2 * configuration()->paletteSpatium() * extraMag;
 
-    qreal mag  = configuration()->paletteSpatium() * extraMag / gpaletteScore->style().spatium();
+    const double paletteScoreSpatium = paletteScoreProvider()->paletteScore()->style().spatium();
+    qreal mag  = configuration()->paletteSpatium() * extraMag / paletteScoreSpatium;
     _matrix    = QTransform(mag, 0.0, 0.0, mag, 0.0, y);
     imatrix    = _matrix.inverted();
 
@@ -132,25 +136,27 @@ void KeyCanvas::paintEvent(QPaintEvent*)
     rendering::PaintOptions opt;
     opt.invertColors = notationConfiguration()->shouldInvertScore();
 
-    muse::draw::Pen pen(opt.invertColors ? engravingConfiguration()->scoreInversionColor()
-                        : engravingConfiguration()->defaultColor());
-    pen.setWidthF(engraving::DefaultStyle::defaultStyle().styleS(Sid::staffLineWidth).val() * gpaletteScore->style().spatium());
+    muse::draw::Pen pen(engravingConfiguration()->displayedDefaultColor(opt.invertColors));
+    pen.setWidthF(engraving::DefaultStyle::defaultStyle().styleS(
+                      Sid::staffLineWidth).val() * paletteScoreSpatium);
     painter.setPen(pen);
 
     for (int i = 0; i < 5; ++i) {
-        qreal yy = r.y() + i * gpaletteScore->style().spatium();
+        qreal yy = r.y() + i * paletteScoreSpatium;
         painter.drawLine(LineF(r.x(), yy, r.x() + r.width(), yy));
     }
+
+    const auto paletteRenderer = paletteScoreProvider()->paletteScore()->renderer();
     if (dragElement) {
         painter.save();
         painter.translate(dragElement->pagePos());
-        gpaletteScore->renderer()->drawItem(dragElement, &painter, opt);
+        paletteRenderer->drawItem(dragElement, &painter, opt);
         painter.restore();
     }
     foreach (Accidental* a, accidentals) {
         painter.save();
         painter.translate(a->pagePos());
-        gpaletteScore->renderer()->drawItem(a, &painter, opt);
+        paletteRenderer->drawItem(a, &painter, opt);
         painter.restore();
     }
     clef->setPos(0.0, 0.0);
@@ -158,7 +164,7 @@ void KeyCanvas::paintEvent(QPaintEvent*)
     engravingRender()->layoutItem(clef);
 
     painter.translate(clef->pagePos());
-    gpaletteScore->renderer()->drawItem(clef, &painter, opt);
+    paletteRenderer->drawItem(clef, &painter, opt);
 }
 
 //---------------------------------------------------------
@@ -229,8 +235,7 @@ void KeyCanvas::dragEnterEvent(QDragEnterEvent* event)
         }
 
         event->acceptProposedAction();
-        dragElement = static_cast<Accidental*>(Factory::createItem(type, gpaletteScore->dummy()));
-        dragElement->resetExplicitParent();
+        dragElement = static_cast<Accidental*>(Factory::createItem(type, paletteScoreProvider()->paletteScore()->dummy()));
 
         rw::RWRegister::reader()->readItem(dragElement, e);
         engravingRender()->layoutItem(dragElement);
@@ -280,7 +285,7 @@ void KeyCanvas::dropEvent(QDropEvent*)
 
 void KeyCanvas::snap(Accidental* a)
 {
-    double _spatium = gpaletteScore->style().spatium();
+    double _spatium = paletteScoreProvider()->paletteScore()->style().spatium();
     double spatium2 = _spatium * .5;
     double y = a->ldata()->pos().y();
     double x = KEYEDIT_ACC_ZERO_POINT * _spatium;
@@ -306,12 +311,9 @@ void KeyCanvas::snap(Accidental* a)
 //---------------------------------------------------------
 
 KeyEditor::KeyEditor(QWidget* parent)
-    : QWidget(parent, Qt::WindowFlags(Qt::Dialog | Qt::Window)), muse::Contextable(muse::iocCtxForQWidget(this))
+    : QWidget(parent), muse::Contextable(muse::iocCtxForQWidget(this))
 {
     setupUi(this);
-    setWindowTitle(muse::qtrc("palette", "Key signatures"));
-
-    setWindowFlags(this->windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
     QSizePolicy policy(QSizePolicy::Expanding, QSizePolicy::Expanding);
 
@@ -321,7 +323,7 @@ KeyEditor::KeyEditor(QWidget* parent)
     layout->setContentsMargins(0, 0, 0, 0);
     keySigframe->setLayout(layout);
 
-    m_keySigPaletteWidget = new PaletteWidget(this);
+    m_keySigPaletteWidget = new PaletteWidget(this, true /*setIocContext*/);
     m_keySigPaletteWidget->setPalette(PaletteCreator(iocContext()).newKeySigPalette());
     m_keySigPaletteWidget->setReadOnly(false);
 
@@ -339,7 +341,7 @@ KeyEditor::KeyEditor(QWidget* parent)
     layout->setContentsMargins(0, 0, 0, 0);
     accidentalsFrame->setLayout(layout);
 
-    m_accidentalsPaletteWidget = new PaletteWidget(this);
+    m_accidentalsPaletteWidget = new PaletteWidget(this, true /*setIocContext*/);
     m_accidentalsPaletteWidget->setPalette(PaletteCreator(iocContext()).newAccidentalsPalette());
     qreal adj = m_accidentalsPaletteWidget->mag();
     m_accidentalsPaletteWidget->setGridSize(m_accidentalsPaletteWidget->gridWidth() / adj, m_accidentalsPaletteWidget->gridHeight() / adj);
@@ -380,23 +382,23 @@ KeyEditor::KeyEditor(QWidget* parent)
 void KeyEditor::addClicked()
 {
     const QList<Accidental*> al = canvas->getAccidentals();
-    double spatium = gpaletteScore->style().spatium();
+    double spatium = paletteScoreProvider()->paletteScore()->style().spatium();
     double xoff = KEYEDIT_ACC_ZERO_POINT * spatium;
 
     KeySigEvent e;
     e.setCustom(true);
-    qreal accidentalGap = DefaultStyle::baseStyle().styleS(Sid::keysigAccidentalDistance).val();
+    Spatium accidentalGap = DefaultStyle::baseStyle().styleS(Sid::keysigAccidentalDistance);
     for (int i = 0; i < al.size(); ++i) {
         Accidental* a = al[i];
         CustDef c;
         c.sym = a->symId();
         PointF pos = a->ldata()->pos();
-        c.xAlt = (pos.x() - xoff) / spatium;
+        c.xAlt = Spatium::fromAbsolute(pos.x() - xoff, spatium);
         if (i > 0) {
             Accidental* prev = al[i - 1];
             PointF prevPos = prev->ldata()->pos();
             qreal prevWidth = prev->symWidth(prev->symId());
-            c.xAlt -= (prevPos.x() - xoff + prevWidth) / spatium + accidentalGap;
+            c.xAlt -= Spatium::fromAbsolute(prevPos.x() - xoff + prevWidth, spatium) + accidentalGap;
         }
         int line = static_cast<int>(round((pos.y() / spatium) * 2));
         bool flat = std::string(SymNames::nameForSymId(c.sym).ascii()).find("Flat") != std::string::npos;
@@ -406,7 +408,7 @@ void KeyEditor::addClicked()
         c.octAlt = static_cast<int>((line - (line >= 0 ? 0 : 6)) / 7);
         e.customKeyDefs().push_back(c);
     }
-    auto ks = Factory::makeKeySig(gpaletteScore->dummy()->segment());
+    auto ks = Factory::makeKeySig(paletteScoreProvider()->paletteScore()->dummy());
     ks->setKeySigEvent(e);
     m_keySigPaletteWidget->appendElement(ks, "custom");
     m_dirty = true;
@@ -446,4 +448,30 @@ void KeyEditor::save()
 bool KeyEditor::showKeyPalette() const
 {
     return m_keySigArea->isVisible();
+}
+
+KeyEditorDialog::KeyEditorDialog(QWidget* parent)
+    : muse::ui::WidgetDialog(parent)
+{
+    setWindowTitle(muse::qtrc("palette", "Key signatures"));
+    setWindowFlags(this->windowFlags() & ~Qt::WindowContextHelpButtonHint);
+}
+
+void KeyEditorDialog::classBegin()
+{
+    m_keyEditor = new KeyEditor(this);
+    QVBoxLayout* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSizeConstraint(QLayout::SetFixedSize);
+    layout->addWidget(m_keyEditor);
+}
+
+bool KeyEditorDialog::showKeyPalette() const
+{
+    return m_keyEditor->showKeyPalette();
+}
+
+void KeyEditorDialog::setShowKeyPalette(bool showKeyPalette)
+{
+    m_keyEditor->setShowKeyPalette(showKeyPalette);
 }

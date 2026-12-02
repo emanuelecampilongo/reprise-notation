@@ -25,15 +25,19 @@ target_sources(palette PRIVATE
     palettemodule.h
     ipaletteconfiguration.h
     palettetypes.h
+    palettecommands.h
 
+    internal/ipalettecommandscontroller.h
     internal/paletteconfiguration.cpp
     internal/paletteconfiguration.h
     internal/paletteworkspacesetup.cpp
     internal/paletteworkspacesetup.h
-    internal/paletteuiactions.cpp
-    internal/paletteuiactions.h
     internal/paletteactionscontroller.cpp
     internal/paletteactionscontroller.h
+    internal/palettecommandsregister.cpp
+    internal/palettecommandsregister.h
+    internal/palettecommandsstate.cpp
+    internal/palettecommandsstate.h
 
     internal/ipaletteprovider.h
     internal/paletteprovider.cpp
@@ -75,8 +79,6 @@ target_sources(palette PRIVATE
     widgets/specialcharactersdialog.h
     widgets/customizekitdialog.h
     widgets/customizekitdialog.cpp
-    widgets/drumsetpalette.cpp
-    widgets/drumsetpalette.h
 )
 
 target_link_libraries(palette PRIVATE

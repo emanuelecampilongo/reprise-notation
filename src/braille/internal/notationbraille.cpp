@@ -26,11 +26,20 @@
 
 #include "engraving/dom/factory.h"
 #include "engraving/dom/measure.h"
+#include "engraving/dom/score.h"
 #include "engraving/dom/segment.h"
+#include "engraving/dom/select.h"
 #include "engraving/dom/slur.h"
-#include "engraving/dom/spanner.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/tie.h"
+
+#include "engraving/editing/noteinput.h"
+
+#include "notation/inotation.h"
+#include "notation/inotationelements.h" // IWYU pragma: keep
+#include "notation/inotationinteraction.h"
+#include "notation/inotationnoteinput.h" // IWYU pragma: keep
+#include "notationscene/notationcommands.h"
 
 #include "braille.h"
 #include "braillecode.h"
@@ -55,7 +64,7 @@ void NotationBraille::init()
     setTablesDir(tablesdir.toStdString().c_str());
     initTables(tablesdir.toStdString());
 
-    std::string welcome = braille_translate(table_for_literature.c_str(), "Welcome to Reprise Notation!");
+    std::string welcome = braille_translate(table_for_literature.c_str(), "Welcome to MuseScore Studio!");
     setBrailleInfo(QString(welcome.c_str()));
 
     brailleConfiguration()->braillePanelEnabledChanged().onNotify(this, [this]() {
@@ -74,13 +83,13 @@ void NotationBraille::init()
         setIntervalDirection(direction);
     });
 
-    globalContext()->currentNotationChanged().onNotify(this, [this]() {
+    projectSession()->currentNotationChanged().onNotify(this, [this]() {
         if (notation()) {
             notation()->interaction()->selectionChanged().onNotify(this, [this]() {
                 doBraille();
             }, Mode::SetReplace);
 
-            notation()->notationChanged().onNotify(this, [this]() {
+            notation()->notationChanged().onReceive(this, [this](const muse::RectF&) {
                 setCurrentItemPosition(0, 0);
                 doBraille(true);
             }, Mode::SetReplace);
@@ -314,7 +323,7 @@ void NotationBraille::setCurrentItemPosition(const int start, const int end)
 
 INotationPtr NotationBraille::notation()
 {
-    return globalContext()->currentNotation();
+    return projectSession()->currentNotation();
 }
 
 INotationInteractionPtr NotationBraille::interaction()
@@ -433,21 +442,21 @@ void NotationBraille::setKeys(const QString& sequence)
     m_keys.set(seq);
 
     if (seq == "Left") {
-        interaction()->moveSelection(MoveDirection::Left, MoveSelectionType::Chord);
+        interaction()->select(SelectionTarget::PrevChord);
     } else if (seq == "Right") {
-        interaction()->moveSelection(MoveDirection::Right, MoveSelectionType::Chord);
+        interaction()->select(SelectionTarget::NextChord);
     } else if (matchPattern(seq, "Ctrl+Left")) {
-        interaction()->moveSelection(MoveDirection::Left, MoveSelectionType::Measure);
+        interaction()->select(SelectionTarget::PrevMeasure);
     } else if (matchPattern(seq, "Ctrl+Right")) {
-        interaction()->moveSelection(MoveDirection::Right, MoveSelectionType::Measure);
+        interaction()->select(SelectionTarget::NextMeasure);
     } else if (matchPattern(seq, "Alt+Left")) {
-        interaction()->moveSelection(MoveDirection::Left, MoveSelectionType::EngravingItem);
+        interaction()->select(SelectionTarget::PrevItem);
     } else if (matchPattern(seq, "Alt+Right")) {
-        interaction()->moveSelection(MoveDirection::Right, MoveSelectionType::EngravingItem);
+        interaction()->select(SelectionTarget::NextItem);
     } else if (matchPattern(seq, "Ctrl+End")) {
-        interaction()->selectLastElement();
+        interaction()->select(SelectionTarget::LastItem);
     } else if (matchPattern(seq, "Ctrl+Home")) {
-        interaction()->selectFirstElement();
+        interaction()->select(SelectionTarget::FirstItem);
     } else if (seq == "Delete") {
         if (currentEngravingItem()) {
             interaction()->deleteSelection();
@@ -550,7 +559,7 @@ void NotationBraille::setKeys(const QString& sequence)
 
             NoteInputParams params;
             const int note = static_cast<int>(brailleInput()->noteName());
-            bool ok = score()->resolveNoteInputParams(note, /*addFlag*/ false, params);
+            bool ok = mu::engraving::NoteInput::resolveNoteInputParams(score(), note, /*addFlag*/ false, params);
             if (!ok) {
                 return;
             }
@@ -613,7 +622,7 @@ void NotationBraille::setKeys(const QString& sequence)
 
             NoteInputParams params;
             const int note = static_cast<int>(brailleInput()->noteName());
-            bool ok = score()->resolveNoteInputParams(note, /*addFlag*/ true, params);
+            bool ok = mu::engraving::NoteInput::resolveNoteInputParams(score(), note, /*addFlag*/ true, params);
             if (!ok) {
                 return;
             }
@@ -710,14 +719,16 @@ bool NotationBraille::addTie()
     }
 
     score()->startCmd(TranslatableString("undoableAction", "Add tie"));
-    Note* note = toNote(currentEngravingItem());
 
-    Tie* tie = Factory::createTie(score()->dummy());
-    tie->setStartNote(brailleInput()->tieStartNote());
-    tie->setEndNote(note);
-    tie->setTrack(brailleInput()->tieStartNote()->track());
-    tie->setTick(brailleInput()->tieStartNote()->chord()->segment()->tick());
-    tie->setTicks(note->chord()->segment()->tick() - brailleInput()->tieStartNote()->chord()->segment()->tick());
+    Note* startNote = brailleInput()->tieStartNote();
+    Note* endNote = toNote(currentEngravingItem());
+
+    Tie* tie = Factory::createTie(startNote);
+    tie->setStartNote(startNote);
+    tie->setEndNote(endNote);
+    tie->setTrack(startNote->track());
+    tie->setTick(startNote->chord()->segment()->tick());
+    tie->setTicks(endNote->chord()->segment()->tick() - startNote->chord()->segment()->tick());
     score()->undoAddElement(tie);
     score()->endCmd();
     return true;
@@ -737,7 +748,7 @@ bool NotationBraille::addSlur()
 
             score()->startCmd(TranslatableString("undoableAction", "Add slur"));
 
-            Slur* slur = Factory::createSlur(firstChordRest->measure()->system());
+            Slur* slur = Factory::createSlur(firstChordRest->score()->dummy());
             slur->setScore(firstChordRest->score());
             slur->setTick(firstChordRest->tick());
             slur->setTick2(secondChordRest->tick());
@@ -752,7 +763,7 @@ bool NotationBraille::addSlur()
             slur->setEndElement(secondChordRest);
 
             firstChordRest->score()->undoAddElement(slur);
-            SlurSegment* ss = new SlurSegment(firstChordRest->score()->dummy()->system());
+            SlurSegment* ss = new SlurSegment(slur);
             ss->setSpannerSegmentType(SpannerSegmentType::SINGLE);
             if (firstChordRest == secondChordRest) {
                 ss->setSlurOffset(Grip::END, PointF(3.0 * firstChordRest->spatium(), 0.0));
@@ -782,7 +793,7 @@ bool NotationBraille::addLongSlur()
 
             score()->startCmd(TranslatableString("undoableAction", "Add long slur"));
 
-            Slur* slur = Factory::createSlur(firstChordRest->measure()->system());
+            Slur* slur = Factory::createSlur(firstChordRest->score()->dummy());
             slur->setScore(firstChordRest->score());
             slur->setTick(firstChordRest->tick());
             slur->setTick2(secondChordRest->tick());
@@ -797,7 +808,7 @@ bool NotationBraille::addLongSlur()
             slur->setEndElement(secondChordRest);
 
             firstChordRest->score()->undoAddElement(slur);
-            SlurSegment* ss = new SlurSegment(firstChordRest->score()->dummy()->system());
+            SlurSegment* ss = new SlurSegment(slur);
             ss->setSpannerSegmentType(SpannerSegmentType::SINGLE);
             if (firstChordRest == secondChordRest) {
                 ss->setSlurOffset(Grip::END, PointF(3.0 * firstChordRest->spatium(), 0.0));
@@ -873,7 +884,7 @@ void NotationBraille::toggleMode()
         break;
     }
 
-    dispatcher()->dispatch("note-input");
+    commandDispatcher()->dispatch(notation::ToggleNoteInputDefaultCommand {});
 
     const QString stateTitle = interaction()->noteInput()->isNoteInputMode()
                                //: Braille input with 6 keyboard keys (F,D,S & J,K,L) to represent the 6 dots in a braille cell.

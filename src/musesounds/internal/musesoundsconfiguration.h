@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-CLA-applies
  *
- * MuseScore
+ * MuseScore Studio
  * Music Composition & Notation
  *
  * Copyright (C) 2024 MuseScore Limited and others
@@ -27,13 +27,12 @@
 #include "imusesoundsconfiguration.h"
 
 namespace mu::musesounds {
-class MuseSoundsConfiguration : public IMuseSoundsConfiguration, public muse::Contextable
+class MuseSoundsConfiguration : public IMuseSoundsConfiguration
 {
     muse::GlobalInject<muse::IGlobalConfiguration> globalConfiguration;
 
 public:
-    MuseSoundsConfiguration(const muse::modularity::ContextPtr& iocCtx)
-        : muse::Contextable(iocCtx) {}
+    MuseSoundsConfiguration() = default;
 
     void init();
 
@@ -46,15 +45,19 @@ public:
 
     QUrl checkForMuseSoundsUpdateUrl() const override;
     QUrl checkForMuseSamplerUpdateUrl() const override;
+    QUrl museSoundsTroubleshootUrl() const override;
 
     QString getMuseSamplerVersionQuery() const override;
 
     std::string lastShownMuseSoundsReleaseVersion() const override;
     void setLastShownMuseSoundsReleaseVersion(const std::string& version) override;
 
+    bool showLoadingFailedWarning() const override;
+    void setShowLoadingFailedWarning(bool show) override;
+
     bool museSoundsCheckForUpdateTestMode() const override;
 
-private:
-    bool getSoundsTestMode() const;
+    bool getSoundsTestMode() const override;
+    void setSoundsTestMode(bool enabled) override;
 };
 }

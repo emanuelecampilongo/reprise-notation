@@ -29,6 +29,9 @@ namespace mu::engraving {
 enum class InstrumentNameType : char {
     LONG, SHORT
 };
+enum class InstrumentNameRole : char {
+    STAFF, SHARED_STAFF, PART, GROUP
+};
 
 class System;
 class SysStaff;
@@ -43,19 +46,18 @@ class InstrumentName final : public TextBase
     DECLARE_CLASSOF(ElementType::INSTRUMENT_NAME)
 
 public:
-    InstrumentName(System*);
+    InstrumentName(DummyParentOr<System>);
 
     InstrumentName* clone() const override { return new InstrumentName(*this); }
+    void setOwnershipParent(DummyParentOr<System> parent) { EngravingItem::setOwnershipParent(parent); }
 
-    int layoutPos() const { return m_layoutPos; }
-    void setLayoutPos(int val) { m_layoutPos = val; }
-
-    String instrumentNameTypeName() const;
     InstrumentNameType instrumentNameType() const { return m_instrumentNameType; }
     void setInstrumentNameType(InstrumentNameType v);
-    void setInstrumentNameType(const String& s);
 
-    System* system() const { return toSystem(explicitParent()); }
+    InstrumentNameRole instrumentNameRole() const { return m_instrumentNameRole; }
+    void setInstrumentNameRole(InstrumentNameRole v) { m_instrumentNameRole = v; }
+
+    System* system() const { return toSystem(ownershipParent()); }
 
     SysStaff* sysStaff() const { return m_sysStaff; }
     void setSysStaff(SysStaff* s) { m_sysStaff = s; }
@@ -63,16 +65,30 @@ public:
     double largestStaffSpatium() const;
 
     bool isEditable() const override { return false; }
-    PropertyValue getProperty(Pid propertyId) const override;
+
     bool setProperty(Pid propertyId, const PropertyValue&) override;
-    PropertyValue propertyDefault(Pid) const override;
 
     bool positionRelativeToNoteheadRest() const override { return false; }
+
+    staff_idx_t effectiveStaffIdx() const override;
+
+    struct LayoutData : public TextBase::LayoutData {
+    public:
+        int column() const { return m_column; }
+        void setColumn(int v) { m_column = v; }
+        staff_idx_t endIdxOfGroup() const { return m_endIdxOfGroup; }
+        void setEndIdxOfGroup(staff_idx_t v) { m_endIdxOfGroup = v; }
+
+    private:
+        int m_column = 0;
+        staff_idx_t m_endIdxOfGroup = muse::nidx; // one-after last spanned staff (for GROUP types)
+    };
+    DECLARE_LAYOUTDATA_METHODS(InstrumentName)
 
 private:
 
     InstrumentNameType m_instrumentNameType = InstrumentNameType::LONG;
-    int m_layoutPos = 0;
+    InstrumentNameRole m_instrumentNameRole = InstrumentNameRole::PART;
     SysStaff* m_sysStaff = nullptr;
 };
 } // namespace mu::engraving

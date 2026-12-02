@@ -22,8 +22,13 @@
 
 #pragma once
 
+#include <memory>
+
 #include "async/asyncable.h"
 
+#include "io/filestream.h"
+
+#include "engraving/rendering/layoutoptions.h"
 #include "engraving/style/style.h"
 
 #include "modularity/ioc.h"
@@ -31,7 +36,7 @@
 #include "global/iapplication.h"
 #include "media/ivideoencoderresolver.h"
 #include "../ivideoexportconfiguration.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 
 #include "project/inotationwriter.h"
 #include "project/inotationwritersregister.h"
@@ -47,14 +52,14 @@ class VideoWriter : public project::INotationWriter, public muse::Contextable, p
 {
     muse::GlobalInject<IVideoExportConfiguration> configuration;
     muse::GlobalInject<muse::io::IFileSystem> fileSystem;
-    muse::ContextInject<muse::IApplication> application = { this };
-    muse::ContextInject<muse::media::IVideoEncoderResolver> videoEncodeResolver = { this };
-    muse::ContextInject<project::INotationWritersRegister> writers = { this };
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
+    muse::GlobalInject<muse::IApplication> application;
+    muse::GlobalInject<muse::media::IVideoEncoderResolver> videoEncodeResolver;
+    muse::GlobalInject<project::INotationWritersRegister> writers;
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
 
 public:
-    explicit VideoWriter(const muse::modularity::ContextPtr& iocCtx)
-        : Contextable(iocCtx) {}
+    VideoWriter(const muse::modularity::ContextPtr& iocCtx)
+        : muse::Contextable(iocCtx) {}
 
     std::vector<UnitType> supportedUnitTypes() const override;
     bool supportsUnitType(UnitType unitType) const override;
@@ -117,6 +122,7 @@ private:
     muse::Ret m_writeRet;
 
     project::INotationWriterPtr m_audioWriter;
+    std::unique_ptr<muse::io::FileStream> m_audioFile;
     bool m_audioCompleted = false;
     muse::Ret m_audioRet;
 };

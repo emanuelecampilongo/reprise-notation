@@ -30,14 +30,13 @@
 #include "engraving/dom/engravingitem.h"
 #include "engraving/dom/symbol.h"
 
+#include "notation/inotation.h"
+#include "notation/inotationelements.h" // IWYU pragma: keep
+
 #include "palettewidget.h"
 
 using namespace mu::engraving;
 using namespace mu::palette;
-
-namespace mu::engraving {
-extern MasterScore* gpaletteScore;
-}
 
 //---------------------------------------------------------
 //   createSymbolPalette
@@ -45,7 +44,7 @@ extern MasterScore* gpaletteScore;
 
 void SymbolDialog::createSymbolPalette()
 {
-    m_symbolsWidget = new PaletteWidget(this);
+    m_symbolsWidget = new PaletteWidget(this, true /*setIocContext*/);
     createSymbols();
 }
 
@@ -60,11 +59,12 @@ void SymbolDialog::createSymbols()
     // init the font if not done yet
     engravingFonts()->fontByName(f->name());
     m_symbolsWidget->clear();
+    auto paletteScore = paletteScoreProvider()->paletteScore();
     for (SymId symId : Smufl::smuflRanges().at(range)) {
         String symName = SymNames::translatedUserNameForSymId(symId);
         if (search->text().isEmpty()
             || symName.toQString().contains(search->text(), Qt::CaseInsensitive)) {
-            auto s = std::make_shared<Symbol>(gpaletteScore->dummy());
+            auto s = std::make_shared<Symbol>(paletteScore->dummy());
             s->setSym(symId, f);
             m_symbolsWidget->appendElement(s, symName);
         }
@@ -82,7 +82,7 @@ SymbolDialog::SymbolDialog(const QString& s, QWidget* parent)
     range = s;          // smufl symbol range
     int idx = 0;
     int currentIndex = 0;
-    Score* score = globalContext()->currentNotation()->elements()->msScore();
+    Score* score = projectSession()->currentNotation()->elements()->msScore();
     std::string styleFont = score ? score->style().styleSt(Sid::musicalSymbolFont).toStdString() : "";
     for (const IEngravingFontPtr& f : engravingFonts()->fonts()) {
         fontList->addItem(QString::fromStdString(f->name()));

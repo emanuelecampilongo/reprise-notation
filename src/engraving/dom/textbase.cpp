@@ -23,10 +23,12 @@
 #include <cmath>
 #include <stack>
 
-#include "dom/harppedaldiagram.h"
 #include "draw/fontmetrics.h"
 
 #include "iengravingfont.h"
+
+#include "rendering/score/textlayout.h"
+#include "rendering/iscorerenderer.h"
 
 #include "style/textstyle.h"
 
@@ -41,9 +43,8 @@
 #endif
 
 #include "anchors.h"
-#include "barline.h"
 #include "box.h"
-#include "dynamic.h"
+#include "harppedaldiagram.h"
 #include "instrumentname.h"
 #include "measure.h"
 #include "mscore.h"
@@ -51,13 +52,13 @@
 #include "score.h"
 
 #include "../editing/textedit.h"
-#include "../editing/undo.h"
 
 #include "log.h"
 
 using namespace mu;
 using namespace muse::draw;
 using namespace mu::engraving;
+using namespace mu::engraving::rendering::score;
 
 namespace mu::engraving {
 static const char* FALLBACK_SYMBOL_FONT = "Bravura";
@@ -149,6 +150,7 @@ void TextCursor::startEdit()
     setColumn(0);
     clearSelection();
     m_editing = true;
+    m_visible = true;
 }
 
 void TextCursor::endEdit()
@@ -157,6 +159,7 @@ void TextCursor::endEdit()
     setColumn(0);
     clearSelection();
     m_editing = false;
+    m_visible = false;
 }
 
 //---------------------------------------------------------
@@ -238,7 +241,7 @@ Char TextCursor::currentCharacter() const
     }
 
     const TextBlock& t = ldata->blocks.at(row());
-    String s = t.text(static_cast<int>(column()), 1);
+    String s = t.text(static_cast<int>(column()), 1, m_text);
     s = TextBase::unEscape(s);
     if (s.isEmpty()) {
         return Char();
@@ -277,19 +280,31 @@ RectF TextCursor::cursorRect() const
     const TextBlock& tline       = curLine();
     const TextFragment* fragment = tline.fragment(static_cast<int>(column()));
 
-    Font _font  = fragment ? fragment->font(m_text) : m_text->font();
-    if (fragment && _font.type() == Font::Type::MusicSymbol) {
+    Font _font = fragment ? fragment->font(m_text) : m_text->font();
+    if (fragment) {
         // Ensure the cursor height matches that of the associated text font
-        String textFontId(_font.family().id() + String(u" Text"));
-        _font.setFamily(textFontId, Font::Type::MusicSymbolText);
-        _font.setPointSizeF(fragment->format.fontSize());
+        TextLayout::substituteMusicFont(_font, fragment->calculatedFontSize(m_text));
     }
+    const FontMetrics fm(_font);
 
-    double ascent = FontMetrics::ascent(_font);
-    double h = ascent;
+    double fontCapHeight = fm.capHeight();
+    double fontAscent = fm.ascent();
+
+    // Bravura Text returns small values for its cap heights
+    double cursorCapHeight = fontCapHeight > 0 && _font.family().id() != u"Bravura Text"
+                             ? std::min(fontCapHeight, fontAscent) : fontAscent;
+    double cursorDescent = cursorCapHeight * .3;
+
+    double h = cursorCapHeight + 2 * cursorDescent; // symmetrical cursor
+    double w = std::max(2.0, cursorCapHeight / 16.0);
     double x = tline.xpos(column(), m_text);
-    double y = tline.y() - ascent * .9;
-    return RectF(x, y, 4.0, h);
+    double y = tline.y() + cursorDescent - h;
+    return RectF(x - w / 2, y, w, h);
+}
+
+RectF TextCursor::cursorCanvasRect() const
+{
+    return cursorRect().translated(m_text->canvasPos());
 }
 
 //---------------------------------------------------------
@@ -449,14 +464,14 @@ void TextCursor::setFormat(FormatId id, FormatValue val)
 {
     if (!hasSelection()) {
         if (!editing()) {
-            m_text->selectAll(this);
+            m_text->selectAll();
         } else if (format()->formatValue(id) == val) {
             return;
         }
     }
     format()->setFormatValue(id, val);
-    changeSelectionFormat(id, val);
     if (hasSelection()) {
+        changeSelectionFormat(id, val);
         text()->setTextInvalid();
     }
     if (!editing()) {
@@ -707,16 +722,16 @@ String TextCursor::extractText(int r1, int c1, int r2, int c2, bool withFormat) 
     const std::vector<TextBlock>& tb = ldata->blocks;
 
     if (r1 == r2) {
-        return tb.at(r1).text(c1, c2 - c1, withFormat);
+        return tb.at(r1).text(c1, c2 - c1, m_text, withFormat);
     }
 
-    String str = tb.at(r1).text(c1, -1, withFormat) + u"\n";
+    String str = tb.at(r1).text(c1, -1, m_text, withFormat) + u"\n";
 
     for (int r = r1 + 1; r < r2; ++r) {
-        str += tb.at(r).text(0, -1, withFormat) + u"\n";
+        str += tb.at(r).text(0, -1, m_text, withFormat) + u"\n";
     }
 
-    str += tb.at(r2).text(0, c2, withFormat);
+    str += tb.at(r2).text(0, c2, m_text, withFormat);
     return str;
 }
 
@@ -738,7 +753,7 @@ TextCursor::Range TextCursor::range(int start, int end) const
             }
 
             if (start < pos) {
-                result += t.text(static_cast<int>(j), 1);
+                result += t.text(static_cast<int>(j), 1, m_text);
             }
 
             pos++;
@@ -860,21 +875,7 @@ Font TextFragment::font(const TextBase* t) const
 {
     Font font;
 
-    double m = format.fontSize();
-    double spatiumScaling = 0.0;
-
-    if (t->isInstrumentName()) {
-        spatiumScaling = toInstrumentName(t)->largestStaffSpatium() / t->defaultSpatium();
-    } else {
-        spatiumScaling = t->spatium() / t->defaultSpatium();
-    }
-
-    if (t->sizeIsSpatiumDependent()) {
-        m *= spatiumScaling;
-    }
-    if (format.valign() != VerticalAlignment::AlignNormal) {
-        m *= SUBSCRIPT_SIZE;
-    }
+    double m = calculatedFontSize(t);
 
     String family;
     Font::Type fontType = Font::Type::Unknown;
@@ -887,7 +888,7 @@ Font TextFragment::font(const TextBase* t) const
             m = StyleDef::DEFAULT_SMUFL_POINT_SIZE();
             m *= t->getProperty(Pid::MUSICAL_SYMBOLS_SCALE).toDouble();
             if (t->sizeIsSpatiumDependent()) {
-                m *= spatiumScaling;
+                m *= t->spatiumScaling();
             }
 
             if (t->style().styleB(Sid::dynamicsOverrideFont)) {
@@ -901,8 +902,9 @@ Font TextFragment::font(const TextBase* t) const
             fontType = Font::Type::MusicSymbolText;
             m = t->getProperty(Pid::MUSIC_SYMBOL_SIZE).toDouble();
             if (t->sizeIsSpatiumDependent()) {
-                m *= spatiumScaling;
+                m *= t->spatiumScaling();
             }
+            m *= t->mag();
         }
         // check if all symbols are available
         font.setFamily(family, fontType);
@@ -922,8 +924,27 @@ Font TextFragment::font(const TextBase* t) const
     font.setFamily(family, fontType);
     assert(m > 0.0);
 
-    font.setPointSizeF(m * t->mag());
+    font.setPointSizeF(m);
     return font;
+}
+
+//---------------------------------------------------------
+//   calculatedFontSize
+//---------------------------------------------------------
+
+double TextFragment::calculatedFontSize(const TextBase* t) const
+{
+    double size = format.fontSize();
+
+    if (t->sizeIsSpatiumDependent()) {
+        size *= t->spatiumScaling();
+    }
+    if (format.valign() != VerticalAlignment::AlignNormal) {
+        size *= SUBSCRIPT_SIZE;
+    }
+
+    assert(size > 0.0);
+    return size * t->mag();
 }
 
 void TextFragment::resolveFallback(muse::draw::Font::Type fontType, const muse::draw::FontMetrics& fm,
@@ -1475,11 +1496,14 @@ TextBlock TextBlock::split(int column, TextCursor* cursor)
     return tl;
 }
 
-static String toSymbolXml(Char c)
+static String toSymbolXml(Char c, const TextBase* t)
 {
     static std::shared_ptr<IEngravingFontsProvider> provider = muse::modularity::globalIoc()->resolve<IEngravingFontsProvider>("engraving");
 
-    SymId symId = provider->fallbackFont()->fromCode(c.unicode());
+    SymId symId = t->score()->engravingFont()->fromCode(c.unicode());
+    if (symId == SymId::noSym) {
+        symId = provider->fallbackFont()->fromCode(c.unicode());
+    }
     return u"<sym>" + String::fromAscii(SymNames::nameForSymId(symId).ascii()) + u"</sym>";
 }
 
@@ -1488,7 +1512,7 @@ static String toSymbolXml(Char c)
 //    extract text, symbols are marked with <sym>xxx</sym>
 //---------------------------------------------------------
 
-String TextBlock::text(int col1, int len, bool withFormat) const
+String TextBlock::text(int col1, int len, const TextBase* t, bool withFormat) const
 {
     String s;
     int col = 0;
@@ -1506,7 +1530,7 @@ String TextBlock::text(int col1, int len, bool withFormat) const
             Char c = f.text.at(i);
             if (col >= col1 && (len < 0 || ((col - col1) < len))) {
                 if (f.format.fontFamily() == "ScoreText" && withFormat) {
-                    s += toSymbolXml(c);
+                    s += toSymbolXml(c, t);
                 } else {
                     s += String::toXmlEscaped(c.unicode());
                 }
@@ -1526,7 +1550,7 @@ String TextBlock::text(int col1, int len, bool withFormat) const
 //   Text
 //---------------------------------------------------------
 
-TextBase::TextBase(const ElementType& type, EngravingItem* parent, TextStyleType tid, ElementFlags f)
+TextBase::TextBase(const ElementType& type, EngravingObject* parent, TextStyleType tid, ElementFlags f)
     : EngravingItem(type, parent, f | ElementFlag::MOVABLE)
 {
     m_textLineSpacing        = 1.0;
@@ -1543,7 +1567,7 @@ TextBase::TextBase(const ElementType& type, EngravingItem* parent, TextStyleType
     m_cursor->init();
 }
 
-TextBase::TextBase(const ElementType& type, EngravingItem* parent, ElementFlags f)
+TextBase::TextBase(const ElementType& type, EngravingObject* parent, ElementFlags f)
     : TextBase(type, parent, TextStyleType::DEFAULT, f)
 {
 }
@@ -1727,9 +1751,11 @@ void TextBase::createBlocks(LayoutData* ldata) const
                     if (id != SymId::noSym) {
                         CharFormat fmt = *cursor.format(); // save format
 
-                        //char32_t code = score()->scoreFont()->symCode(id);
-                        char32_t code = id
-                                        == SymId::space ? static_cast<char32_t>(' ') : score()->engravingFonts()->fallbackFont()->symCode(id);
+                        const std::shared_ptr<IEngravingFont> scoreFont = score()->engravingFont();
+                        char32_t code = static_cast<char32_t>(' ');
+                        if (id != SymId::space) {
+                            code = scoreFont->isValid(id) ? scoreFont->symCode(id) : score()->engravingFonts()->fallbackFont()->symCode(id);
+                        }
                         cursor.format()->setFontFamily(u"ScoreText");
                         insert(&cursor, code, ldata);
                         cursor.setFormat(fmt); // restore format
@@ -1847,9 +1873,9 @@ void TextBase::layoutFrame(LayoutData* ldata) const
         ldata->frame = ldata->bbox();
     }
 
-    if (square()) {
-        // make sure width >= height
-        if (ldata->frame.height() > ldata->frame.width()) {
+    if (rectangle()) {
+        // make sure width >= height, if only one row (basically: make square for single characters)
+        if (ldata->frame.height() > ldata->frame.width() && ldata->rows() == 1) {
             double w = ldata->frame.height() - ldata->frame.width();
             ldata->frame.adjust(-w * .5, 0.0, w * .5, 0.0);
         }
@@ -1868,15 +1894,6 @@ void TextBase::layoutFrame(LayoutData* ldata) const
     w = 0.5 * frameWidth().val() * _spatium;
     ldata->setBbox(ldata->frame.adjusted(-w, -w, w, w));
 }
-
-// bool TextBase::positionRelativeToNoteheadRest() const
-// {
-//     if (!parent()) {
-//         return false;
-//     }
-
-//     return true;
-// }
 
 //---------------------------------------------------------
 //   lineSpacing
@@ -2110,7 +2127,7 @@ String TextBase::genText(const LayoutData* ldata) const
             }
             if (format.fontFamily() == u"ScoreText") {
                 for (size_t i = 0; i < f.text.size(); ++i) {
-                    text += toSymbolXml(f.text.at(i));
+                    text += toSymbolXml(f.text.at(i), this);
                 }
             } else {
                 text += XmlWriter::xmlString(f.text);
@@ -2138,27 +2155,27 @@ void TextBase::genText()
 //   selectAll
 //---------------------------------------------------------
 
-void TextBase::selectAll(TextCursor* cursor)
+void TextBase::selectAll()
 {
     const LayoutData* ldata = this->ldata();
     if (!ldata || ldata->blocks.empty()) {
         return;
     }
 
-    cursor->setSelectColumn(0);
-    cursor->setSelectLine(0);
-    cursor->setRow(ldata->rows() - 1);
-    cursor->setColumn(cursor->curLine().columns());
+    cursor()->setSelectColumn(0);
+    cursor()->setSelectLine(0);
+    cursor()->setRow(ldata->rows() - 1);
+    cursor()->setColumn(cursor()->curLine().columns());
 }
 
-void TextBase::select(EditData& editData, SelectTextType type)
+void TextBase::select(SelectTextType type)
 {
     switch (type) {
     case SelectTextType::Word:
-        cursorFromEditData(editData)->selectWord();
+        cursor()->selectWord();
         break;
     case SelectTextType::All:
-        selectAll(cursorFromEditData(editData));
+        selectAll();
         break;
     }
 }
@@ -2169,8 +2186,8 @@ void TextBase::select(EditData& editData, SelectTextType type)
 
 RectF TextBase::pageRectangle() const
 {
-    if (explicitParent() && (explicitParent()->isHBox() || explicitParent()->isVBox() || explicitParent()->isTBox())) {
-        Box* box = toBox(explicitParent());
+    if (ownershipParent() && (ownershipParent()->isHBox() || ownershipParent()->isVBox() || ownershipParent()->isTBox())) {
+        Box* box = toBox(ownershipParent());
         RectF r = box->pageBoundingRect();
         double x = r.x() + box->leftMargin() * DPMM;
         double y = r.y() + box->topMargin() * DPMM;
@@ -2182,8 +2199,8 @@ RectF TextBase::pageRectangle() const
 
         return RectF(x, y, w, h);
     }
-    if (explicitParent() && explicitParent()->isPage()) {
-        Page* box  = toPage(explicitParent());
+    if (ownershipParent() && ownershipParent()->isPage()) {
+        Page* box  = toPage(ownershipParent());
         RectF r = box->pageBoundingRect();
         double x = r.x() + box->lm();
         double y = r.y() + box->tm();
@@ -2200,9 +2217,7 @@ RectF TextBase::pageRectangle() const
 
 void TextBase::dragTo(EditData& ed)
 {
-    TextEditData* ted = static_cast<TextEditData*>(ed.getData(this).get());
-    TextCursor* cursor = ted->cursor();
-    cursor->set(ed.pos, TextCursor::MoveMode::KeepAnchor);
+    cursor()->set(ed.pos, TextCursor::MoveMode::KeepAnchor);
     score()->setUpdateAll();
     score()->update();
 }
@@ -2231,8 +2246,7 @@ std::vector<LineF> TextBase::dragAnchorLines() const
 bool TextBase::mousePress(EditData& ed)
 {
     bool shift = ed.modifiers & ShiftModifier;
-    TextEditData* ted = static_cast<TextEditData*>(ed.getData(this).get());
-    if (!ted->cursor()->set(ed.startMove, shift ? TextCursor::MoveMode::KeepAnchor : TextCursor::MoveMode::MoveAnchor)) {
+    if (!cursor()->set(ed.startMove, shift ? TextCursor::MoveMode::KeepAnchor : TextCursor::MoveMode::MoveAnchor)) {
         return false;
     }
 
@@ -2263,6 +2277,7 @@ void TextBase::setXmlText(const String& s)
 {
     m_text = s;
     m_textInvalid = false;
+    mutldata()->blocks.clear();
     mutldata()->layoutInvalid = true;
 }
 
@@ -2584,7 +2599,7 @@ bool TextBase::isPropertyLinkedToMaster(Pid id) const
 
 bool TextBase::isUnlinkedFromMaster() const
 {
-    EngravingItem* parent = parentItem();
+    EngravingItem* parent = ownershipParentItem();
     if (parent && parent->isUnlinkedFromMaster()) {
         return true;
     }
@@ -2754,7 +2769,7 @@ PropertyValue TextBase::propertyDefault(Pid id) const
     }
 
     if (composition()) {
-        PropertyValue v = explicitParent()->propertyDefault(id);
+        PropertyValue v = ownershipParent()->propertyDefault(id);
         if (v.isValid()) {
             return v;
         }
@@ -2817,41 +2832,19 @@ int TextBase::getPropertyFlagsIdx(Pid id) const
 //   offsetSid
 //---------------------------------------------------------
 
-Sid TextBase::offsetSid() const
+Sid TextBase::defaultPosSid() const
 {
-    TextStyleType defaultTid = propertyDefault(Pid::TEXT_STYLE).value<TextStyleType>();
-    if (textStyleType() != defaultTid) {
-        return Sid::NOSTYLE;
+    const OffsetSids offsets = textStyle(textStyleType())->offsetSids;
+    return placeAbove() ? offsets.above : offsets.below;
+}
+
+PointF TextBase::defaultPos() const
+{
+    if (parent()->isTextLineBaseSegment()) {
+        return PointF();
     }
-    bool above = placeAbove();
-    switch (textStyleType()) {
-    case TextStyleType::DYNAMICS:
-        return above ? Sid::dynamicsPosAbove : Sid::dynamicsPosBelow;
-    case TextStyleType::EXPRESSION:
-        return above ? Sid::expressionPosAbove : Sid::expressionPosBelow;
-    case TextStyleType::LYRICS_ODD:
-    case TextStyleType::LYRICS_EVEN:
-        return above ? Sid::lyricsPosAbove : Sid::lyricsPosBelow;
-    case TextStyleType::REHEARSAL_MARK:
-        return above ? Sid::rehearsalMarkPosAbove : Sid::rehearsalMarkPosBelow;
-    case TextStyleType::STAFF:
-        return above ? Sid::staffTextPosAbove : Sid::staffTextPosBelow;
-    case TextStyleType::STICKING:
-        return above ? Sid::stickingPosAbove : Sid::stickingPosBelow;
-    case TextStyleType::SYSTEM:
-        return above ? Sid::systemTextPosAbove : Sid::systemTextPosBelow;
-    case TextStyleType::TEMPO:
-        return above ? Sid::tempoPosAbove : Sid::tempoPosBelow;
-    case TextStyleType::MEASURE_NUMBER:
-        return above ? Sid::measureNumberPosAbove : Sid::measureNumberPosBelow;
-    case TextStyleType::MEASURE_NUMBER_ALTERNATE:
-        return above ? Sid::measureNumberAlternatePosAbove : Sid::measureNumberAlternatePosBelow;
-    case TextStyleType::MMREST_RANGE:
-        return above ? Sid::mmRestRangePosAbove : Sid::mmRestRangePosBelow;
-    default:
-        break;
-    }
-    return Sid::NOSTYLE;
+
+    return EngravingItem::defaultPos();
 }
 
 //---------------------------------------------------------
@@ -2969,12 +2962,6 @@ void TextBase::notifyAboutTextRemoved(int startPosition, int endPosition, const 
 
 Sid TextBase::getPropertyStyle(Pid id) const
 {
-    if (id == Pid::OFFSET) {
-        Sid sid = offsetSid();
-        if (sid != Sid::NOSTYLE) {
-            return sid;
-        }
-    }
     for (const StyledProperty& p : *m_elementStyle) {
         if (p.pid == id) {
             return p.sid;
@@ -3123,11 +3110,10 @@ void TextBase::endDrag(EditData& ed)
 void TextBase::editCut(EditData& ed)
 {
     TextEditData* ted = static_cast<TextEditData*>(ed.getData(this).get());
-    TextCursor* cursor = ted->cursor();
-    String s = cursor->selectedText(true);
+    String s = cursor()->selectedText(true);
 
     if (!s.isEmpty()) {
-        ted->selectedText = cursor->selectedText(true);
+        ted->selectedText = cursor()->selectedText(true);
         ed.curGrip = Grip::START;
         ed.key     = Key_Delete;
         ed.s       = String();
@@ -3145,9 +3131,8 @@ void TextBase::editCopy(EditData& ed)
     // store selection as rich and plain text
     //
     TextEditData* ted = static_cast<TextEditData*>(ed.getData(this).get());
-    TextCursor* cursor = ted->cursor();
-    ted->selectedText = cursor->selectedText(true);
-    ted->selectedPlainText = cursor->selectedText(false);
+    ted->selectedText = cursor()->selectedText(true);
+    ted->selectedPlainText = cursor()->selectedText(false);
 }
 
 bool TextBase::nudge(const EditData& ed)
@@ -3173,17 +3158,6 @@ bool TextBase::nudge(const EditData& ed)
     }
     undoChangeProperty(Pid::OFFSET, offset() + addOffset, PropertyFlags::UNSTYLED);
     return true;
-}
-
-//---------------------------------------------------------
-//   cursor
-//---------------------------------------------------------
-
-TextCursor* TextBase::cursorFromEditData(const EditData& ed)
-{
-    TextEditData* ted = static_cast<TextEditData*>(ed.getData(this).get());
-    assert(ted);
-    return ted->cursor();
 }
 
 //---------------------------------------------------------
@@ -3420,6 +3394,15 @@ void TextBase::undoChangeProperty(Pid id, const PropertyValue& v, PropertyFlags 
             break;
         }
     }
+
+    for (EngravingItem* originItem : originItems()) {
+        // This is a shared item: propagate to all origin items
+        score()->undo(new ChangeTextProperties(toTextBase(originItem)->cursor(), id, v, ps));
+    }
+    if (EngravingItem* sharedEl = sharedItem(); sharedEl && sharedEl->originItems().front() == this) {
+        // This is the first origin item of the shared item: propagate to shared item
+        score()->undo(new ChangeTextProperties(toTextBase(sharedEl)->cursor(), id, v, ps));
+    }
 }
 
 bool mu::engraving::TextBase::hasSymbolScale() const
@@ -3433,5 +3416,18 @@ bool mu::engraving::TextBase::hasSymbolScale() const
                           || (parent() && parent()->isPedalSegment());
 
     return hasSymbolScale;
+}
+
+double TextBase::spatiumScaling() const
+{
+    double spatiumScaling;
+
+    if (isInstrumentName()) {
+        spatiumScaling = toInstrumentName(this)->largestStaffSpatium() / defaultSpatium();
+    } else {
+        spatiumScaling = spatium() / defaultSpatium();
+    }
+
+    return spatiumScaling;
 }
 }

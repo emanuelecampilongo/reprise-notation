@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<museScore version="4.70">
+<museScore version="5.00">
   <Score>
     <eid>ktabKqrM6XD_aDToQuO8aSE</eid>
     <Division>480</Division>
@@ -70,16 +70,18 @@
         </section>
       </Order>
     <Part id="1">
+      <eid>2njztx2cS/P_2njztx2cS/P</eid>
       <Staff>
         <eid>A9Yf5a4dNHJ_A3U2babjyCI</eid>
         <StaffType group="pitched">
           <name>stdNormal</name>
           </StaffType>
         </Staff>
-      <trackName>Flute</trackName>
       <Instrument id="flute">
-        <longName>Flute</longName>
-        <shortName>Fl.</shortName>
+        <InstrumentLabel>
+          <longName>Flute</longName>
+          <shortName>Fl.</shortName>
+          </InstrumentLabel>
         <trackName>Flute</trackName>
         <minPitchP>59</minPitchP>
         <maxPitchP>98</maxPitchP>

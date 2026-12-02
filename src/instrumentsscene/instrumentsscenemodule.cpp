@@ -24,44 +24,62 @@
 
 #include "modularity/ioc.h"
 
-#include "internal/selectinstrumentscenario.h"
-#include "internal/instrumentsuiactions.h"
-#include "internal/instrumentsactionscontroller.h"
+#include "rcommand/icommandsregister.h"
+#include "rcommand/icommandsstate.h"
+#include "interactive/iinteractiveuriregister.h"
 
-#include "ui/iinteractiveuriregister.h"
-#include "ui/iuiactionsregister.h"
+#include "internal/selectinstrumentscenario.h"
+#include "internal/instrumentsactionscontroller.h"
+#include "internal/instrumentscommandsregister.h"
+#include "internal/instrumentscommandsstate.h"
 
 using namespace mu::instrumentsscene;
 using namespace muse;
 using namespace muse::modularity;
-using namespace muse::ui;
+
+static const std::string mname("instrumentsscene");
 
 std::string InstrumentsSceneModule::moduleName() const
 {
-    return "instrumentsscene";
-}
-
-void InstrumentsSceneModule::registerExports()
-{
-    m_actionsController = std::make_shared<InstrumentsActionsController>(iocContext());
-
-    ioc()->registerExport<notation::ISelectInstrumentsScenario>(moduleName(), new SelectInstrumentsScenario(iocContext()));
+    return mname;
 }
 
 void InstrumentsSceneModule::resolveImports()
 {
-    auto ar = ioc()->resolve<IUiActionsRegister>(moduleName());
-    if (ar) {
-        ar->reg(std::make_shared<InstrumentsUiActions>(iocContext()));
-    }
-
-    auto ir = ioc()->resolve<IInteractiveUriRegister>(moduleName());
+    auto ir = globalIoc()->resolve<interactive::IInteractiveUriRegister>(mname);
     if (ir) {
         ir->registerQmlUri(Uri("musescore://instruments/select"), "MuseScore.InstrumentsScene", "InstrumentsDialog");
     }
+
+    auto cr = globalIoc()->resolve<muse::rcommand::ICommandsRegister>(mname);
+    if (cr) {
+        cr->reg(std::make_shared<InstrumentsCommandsRegister>());
+    }
 }
 
-void InstrumentsSceneModule::onInit(const IApplication::RunMode&)
+IContextSetup* InstrumentsSceneModule::newContext(const muse::modularity::ContextPtr& ctx) const
+{
+    return new InstrumentsSceneContext(ctx);
+}
+
+// Context
+
+void InstrumentsSceneContext::registerExports()
+{
+    m_actionsController = std::make_shared<InstrumentsActionsController>(iocContext());
+
+    ioc()->registerExport<notation::ISelectInstrumentsScenario>(mname, new SelectInstrumentsScenario(iocContext()));
+}
+
+void InstrumentsSceneContext::resolveImports()
+{
+    auto cs = ioc()->resolve<muse::rcommand::ICommandsState>(mname);
+    if (cs) {
+        cs->reg(std::make_shared<InstrumentsCommandsState>(iocContext()));
+    }
+}
+
+void InstrumentsSceneContext::onInit(const IApplication::RunMode&)
 {
     m_actionsController->init();
 }

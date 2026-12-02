@@ -20,20 +20,19 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef MU_BRAILLE_NOTATIONBRAILLE_H
-#define MU_BRAILLE_NOTATIONBRAILLE_H
+#pragma once
 
 #include "accessibility/iaccessibilitycontroller.h"
 #include "async/asyncable.h"
 #include "async/notification.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 #include "global/iglobalconfiguration.h"
 #include "ibrailleconfiguration.h"
 #include "inotationbraille.h"
 #include "modularity/ioc.h"
-#include "notation/notationtypes.h"
+#include "notation/types/noteinputtypes.h"
 #include "playback/iplaybackcontroller.h"
-#include "actions/iactionsdispatcher.h"
+#include "rcommand/icommanddispatcher.h"
 
 #include "braille.h"
 #include "brailleinput.h"
@@ -41,15 +40,16 @@
 namespace mu::engraving {
 class Score;
 class Selection;
+class TDuration;
 
 class NotationBraille : public mu::braille::INotationBraille, public muse::Contextable, public muse::async::Asyncable
 {
     muse::GlobalInject<braille::IBrailleConfiguration> brailleConfiguration;
     muse::GlobalInject<muse::IGlobalConfiguration> globalConfiguration;
     muse::ContextInject<muse::accessibility::IAccessibilityController> accessibilityController = { this };
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
     muse::ContextInject<playback::IPlaybackController> playbackController = { this };
-    muse::ContextInject<muse::actions::IActionsDispatcher> dispatcher = { this };
+    muse::ContextInject<muse::rcommand::ICommandDispatcher> commandDispatcher = { this };
 
 public:
     NotationBraille(const muse::modularity::ContextPtr& iocCtx)
@@ -69,8 +69,8 @@ public:
     bool incDuration();
     bool decDuration();
     bool setArticulation();
-    void setInputNoteDuration(notation::Duration d);
-    void setTupletDuration(int tuplet, notation::Duration d);
+    void setInputNoteDuration(engraving::TDuration d);
+    void setTupletDuration(int tuplet, engraving::TDuration d);
 
     muse::ValCh<std::string> brailleInfo() const override;
     muse::ValCh<int> cursorPosition() const override;
@@ -138,5 +138,3 @@ private:
     muse::async::Notification m_selectionChanged;
 };
 }
-
-#endif // MU_BRAILLE_NOTATIONBRAILLE_H

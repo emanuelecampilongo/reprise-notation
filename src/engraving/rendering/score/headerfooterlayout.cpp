@@ -41,9 +41,9 @@ void HeaderFooterLayout::layoutHeaderFooter(LayoutContext& ctx, Page* page)
         return;
     }
 
-    const page_idx_t n = page->pageNumber() + 1 + page->score()->pageNumberOffset();
+    const int n = page->getDisplayPageNumber();
 
-    if (ctx.conf().styleB(Sid::showHeader) && (page->pageNumber() || ctx.conf().styleB(Sid::headerFirstPage))) {
+    if (mustShowHeadersForPage(ctx, page)) {
         const bool odd = (n & 1) || !ctx.conf().styleB(Sid::headerOddEven);
         createUpdateHeaderText(ctx, page, 0, ctx.conf().styleSt(odd ? Sid::oddHeaderL : Sid::evenHeaderL));
         createUpdateHeaderText(ctx, page, 1, ctx.conf().styleSt(odd ? Sid::oddHeaderC : Sid::evenHeaderC));
@@ -54,7 +54,7 @@ void HeaderFooterLayout::layoutHeaderFooter(LayoutContext& ctx, Page* page)
         }
     }
 
-    if (ctx.conf().styleB(Sid::showFooter) && (page->pageNumber() || ctx.conf().styleB(Sid::footerFirstPage))) {
+    if (mustShowFootersForPage(ctx, page)) {
         const bool odd = (n & 1) || !ctx.conf().styleB(Sid::footerOddEven);
         createUpdateFooterText(ctx, page, 0, ctx.conf().styleSt(odd ? Sid::oddFooterL : Sid::evenFooterL));
         createUpdateFooterText(ctx, page, 1, ctx.conf().styleSt(odd ? Sid::oddFooterC : Sid::evenFooterC));
@@ -76,7 +76,6 @@ void HeaderFooterLayout::createUpdateHeaderText(LayoutContext& ctx, Page* page, 
     Text* text = page->headerText(area);
     if (!text) {
         text = Factory::createText(page, TextStyleType::HEADER);
-        text->setParent(page);
         text->setFlag(ElementFlag::MOVABLE, false);
         text->setFlag(ElementFlag::GENERATED, true); // set to disable editing
         text->setLayoutToParentWidth(true);
@@ -115,7 +114,6 @@ void HeaderFooterLayout::createUpdateFooterText(LayoutContext& ctx, Page* page, 
     Text* text = page->footerText(area);
     if (!text) {
         text = Factory::createText(page, TextStyleType::FOOTER);
-        text->setParent(page);
         text->setFlag(ElementFlag::MOVABLE, false);
         text->setFlag(ElementFlag::GENERATED, true); // set to disable editing
         text->setLayoutToParentWidth(true);
@@ -261,8 +259,8 @@ TextBlock HeaderFooterLayout::replaceTextMacros(LayoutContext& ctx, const Page* 
             if (c == '$' && (i < (n - 1))) {
                 Char nc = s.at(i + 1);
                 switch (nc.toAscii()) {
-                case 'p': // not on first page 1
-                    if (!page->pageNumber()) {
+                case 'p': // not on first page of the project nor page number 1
+                    if (!page->pageNumber() || page->getDisplayPageNumber() <= 1) {
                         break;
                     }
                     [[fallthrough]];
@@ -274,7 +272,7 @@ TextBlock HeaderFooterLayout::replaceTextMacros(LayoutContext& ctx, const Page* 
                     [[fallthrough]];
                 case 'P': // on all pages
                 {
-                    const int no = static_cast<int>(page->pageNumber()) + 1 + page->score()->pageNumberOffset();
+                    const int no = page->getDisplayPageNumber();
                     if (no > 0) {
                         const String pageNumberString = String::number(no);
                         const CharFormat pageNumberFormat = formatForMacro(ctx, String('$' + nc));
@@ -352,21 +350,22 @@ TextBlock HeaderFooterLayout::replaceTextMacros(LayoutContext& ctx, const Page* 
                 break;
                 case 'v':
                     if (page->score()->dirty()) {
-                        newFragments.back().text += page->score()->appVersion();
+                        newFragments.back().text += application()->version().toString();
                     } else {
                         newFragments.back().text += page->score()->mscoreVersion();
                     }
                     break;
                 case 'r':
                     if (page->score()->dirty()) {
-                        static String revision; // FIXME
-                        newFragments.back().text += revision;
+                        newFragments.back().text += application()->revision();
                     } else {
                         int rev = page->score()->mscoreRevision();
-                        if (rev > 99999) { // MuseScore 1.3 is decimal 5702, 2.0 and later uses a 7-digit hex SHA
-                            newFragments.back().text += String::number(rev, 16);
-                        } else {
+                        if (rev > 0 && rev <= 5709) { // MuseScore 1.x and earlier used decimal numbers, referring to a commit on SourceForge.net, the largest being 5709
                             newFragments.back().text += String::number(rev, 10);
+                        } else if (rev > 0xffffff) { // MuseScore 2.0 and later use a >= 7-digit hex SHA, referring to a commit on GitHub.com
+                            newFragments.back().text += String::number(rev, 16);
+                        } else { // unknown, like in a self-built development version, or in a very old version of MuseScore before the revision number was tracked
+                            newFragments.back().text += String::number(rev, 10); // or "" or "Unknown"?
                         }
                     }
                     break;
@@ -449,7 +448,7 @@ double HeaderFooterLayout::headerExtension(const LayoutContext& ctx, const Page*
         return 0.0;
     }
 
-    if (ctx.conf().styleB(Sid::showHeader) && (page->pageNumber() || ctx.conf().styleB(Sid::headerFirstPage))) {
+    if (mustShowHeadersForPage(ctx, page)) {
         double maxHeight = 0.0;
         for (int area = 0; area < MAX_HEADERS; ++area) {
             if (Text* text = page->headerText(area)) {
@@ -473,7 +472,7 @@ double HeaderFooterLayout::footerExtension(const LayoutContext& ctx, const Page*
         return 0.0;
     }
 
-    if (ctx.conf().styleB(Sid::showFooter) && (page->pageNumber() || ctx.conf().styleB(Sid::footerFirstPage))) {
+    if (mustShowFootersForPage(ctx, page)) {
         double maxHeight = 0.0;
         for (int area = 0; area < MAX_FOOTERS; ++area) {
             if (Text* text = page->footerText(area)) {
@@ -524,4 +523,18 @@ bool HeaderFooterLayout::scoreHasTimestampHeadersFooters(const Score* score)
     }
 
     return false;
+}
+
+bool HeaderFooterLayout::mustShowHeadersForPage(const LayoutContext& ctx, const Page* page)
+{
+    return ctx.conf().styleB(Sid::showHeader)
+           && ((page->pageNumber() && page->getDisplayPageNumber() != 1)
+               || ctx.conf().styleB(Sid::headerFirstPage));
+}
+
+bool HeaderFooterLayout::mustShowFootersForPage(const LayoutContext& ctx, const Page* page)
+{
+    return ctx.conf().styleB(Sid::showFooter)
+           && ((page->pageNumber() && page->getDisplayPageNumber() != 1)
+               || ctx.conf().styleB(Sid::footerFirstPage));
 }

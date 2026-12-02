@@ -19,8 +19,13 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "mainwindowtitleprovider.h"
+
 #include "translation.h"
+
+#include "notation/inotation.h"
+#include "project/inotationproject.h"
 
 using namespace mu::appshell;
 
@@ -33,13 +38,13 @@ void MainWindowTitleProvider::load()
 {
     update();
 
-    context()->currentProjectChanged().onNotify(this, [this]() {
-        if (auto currentProject = context()->currentProject()) {
+    context()->projectChanged().onNotify(this, [this]() {
+        if (auto currentProject = context()->project()) {
             currentProject->displayNameChanged().onNotify(this, [this]() {
                 update();
             });
 
-            currentProject->needSave().notification.onNotify(this, [this]() {
+            currentProject->needSaveChanged().onNotify(this, [this]() {
                 update();
             });
         }
@@ -97,20 +102,19 @@ void MainWindowTitleProvider::setFileModified(bool fileModified)
 
 void MainWindowTitleProvider::update()
 {
-    project::INotationProjectPtr project = context()->currentProject();
+    project::INotationProjectPtr project = context()->project();
 
     if (!project) {
-        setTitle(QStringLiteral("Reprise Notation"));
+        setTitle(muse::qtrc("appshell", "MuseScore Studio"));
         setFilePath("");
         setFileModified(false);
         return;
     }
 
     notation::INotationPtr notation = context()->currentNotation();
-    setTitle(notation ? notation->projectNameAndPartName() + QStringLiteral(" - Reprise Notation")
-                      : QStringLiteral("Reprise Notation"));
+    setTitle(notation->projectNameAndPartName());
 
     setFilePath((project->isNewlyCreated() || project->isCloudProject())
                 ? "" : project->path().toQString());
-    setFileModified(project->needSave().val);
+    setFileModified(project->isNeedSave());
 }

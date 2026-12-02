@@ -64,7 +64,7 @@ static const PitchValues RELEASE_DOWN_CURVE = { PitchValue(0, 150),
 //   TremoloBar
 //---------------------------------------------------------
 
-TremoloBar::TremoloBar(EngravingItem* parent)
+TremoloBar::TremoloBar(DummyParentOr<Segment> parent)
     : EngravingItem(ElementType::TREMOLOBAR, parent, ElementFlag::MOVABLE | ElementFlag::ON_STAFF)
 {
     initElementStyle(&tremoloBarStyle);
@@ -107,7 +107,6 @@ bool TremoloBar::setProperty(Pid propertyId, const PropertyValue& v)
         break;
     case Pid::PLAY:
         setPlay(v.toBool());
-        score()->setPlaylistDirty();
         break;
     case Pid::TREMOLOBAR_TYPE:
         updatePointsByTremoloBarType(static_cast<TremoloBarType>(v.toInt()));
@@ -140,8 +139,8 @@ PropertyValue TremoloBar::propertyDefault(Pid pid) const
     default:
         for (const StyledProperty& p : *styledProperties()) {
             if (p.pid == pid) {
-                if (propertyType(pid) == P_TYPE::MILLIMETRE) {
-                    return style().styleMM(p.sid);
+                if (propertyType(pid) == P_TYPE::ABSOLUTE) {
+                    return style().styleAbsolute(p.sid);
                 }
                 return style().styleV(p.sid);
             }

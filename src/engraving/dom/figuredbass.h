@@ -143,7 +143,7 @@ public:
     bool startsWithParenthesis() const;
 
     // specific API
-    const FiguredBass* figuredBass() const { return (FiguredBass*)(explicitParent()); }
+    const FiguredBass* figuredBass() const { return (FiguredBass*)(ownershipParent()); }
     bool parse(String& text);
 
     // getters / setters
@@ -198,7 +198,7 @@ private:
 
     friend class FiguredBass;
 
-    FiguredBassItem(FiguredBass* parent = 0, int line = 0);
+    FiguredBassItem(FiguredBass* parent, int line = 0);
     FiguredBassItem(const FiguredBassItem&);
 
     // part parsing
@@ -252,9 +252,9 @@ public:
 
     static constexpr double FB_CONTLINE_HEIGHT            = 0.875;         // the % of font EM to raise the cont. line at
                                                                            // (0 = top of font; 1 = bottom of font)
-    static constexpr double FB_CONTLINE_LEFT_PADDING      = 0.1875;        // (3/16sp) the blank space at the left of a cont. line (in sp)
-    static constexpr double FB_CONTLINE_OVERLAP           = 0.125;         // (1/8sp)  the overlap of an extended cont. line (in sp)
-    static constexpr double FB_CONTLINE_THICKNESS         = 0.09375;       // (3/32sp) the thickness of a cont. line (in sp)
+    static constexpr Spatium FB_CONTLINE_LEFT_PADDING      = 0.1875_sp;        // (3/16sp) the blank space at the left of a cont. line (in sp)
+    static constexpr Spatium FB_CONTLINE_OVERLAP           = 0.125_sp;         // (1/8sp)  the overlap of an extended cont. line (in sp)
+    static constexpr Spatium FB_CONTLINE_THICKNESS         = 0.09375_sp;       // (3/32sp) the thickness of a cont. line (in sp)
 
     ~FiguredBass();
 
@@ -268,6 +268,7 @@ public:
 
     // standard re-implemented virtual functions
     FiguredBass* clone() const override { return new FiguredBass(*this); }
+    void setOwnershipParent(DummyParentOr<Segment> parent) { EngravingItem::setOwnershipParent(parent); }
 
     FiguredBassItem* createItem(int line) { return new FiguredBassItem(this, line); }
 
@@ -280,7 +281,7 @@ public:
 
     bool onNote() const { return m_onNote; }
     void setOnNote(bool val) { m_onNote = val; }
-    Segment* segment() const { return (Segment*)(explicitParent()); }
+    Segment* segment() const { return (Segment*)(ownershipParent()); }
     const Fraction& ticks() const { return m_ticks; }
     void setTicks(const Fraction& v) { m_ticks = v; }
 
@@ -321,7 +322,7 @@ public:
 private:
 
     friend class Factory;
-    FiguredBass(Segment* parent = 0);
+    FiguredBass(DummyParentOr<Segment> parent);
     FiguredBass(const FiguredBass&);
 
     Sid getPropertyStyle(Pid) const override;

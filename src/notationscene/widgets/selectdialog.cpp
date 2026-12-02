@@ -19,6 +19,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "selectdialog.h"
 
 /**
@@ -26,8 +27,15 @@
  Implementation of class Selection plus other selection related functions.
 */
 
+#include "engraving/dom/score.h"
 #include "engraving/dom/system.h"
+
+#include "notation/inotation.h"
+#include "notation/inotationelements.h"
+#include "notation/inotationinteraction.h"
+#include "notation/inotationselection.h" // IWYU pragma: keep
 #include "notation/notationtypes.h"
+
 #include "ui/view/widgetstatestore.h"
 
 using namespace mu::notation;
@@ -38,13 +46,16 @@ using namespace muse::ui;
 //---------------------------------------------------------
 
 SelectDialog::SelectDialog(QWidget* parent)
-    : QDialog(parent), muse::Contextable(muse::iocCtxForQWidget(this))
+    : muse::ui::WidgetDialog(parent)
 {
     setObjectName("SelectDialog");
     setupUi(this);
     setWindowFlags(this->windowFlags() & ~Qt::WindowContextHelpButtonHint);
+}
 
-    const INotationInteractionPtr interaction = globalContext()->currentNotation()->interaction();
+void SelectDialog::componentComplete()
+{
+    const INotationInteractionPtr interaction = projectSession()->currentNotation()->interaction();
     IF_ASSERT_FAILED(interaction) {
         return;
     }
@@ -144,7 +155,7 @@ mu::engraving::System* SelectDialog::elementSystem(const EngravingItem* element)
         if (_element->isSystem()) {
             return toSystem(_element);
         }
-        _element = _element->parentItem();
+        _element = _element->layoutParent();
     } while (element);
 
     return nullptr;
@@ -212,7 +223,7 @@ void SelectDialog::hideEvent(QHideEvent* event)
 
 std::shared_ptr<INotation> SelectDialog::currentNotation() const
 {
-    return globalContext()->currentNotation();
+    return projectSession()->currentNotation();
 }
 
 INotationInteractionPtr SelectDialog::currentNotationInteraction() const

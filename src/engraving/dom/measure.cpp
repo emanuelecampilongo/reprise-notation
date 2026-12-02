@@ -27,11 +27,18 @@
 
 #include "measure.h"
 
-#include "../editing/mscoreview.h"
+#include "../editing/editstaffbrackets.h"
+#include "../editing/editclef.h"
+#include "../editing/editkeysig.h"
 #include "../editing/editmeasures.h"
+#include "../editing/editmeasurerepeat.h"
 #include "../editing/editstaff.h"
+#include "../editing/editstavesharing.h"
 #include "../editing/editsystemlocks.h"
+#include "../editing/edittimesig.h"
 #include "../editing/inserttime.h"
+#include "../editing/navigation.h"
+#include "../editing/transaction/transaction.h"
 
 #include "accidental.h"
 #include "actionicon.h"
@@ -39,7 +46,7 @@
 #include "barline.h"
 #include "beam.h"
 #include "bracket.h"
-#include "bracketItem.h"
+#include "bracketitem.h"
 #include "chord.h"
 #include "clef.h"
 #include "durationelement.h"
@@ -47,7 +54,6 @@
 #include "hook.h"
 #include "key.h"
 #include "keysig.h"
-#include "layoutbreak.h"
 #include "linkedobjects.h"
 #include "marker.h"
 #include "masterscore.h"
@@ -172,7 +178,7 @@ void MStaff::setTrack(track_idx_t track)
 //   Measure
 //---------------------------------------------------------
 
-Measure::Measure(System* parent)
+Measure::Measure(Score* parent)
     : MeasureBase(ElementType::MEASURE, parent), m_timesig(4, 4)
 {
     setTicks(Fraction(4, 4));
@@ -185,12 +191,11 @@ Measure::Measure(System* parent)
         Staff* staff = score()->staff(staffIdx);
         ms->setLines(Factory::createStaffLines(this));
         ms->lines()->setTrack(staffIdx * VOICES);
-        ms->lines()->setParent(this);
         ms->lines()->setVisible(!staff->isLinesInvisible(tick()));
         m_mstaves.push_back(ms);
     }
-    setIrregular(false);
-    m_measureNumberMode                = MeasureNumberMode::AUTO;
+    setExcludeFromNumbering(false);
+    m_measureNumberMode     = MeasureNumberMode::AUTO;
     m_userStretch           = 1.0;
     m_breakMultiMeasureRest = false;
     m_mmRest                = nullptr;
@@ -207,9 +212,11 @@ Measure::Measure(const Measure& m)
 {
     m_segments    = m.m_segments.clone();
     m_timesig     = m.m_timesig;
-    m_len          = m.m_len;
+    m_len         = m.m_len;
     m_repeatCount = m.m_repeatCount;
-    m_measureNumberMode      = m.m_measureNumberMode;
+    m_measureNumber = m.m_measureNumber;
+    m_measureNumberOffset = m.m_measureNumberOffset;
+    m_measureNumberMode = m.m_measureNumberMode;
     m_userStretch = m.m_userStretch;
 
     m_mstaves.reserve(m.m_mstaves.size());
@@ -233,7 +240,6 @@ void Measure::createStaves(staff_idx_t staffIdx)
         Staff* staff = score()->staff(n);
         MStaff* s    = new MStaff;
         s->setLines(Factory::createStaffLines(this));
-        s->lines()->setParent(this);
         s->lines()->setTrack(n * VOICES);
         s->lines()->setVisible(!staff->isLinesInvisible(tick()));
         m_mstaves.push_back(s);
@@ -364,55 +370,40 @@ AccessibleItemPtr Measure::createAccessible()
 
 #endif
 
-void Measure::setParent(System* s)
-{
-    MeasureBase::setParent(s);
-}
-
-//---------------------------------------------------------
-//   AcEl
-//---------------------------------------------------------
-
-struct AcEl {
-    Note* note;
-    double x;
-};
-
 //---------------------------------------------------------
 //   findAccidental
 ///   return current accidental value at note position
 //---------------------------------------------------------
 
-AccidentalVal Measure::findAccidental(Note* note) const
+AccidentalVal Measure::findAccidental(const Note* note) const
 {
-    Chord* chord = note->chord();
-    Staff* vStaff = chord->score()->staff(chord->vStaffIdx());
+    const Chord* chord = note->chord();
+    const Staff* vStaff = chord->score()->staff(chord->vStaffIdx());
     AccidentalState tversatz;    // state of already set accidentals for this measure
     tversatz.init(vStaff->keySigEvent(tick()));
 
-    track_idx_t startTrack = vStaff->part()->startTrack();
+    const TrackRange trackRange = vStaff->part()->trackRange();
     track_idx_t mainTrack = chord->vStaffIdx() * VOICES;
-    track_idx_t endTrack = vStaff->part()->endTrack();
 
-    for (Segment* segment = first(); segment; segment = segment->next()) {
+    for (const Segment* segment = first(); segment; segment = segment->next()) {
         if (segment->isKeySigType()) {
-            KeySig* ks = toKeySig(segment->element(mainTrack));
+            const KeySig* ks = toKeySig(segment->element(mainTrack));
             if (!ks) {
                 continue;
             }
             tversatz.init(vStaff->keySigEvent(segment->tick()));
         } else if (segment->segmentType() == SegmentType::ChordRest) {
-            for (track_idx_t track = startTrack; track < endTrack; ++track) {
-                EngravingItem* e = segment->element(track);
+            for (track_idx_t track = trackRange.startTrack; track < trackRange.endTrack; ++track) {
+                const EngravingItem* e = segment->element(track);
                 if (!e || !e->isChord()) {
                     continue;
                 }
-                Chord* crd = toChord(e);
-                for (Chord* chord1 : crd->graceNotes()) {
+                const Chord* crd = toChord(e);
+                for (const Chord* chord1 : crd->graceNotes()) {
                     if (chord1->vStaffIdx() != chord->vStaffIdx()) {
                         continue;
                     }
-                    for (Note* note1 : chord1->notes()) {
+                    for (const Note* note1 : chord1->notes()) {
                         if (note1->tieBack() && !note1->accidental()) {
                             continue;
                         }
@@ -431,7 +422,7 @@ AccidentalVal Measure::findAccidental(Note* note) const
                 if (crd->vStaffIdx() != chord->vStaffIdx()) {
                     continue;
                 }
-                for (Note* note1 : crd->notes()) {
+                for (const Note* note1 : crd->notes()) {
                     if (note1->tieBack() && !note1->accidental()) {
                         continue;
                     }
@@ -449,7 +440,7 @@ AccidentalVal Measure::findAccidental(Note* note) const
             }
         }
     }
-    LOGD("Measure::findAccidental: note not found");
+    LOGD() << "Measure::findAccidental: note not found";
     return AccidentalVal::NATURAL;
 }
 
@@ -459,32 +450,31 @@ AccidentalVal Measure::findAccidental(Note* note) const
 ///   relative staff line.
 //---------------------------------------------------------
 
-AccidentalVal Measure::findAccidental(Segment* s, staff_idx_t staffIdx, int line, bool& error) const
+AccidentalVal Measure::findAccidental(const Segment* s, staff_idx_t staffIdx, int line, bool& error) const
 {
     AccidentalState tversatz;    // state of already set accidentals for this measure
-    Staff* staff = score()->staff(staffIdx);
+    const Staff* staff = score()->staff(staffIdx);
     tversatz.init(staff->keySigEvent(tick()));
 
     SegmentType st = SegmentType::ChordRest;
-    track_idx_t startTrack = staff->part()->startTrack();
-    track_idx_t endTrack = staff->part()->endTrack();
-    for (Segment* segment = first(st); segment; segment = segment->next(st)) {
+    const TrackRange trackRange = staff->part()->trackRange();
+    for (const Segment* segment = first(st); segment; segment = segment->next(st)) {
         if (segment == s && staff->isPitchedStaff(tick())) {
             ClefType clef = staff->clef(s->tick());
             int l = relStep(line, clef);
             return tversatz.accidentalVal(l, error);
         }
-        for (track_idx_t track = startTrack; track < endTrack; ++track) {
-            EngravingItem* e = segment->element(track);
+        for (track_idx_t track = trackRange.startTrack; track < trackRange.endTrack; ++track) {
+            const EngravingItem* e = segment->element(track);
             if (!e || !e->isChord()) {
                 continue;
             }
-            Chord* chord = toChord(e);
-            for (Chord* chord1 : chord->graceNotes()) {
+            const Chord* chord = toChord(e);
+            for (const Chord* chord1 : chord->graceNotes()) {
                 if (chord1->vStaffIdx() != staffIdx) {
                     continue;
                 }
-                for (Note* note : chord1->notes()) {
+                for (const Note* note : chord1->notes()) {
                     if (note->tieBack() && !note->accidental()) {
                         continue;
                     }
@@ -496,7 +486,7 @@ AccidentalVal Measure::findAccidental(Segment* s, staff_idx_t staffIdx, int line
             if (chord->vStaffIdx() != staffIdx) {
                 continue;
             }
-            for (Note* note : chord->notes()) {
+            for (const Note* note : chord->notes()) {
                 if (note->tieBack() && !note->accidental()) {
                     continue;
                 }
@@ -506,7 +496,7 @@ AccidentalVal Measure::findAccidental(Segment* s, staff_idx_t staffIdx, int line
             }
         }
     }
-    LOGD("segment not found");
+    LOGD() << "segment not found";
     return AccidentalVal::NATURAL;
 }
 
@@ -564,8 +554,8 @@ bool Measure::showMeasureNumberInAutoMode() const
         return false;
     }
 
-    // Measure numbers should not be shown on irregular measures.
-    if (irregular()) {
+    // Measure numbers should not be shown on measures excluded from numbering.
+    if (excludeFromNumbering()) {
         return false;
     }
 
@@ -574,16 +564,16 @@ bool Measure::showMeasureNumberInAutoMode() const
 
     // Measure numbers should not show on first measure unless specified with Sid::showMeasureNumberOne
     // except, when showing numbers on each measure, and first measure is after anacrusis - then show always
-    if (isFirstInSection() || (prevMeasure->irregular() && prevMeasure->isFirstInSection() && interval != 1)) {
+    if (isFirstInSection() || (prevMeasure->excludeFromNumbering() && prevMeasure->isFirstInSection() && interval != 1)) {
         return style().styleB(Sid::showMeasureNumberOne);
     }
 
     if (style().styleB(Sid::measureNumberSystem)) {
         // Show either if
         //   1) This is the first measure of the system OR
-        //   2) The previous measure in the system is the first, and is irregular.
-        return isFirstInSystem()
-               || (prevMeasure && prevMeasure->irregular() && prevMeasure->isFirstInSystem());
+        //   2) The previous measure in the system is the first, and is excluded from numbering.
+        return (system() && isFirstInSystem())
+               || (prevMeasure && prevMeasure->excludeFromNumbering() && prevMeasure->system() && prevMeasure->isFirstInSystem());
     } else {
         // In the case of an interval, we should show the measure number either if:
         //   1) We should show them every measure
@@ -594,7 +584,7 @@ bool Measure::showMeasureNumberInAutoMode() const
         //   2) (measureNumber + 1) % interval == 0 (or 1 if measure number one is numbered.)
         // If measure number 1 is numbered, and the interval is let's say 5, then we should number #1, 6, 11, 16, etc.
         // If measure number 1 is not numbered, with the same interval (5), then we should number #5, 10, 15, 20, etc.
-        return ((no() + 1) % interval) == (style().styleB(Sid::showMeasureNumberOne) ? 1 : 0);
+        return ((measureNumber() + 1) % interval) == (style().styleB(Sid::showMeasureNumberOne) ? 1 : 0);
     }
 }
 
@@ -807,8 +797,8 @@ Segment* Measure::getSegmentR(SegmentType st, const Fraction& t)
 
 void Measure::add(EngravingItem* e)
 {
-    if (e->explicitParent() != this) {
-        e->setParent(this);
+    if (e->ownershipParent() != this) {
+        e->setOwnershipParent(this);
     }
 
     ElementType type = e->type();
@@ -824,7 +814,7 @@ void Measure::add(EngravingItem* e)
         }
         while (s && s->rtick() == t) {
             if (!seg->isChordRestType() && (seg->segmentType() == s->segmentType())) {
-                if (seg->isType(SegmentType::BarLineType)) {
+                if (seg->isType(SegmentType::BarLineTypes)) {
                     // Barline segments are regenerated every layout
                     // We need to remove the regenerated segment when undoing to ensure the original element is added back to the score
                     m_segments.remove(s);
@@ -840,7 +830,7 @@ void Measure::add(EngravingItem* e)
             }
             s = s->next();
         }
-        seg->setParent(this);
+        seg->setOwnershipParent(this);
         m_segments.insert(seg, s);
         //
         // update measure flags
@@ -856,18 +846,12 @@ void Measure::add(EngravingItem* e)
 
     case ElementType::MEASURE_NUMBER:
         if (e->staffIdx() < m_mstaves.size()) {
-            if (e->isStyled(Pid::OFFSET)) {
-                e->setOffset(e->propertyDefault(Pid::OFFSET).value<PointF>());
-            }
             m_mstaves[e->staffIdx()]->setMeasureNumber(toMeasureNumber(e));
         }
         break;
 
     case ElementType::MMREST_RANGE:
         if (e->staffIdx() < m_mstaves.size()) {
-            if (e->isStyled(Pid::OFFSET)) {
-                e->setOffset(e->propertyDefault(Pid::OFFSET).value<PointF>());
-            }
             m_mstaves[e->staffIdx()]->setMMRangeText(toMMRestRange(e));
         }
         break;
@@ -951,7 +935,7 @@ void Measure::add(EngravingItem* e)
 
 void Measure::remove(EngravingItem* e)
 {
-    assert(e->explicitParent() == this);
+    assert(e->ownershipParent() == this);
     assert(e->score() == score());
 
     switch (e->type()) {
@@ -1098,15 +1082,13 @@ void Measure::moveTicks(const Fraction& diff)
     setTick(tick() + diff);
     for (Segment* segment = last(); segment; segment = segment->prev()) {
         if (segment->isChordRestType()) {
-            // Tuplet ticks are stored as absolute ticks, so they must be adjusted.
-            // But each tuplet must only be adjusted once.
+            // Tuplet ticks are stored as absolute ticks, so they must be adjusted,
+            // outer tuplets of nested ones too. But each tuplet must only be adjusted once.
             for (EngravingItem* e : segment->elist()) {
                 if (e) {
                     ChordRest* cr = toChordRest(e);
-                    Tuplet* tuplet = cr->tuplet();
-                    if (tuplet && tuplets.count(tuplet) == 0) {
+                    for (Tuplet* tuplet = cr->tuplet(); tuplet && tuplets.insert(tuplet).second; tuplet = tuplet->tuplet()) {
                         tuplet->setTick(tuplet->tick() + diff);
-                        tuplets.insert(tuplet);
                     }
                 }
             }
@@ -1227,7 +1209,6 @@ void Measure::cmdAddStaves(staff_idx_t sStaff, staff_idx_t eStaff, bool createRe
         MStaff* ms   = new MStaff;
         ms->setLines(Factory::createStaffLines(this));
         ms->lines()->setTrack(i * VOICES);
-        ms->lines()->setParent(this);
         ms->lines()->setVisible(!staff->isLinesInvisible(tick()));
         score()->undo(new InsertMStaff(this, ms, i));
     }
@@ -1273,7 +1254,7 @@ void Measure::cmdAddStaves(staff_idx_t sStaff, staff_idx_t eStaff, bool createRe
             }
             if (!ots) {
                 // no time signature found; use measure timesig to construct one
-                ots = Factory::createTimeSig(score()->dummy()->segment());
+                ots = Factory::createTimeSig(score()->dummy());
                 ots->setSig(timesig());
                 constructed = true;
             }
@@ -1281,7 +1262,7 @@ void Measure::cmdAddStaves(staff_idx_t sStaff, staff_idx_t eStaff, bool createRe
             if (ots && !ots->isLocal()) {
                 TimeSig* timesig = Factory::copyTimeSig(*ots);
                 timesig->setTrack(staffIdx * VOICES);
-                timesig->setParent(ts);
+                timesig->setOwnershipParent(ts);
                 timesig->setSig(ots->sig(), ots->timeSigType());
                 score()->undoAddElement(timesig);
                 if (constructed) {
@@ -1304,7 +1285,7 @@ void Measure::cmdAddStaves(staff_idx_t sStaff, staff_idx_t eStaff, bool createRe
                 BarLine* barline = Factory::copyBarLine(*obl);
                 barline->setSpanStaff(score()->staff(staffIdx)->barLineSpan());
                 barline->setTrack(staffIdx * VOICES);
-                barline->setParent(bs);
+                barline->setOwnershipParent(bs);
                 barline->setGenerated(false);
                 score()->undoAddElement(barline);
             }
@@ -1348,7 +1329,6 @@ void Measure::insertStaff(Staff* staff, staff_idx_t staffIdx)
 
     MStaff* ms = new MStaff;
     ms->setLines(Factory::createStaffLines(this));
-    ms->lines()->setParent(this);
     ms->lines()->setTrack(staffIdx * VOICES);
     ms->lines()->setVisible(!staff->isLinesInvisible(tick()));
     insertMStaff(ms, staffIdx);
@@ -1379,7 +1359,6 @@ RectF Measure::staffPageBoundingRect(staff_idx_t staffIdx) const
 
 bool Measure::acceptDrop(EditData& data) const
 {
-    MuseScoreView* viewer = data.view();
     const EngravingItem* e = data.dropElement;
 
     if (data.track == muse::nidx || !system()) {
@@ -1387,13 +1366,6 @@ bool Measure::acceptDrop(EditData& data) const
     }
 
     const staff_idx_t staffIdx = track2staff(data.track);
-    const SysStaff* sysStaff = system()->staff(staffIdx);
-    IF_ASSERT_FAILED(sysStaff) {
-        return false;
-    }
-
-    RectF staffRect = sysStaff->bbox().translated(system()->canvasPos());
-    staffRect.intersect(canvasBoundingRect());
 
     //! NOTE: Should match NotationInteraction::dragMeasureAnchorElement
     switch (e->type()) {
@@ -1413,25 +1385,11 @@ bool Measure::acceptDrop(EditData& data) const
     case ElementType::MEASURE_NUMBER:
     case ElementType::JUMP:
     case ElementType::MARKER:
-    case ElementType::LAYOUT_BREAK:
-        // Always drop to all staves
-        if (viewer) {
-            viewer->setDropRectangle(canvasBoundingRect());
-        }
-        return true;
-
     case ElementType::VOLTA:
     case ElementType::GRADUAL_TEMPO_CHANGE:
     case ElementType::KEYSIG:
     case ElementType::TIMESIG:
         // Drop to all staves or single staff depending on modifier
-        if (viewer) {
-            if (data.modifiers & ControlModifier) {
-                viewer->setDropRectangle(staffRect);
-            } else {
-                viewer->setDropRectangle(canvasBoundingRect());
-            }
-        }
         return true;
 
     case ElementType::BRACKET:
@@ -1444,18 +1402,10 @@ bool Measure::acceptDrop(EditData& data) const
     case ElementType::CLEF:
     case ElementType::STAFFTYPE_CHANGE:
         // Always drop to single staff
-        if (viewer) {
-            viewer->setDropRectangle(staffRect);
-        }
         return true;
 
-    case ElementType::STRING_TUNINGS: {
-        const bool canAdd = canAddStringTunings(staffIdx);
-        if (viewer && canAdd) {
-            viewer->setDropRectangle(staffRect);
-        }
-        return canAdd;
-    }
+    case ElementType::STRING_TUNINGS:
+        return canAddStringTunings(staffIdx);
 
     case ElementType::ACTION_ICON:
         switch (toActionIcon(e)->actionType()) {
@@ -1470,30 +1420,10 @@ bool Measure::acceptDrop(EditData& data) const
                     return false;
                 }
             }
-            if (viewer) {
-                viewer->setDropRectangle(canvasBoundingRect());
-            }
             return true;
         }
         case ActionIconType::STAFF_TYPE_CHANGE:
-            if (!canAddStaffTypeChange(staffIdx)) {
-                return false;
-            }
-            if (viewer) {
-                viewer->setDropRectangle(staffRect);
-            }
-            return true;
-        case ActionIconType::SYSTEM_LOCK:
-        {
-            LayoutMode layoutMode = score()->layoutMode();
-            if (layoutMode == LayoutMode::PAGE || layoutMode == LayoutMode::SYSTEM) {
-                if (viewer) {
-                    viewer->setDropRectangle(canvasBoundingRect().adjusted(-x(), 0.0, 0.0, 0.0));
-                }
-                return true;
-            }
-            return false;
-        }
+            return canAddStaffTypeChange(staffIdx);
         default:
             break;
         }
@@ -1502,7 +1432,7 @@ bool Measure::acceptDrop(EditData& data) const
     default:
         break;
     }
-    return false;
+    return MeasureBase::acceptDrop(data);
 }
 
 //---------------------------------------------------------
@@ -1512,7 +1442,7 @@ bool Measure::acceptDrop(EditData& data) const
 ///   element \a type and \a subtype.
 //---------------------------------------------------------
 
-EngravingItem* Measure::drop(EditData& data)
+EngravingItem* Measure::drop(Transaction& tx, EditData& data)
 {
     EngravingItem* e = data.dropElement;
     staff_idx_t staffIdx = track2staff(data.track);
@@ -1521,12 +1451,11 @@ EngravingItem* Measure::drop(EditData& data)
         return nullptr;
     }
     Staff* staff = score()->staff(staffIdx);
-    //bool fromPalette = (e->track() == -1);
 
     switch (e->type()) {
     case ElementType::MARKER:
     case ElementType::JUMP:
-        e->setParent(this);
+        e->setOwnershipParent(this);
         e->setTrack(0);
         score()->undoAddElement(e);
         return e;
@@ -1539,12 +1468,12 @@ EngravingItem* Measure::drop(EditData& data)
             return nullptr;
         }
         staffIdx = staff->idx();
-        Segment* parentSeg = first(Segment::CHORD_REST_OR_TIME_TICK_TYPE);
+        Segment* parentSeg = first(SegmentType::Duration);
         if (!parentSeg) {
             delete e;
             return nullptr;
         }
-        e->setParent(parentSeg);
+        e->setOwnershipParent(parentSeg);
         e->setTrack(staff2track(staffIdx));
         score()->undoAddElement(e);
         return e;
@@ -1557,30 +1486,30 @@ EngravingItem* Measure::drop(EditData& data)
 
     case ElementType::BRACKET:
     {
-        Bracket* b = toBracket(e);
+        Selection sel = score()->selection();
+        staff_idx_t firstStaff = sel.staffStart();
+        staff_idx_t lastStaff = sel.staffEnd() - 1;
         size_t level = 0;
-        staff_idx_t firstStaff = 0;
-        for (Staff* s : score()->staves()) {
-            for (const BracketItem* bi : s->brackets()) {
-                staff_idx_t lastStaff = firstStaff + bi->bracketSpan() - 1;
-                if (staffIdx >= firstStaff && staffIdx <= lastStaff) {
-                    ++level;
+        for (staff_idx_t idx = 0; idx < score()->nstaves(); ++idx) {
+            for (const BracketItem* bi : score()->brackets(idx)) {
+                if (bi->intersects(firstStaff, lastStaff)) {
+                    level = std::max(level, bi->column() + 1);
                 }
             }
-            firstStaff++;
         }
-        Selection sel = score()->selection();
+
+        Bracket* b = toBracket(e);
         if (sel.isRange()) {
-            score()->undoAddBracket(staff, level, b->bracketType(), sel.staffEnd() - sel.staffStart());
+            EditStaffBrackets::undoAddBracket(score(), staff, level, b->bracketType(), sel.staffEnd() - sel.staffStart());
         } else {
-            score()->undoAddBracket(staff, level, b->bracketType(), 1);
+            EditStaffBrackets::undoAddBracket(score(), staff, level, b->bracketType(), 1);
         }
         delete b;
     }
     break;
 
     case ElementType::CLEF:
-        score()->undoChangeClef(staff, this, toClef(e)->clefType());
+        EditClef::undoChangeClef(tx, score(), staff, this, toClef(e)->clefType());
         delete e;
         break;
 
@@ -1591,73 +1520,27 @@ EngravingItem* Measure::drop(EditData& data)
 
         if (data.modifiers & ControlModifier) {
             // apply only to this stave
-            score()->undoChangeKeySig(staff, tick(), k);
+            EditKeySig::undoChangeKeySig(tx, score(), staff, tick(), k);
         } else {
             // apply to all staves:
             for (Staff* s : score()->staves()) {
-                score()->undoChangeKeySig(s, tick(), k);
+                EditKeySig::undoChangeKeySig(tx, score(), s, tick(), k);
             }
         }
 
         break;
     }
 
-    case ElementType::TIMESIG:
-        score()->cmdAddTimeSig(this, staffIdx, toTimeSig(e), data.modifiers & ControlModifier);
+    case ElementType::TIMESIG: {
+        EditTimeSig::addTimeSig(tx, score(), this, staffIdx, toTimeSig(e), data.modifiers & ControlModifier);
         break;
-
-    case ElementType::LAYOUT_BREAK: {
-        LayoutBreak* b = toLayoutBreak(e);
-        Measure* measure = isMMRest() ? mmRestLast() : this;
-        switch (b->layoutBreakType()) {
-        case  LayoutBreakType::PAGE:
-            if (measure->pageBreak()) {
-                delete b;
-                b = 0;
-            } else {
-                measure->setLineBreak(false);
-            }
-            break;
-        case  LayoutBreakType::LINE:
-            if (measure->lineBreak()) {
-                delete b;
-                b = 0;
-            } else {
-                measure->setPageBreak(false);
-            }
-            break;
-        case  LayoutBreakType::SECTION:
-            if (measure->sectionBreak()) {
-                delete b;
-                b = 0;
-            } else {
-                measure->setLineBreak(false);
-            }
-            break;
-        case LayoutBreakType::NOBREAK:
-            if (measure->noBreak()) {
-                delete b;
-                b = 0;
-            } else {
-                measure->setLineBreak(false);
-                measure->setPageBreak(false);
-            }
-            break;
-        }
-        if (b) {
-            b->setTrack(0);
-            b->setParent(measure);
-            score()->undoAddElement(b);
-        }
-        measure->cleanupLayoutBreaks(true);
-        return b;
     }
 
     case ElementType::SPACER:
     {
         Spacer* spacer = toSpacer(e);
         spacer->setTrack(trackZeroVoice(data.track));
-        spacer->setParent(this);
+        spacer->setOwnershipParent(this);
         if (spacer->spacerType() == SpacerType::FIXED) {
             double gap = spatium() * 10;
             System* s = system();
@@ -1688,7 +1571,7 @@ EngravingItem* Measure::drop(EditData& data)
                 double y2 = s->staffYpage(nextVisStaffIdx);
                 gap = y2 - y1 - score()->staff(staffIdx)->staffHeight();
             }
-            spacer->setGap(Spatium::fromMM(gap, spatium()));
+            spacer->setGap(Spatium::fromAbsolute(gap, spatium()));
         }
         score()->undoAddElement(spacer);
         triggerLayout();
@@ -1710,7 +1593,7 @@ EngravingItem* Measure::drop(EditData& data)
             Segment* seg = undoGetSegmentR(SegmentType::EndBarLine, ticks());
             BarLine* cbl = toBarLine(seg->element(trackZeroVoice(data.track)));
             if (cbl) {
-                return cbl->drop(data);
+                return cbl->drop(tx, data);
             }
         } else if (bl->barLineType() == BarLineType::START_REPEAT) {
             Measure* m2 = isMMRest() ? mmRestFirst() : this;
@@ -1766,13 +1649,12 @@ EngravingItem* Measure::drop(EditData& data)
                 BarLine* staffBarLine = toBarLine(seg->element(stIdx * VOICES));
                 if (!staffBarLine) {
                     staffBarLine = Factory::createBarLine(seg);
-                    staffBarLine->setParent(seg);
                     staffBarLine->setTrack(stIdx * VOICES);
                     undoAddElement(staffBarLine);
                 }
             }
             // drop to barline
-            return seg->element(trackZeroVoice(data.track))->drop(data);
+            return seg->element(trackZeroVoice(data.track))->drop(tx, data);
         }
         break;
     }
@@ -1781,7 +1663,7 @@ EngravingItem* Measure::drop(EditData& data)
     {
         int numMeasures = toMeasureRepeat(e)->numMeasures();
         delete e;
-        score()->cmdAddMeasureRepeat(this, numMeasures, staffIdx);
+        EditMeasureRepeat::addMeasureRepeat(tx, score(), this, numMeasures, staffIdx);
         break;
     }
     case ElementType::ACTION_ICON:
@@ -1806,22 +1688,18 @@ EngravingItem* Measure::drop(EditData& data)
                 return nullptr;
             }
             EngravingItem* stc = Factory::createStaffTypeChange(this);
-            stc->setParent(this);
             stc->setTrack(trackZeroVoice(data.track));
             score()->undoAddElement(stc);
             break;
         }
-        case ActionIconType::SYSTEM_LOCK:
-            EditSystemLocks::makeIntoSystem(score(), system()->first(), this);
-            break;
         default:
-            break;
+            return MeasureBase::drop(tx, data);
         }
         break;
 
     case ElementType::STAFFTYPE_CHANGE:
     {
-        e->setParent(this);
+        e->setOwnershipParent(this);
         e->setTrack(trackZeroVoice(data.track));
         score()->undoAddElement(e);
     }
@@ -1831,23 +1709,13 @@ EngravingItem* Measure::drop(EditData& data)
     case ElementType::TBOX:
     case ElementType::FBOX:
     case ElementType::HBOX:
-    {
-        MeasureBase* newBox = toMeasureBase(e);
-        Measure* m = isMMRest() ? mmRestFirst() : this;
-        newBox->setTick(m->tick());
-        newBox->setNext(m);
-        newBox->setPrev(m->prev());
-        score()->undo(new InsertMeasures(newBox, newBox));
-        return newBox;
-    }
-    break;
+        return score()->insertBox(toMeasureBase(e), this);
 
     default:
-        LOGD("Measure: cannot drop %s here", e->typeName());
-        delete e;
-        break;
+        return MeasureBase::drop(tx, data);
     }
-    return 0;
+
+    return nullptr;
 }
 
 //---------------------------------------------------------
@@ -1870,13 +1738,17 @@ void Measure::adjustToLen(Fraction nf, bool appendRestsIfNecessary)
     score()->undoInsertTime(startTick, diff);
 
     for (Score* s : score()->scoreList()) {
+        if (diff < Fraction(0, 1)) {
+            EditStaveSharing::removeStaveSharingStatesOnRemoveTime(s->transactionManager()->currentOrDummyTransaction(), s, startTick,
+                                                                   startTick - diff);
+        }
         s->undo(new InsertTime(s, startTick, diff));
         Measure* m = s->tick2measure(tick());
         s->undo(new ChangeMeasureLen(m, nf));
         if (nl > ol) {
             // move EndBarLine, TimeSigAnnounce, KeySigAnnounce
             for (Segment* seg = m->first(); seg; seg = seg->next()) {
-                if (seg->segmentType() & (SegmentType::EndBarLine | SegmentType::CourtesyTimeSigType | SegmentType::CourtesyKeySigType)) {
+                if (seg->segmentType() & (SegmentType::EndBarLine | SegmentType::CourtesyTimeSigTypes | SegmentType::CourtesyKeySigTypes)) {
                     seg->setRtick(nl);
                 }
             }
@@ -1933,7 +1805,7 @@ void Measure::adjustToLen(Fraction nf, bool appendRestsIfNecessary)
                 // add rests for any other duration list value
                 Fraction tickOffset = tick() + rest->actualTicks();
                 for (unsigned i = 1; i < durList.size(); i++) {
-                    Rest* newRest = Factory::createRest(s->dummy()->segment());
+                    Rest* newRest = Factory::createRest(s->dummy());
                     TDuration dur = durList.at(i);
                     newRest->setDurationType(dur);
                     newRest->setTicks(dur.isMeasure() ? ticks() : dur.fraction());
@@ -2102,7 +1974,7 @@ bool Measure::isAnacrusis() const
 {
     const MeasureBase* pm = prev();
 
-    if (irregular() || !pm || pm->isBox() || pm->lineBreak() || pm->pageBreak() || pm->sectionBreak()) {
+    if (excludeFromNumbering() || !pm || pm->isBox() || pm->lineBreak() || pm->pageBreak() || pm->sectionBreak()) {
         if (timesig() - ticks() > Fraction(0, 1)) {
             return true;
         }
@@ -2278,6 +2150,7 @@ void Measure::createVoice(int track)
 void Measure::sortStaves(std::vector<staff_idx_t>& dst)
 {
     std::vector<MStaff*> ms;
+    ms.reserve(dst.size());
     for (staff_idx_t idx : dst) {
         ms.push_back(m_mstaves[idx]);
     }
@@ -2301,41 +2174,6 @@ void Measure::sortStaves(std::vector<staff_idx_t>& dst)
     }
 
     score()->undoUpdatePlayCountText(this);
-}
-
-//---------------------------------------------------------
-//   exchangeVoice
-//---------------------------------------------------------
-
-void Measure::exchangeVoice(track_idx_t strack, track_idx_t dtrack, staff_idx_t staffIdx)
-{
-    for (Segment* s = first(SegmentType::ChordRest); s; s = s->next(SegmentType::ChordRest)) {
-        s->swapElements(strack, dtrack);
-    }
-
-    auto spanners = score()->spannerMap().findOverlapping(tick().ticks(), endTick().ticks() - 1);
-    Fraction start = tick();
-    Fraction end = start + ticks();
-    for (auto i = spanners.begin(); i < spanners.end(); i++) {
-        Spanner* sp = i->value;
-        Fraction spStart = sp->tick();
-        Fraction spEnd = spStart + sp->ticks();
-        LOGD("Start %d End %d Diff %d \n Measure Start %d End %d", spStart.ticks(), spEnd.ticks(), (spEnd - spStart).ticks(),
-             start.ticks(), end.ticks());
-        if (sp->isSlur() && (spStart >= start || spEnd < end)) {
-            if (sp->track() == strack && spStart >= start) {
-                sp->setTrack(dtrack);
-            } else if (sp->track() == dtrack && spStart >= start) {
-                sp->setTrack(strack);
-            }
-            if (sp->track2() == strack && spEnd < end) {
-                sp->setTrack2(dtrack);
-            } else if (sp->track2() == dtrack && spEnd < end) {
-                sp->setTrack2(strack);
-            }
-        }
-    }
-    checkMultiVoices(staffIdx);     // probably true, but check for invisible notes & rests
 }
 
 //---------------------------------------------------------
@@ -2584,7 +2422,7 @@ bool Measure::isFullMeasureRest() const
 
 bool Measure::empty() const
 {
-    if (irregular()) {
+    if (excludeFromNumbering()) {
         return false;
     }
     int n = 0;
@@ -2634,17 +2472,17 @@ bool Measure::isOnlyRests(track_idx_t track) const
 }
 
 //---------------------------------------------------------
-//   isOnlyDeletedRests
+//   isOnlyGapRests
 //---------------------------------------------------------
 
-bool Measure::isOnlyDeletedRests(track_idx_t track) const
+bool Measure::isOnlyGapRests(track_idx_t track) const
 {
     static const SegmentType st { SegmentType::ChordRest };
     for (const Segment* s = first(st); s; s = s->next(st)) {
         if (s->segmentType() != st || !s->element(track)) {
             continue;
         }
-        if (s->element(track)->isRest() ? !toRest(s->element(track))->isGap() : !s->element(track)->isRest()) {
+        if (!s->element(track)->isRest() || !toRest(s->element(track))->isGap()) {
             return false;
         }
     }
@@ -2666,16 +2504,16 @@ Fraction Measure::stretchedLen(const Staff* staff) const
 
 Measure* Measure::cloneMeasure(Score* sc, const Fraction& tick, TieMap* tieMap)
 {
-    Measure* m      = new Measure(sc->dummy()->system());
+    Measure* m      = new Measure(sc);
     m->m_timesig    = m_timesig;
     m->m_len         = m_len;
     m->m_repeatCount = m_repeatCount;
 
     assert(sc->staves().size() >= m_mstaves.size());   // destination score we're cloning into must have at least as many staves as measure being cloned
 
-    m->setNo(no());
-    m->setNoOffset(noOffset());
-    m->setIrregular(irregular());
+    m->setMeasureNumber(measureNumber());
+    m->setMeasureNumberOffset(measureNumberOffset());
+    m->setExcludeFromNumbering(excludeFromNumbering());
     m->m_userStretch           = m_userStretch;
     m->m_breakMultiMeasureRest = m_breakMultiMeasureRest;
     m->m_playbackCount         = m_playbackCount;
@@ -2726,7 +2564,7 @@ Measure* Measure::cloneMeasure(Score* sc, const Fraction& tick, TieMap* tieMap)
                         nt->clear();
                         nt->setTrack(track);
                         nt->setScore(sc);
-                        nt->setParent(m);
+                        nt->setOwnershipParent(m);
                         nt->setTick(m->tick() + ot->rtick());
                         tupletMap.add(ot, nt);
                     }
@@ -2886,6 +2724,10 @@ PropertyValue Measure::getProperty(Pid propertyId) const
         return PropertyValue::fromValue(m_timesig);
     case Pid::TIMESIG_ACTUAL:
         return PropertyValue::fromValue(m_len);
+    case Pid::EXCLUDE_FROM_NUMBERING:
+        return excludeFromNumbering();
+    case Pid::MEASURE_NUMBER_OFFSET:
+        return measureNumberOffset();
     case Pid::MEASURE_NUMBER_MODE:
         return int(measureNumberMode());
     case Pid::BREAK_MMR:
@@ -2894,6 +2736,12 @@ PropertyValue Measure::getProperty(Pid propertyId) const
         return repeatCount();
     case Pid::USER_STRETCH:
         return userStretch();
+    case Pid::REPEAT_END:
+        return repeatEnd();
+    case Pid::REPEAT_START:
+        return repeatStart();
+    case Pid::REPEAT_JUMP:
+        return repeatJump();
     default:
         return MeasureBase::getProperty(propertyId);
     }
@@ -2912,6 +2760,14 @@ bool Measure::setProperty(Pid propertyId, const PropertyValue& value)
     case Pid::TIMESIG_ACTUAL:
         m_len = value.value<Fraction>();
         break;
+    case Pid::EXCLUDE_FROM_NUMBERING:
+        setExcludeFromNumbering(value.toBool());
+        triggerLayoutAll();
+        return true;
+    case Pid::MEASURE_NUMBER_OFFSET:
+        setMeasureNumberOffset(value.toInt());
+        triggerLayoutAll();
+        return true;
     case Pid::MEASURE_NUMBER_MODE:
         setMeasureNumberMode(MeasureNumberMode(value.toInt()));
         break;
@@ -2924,6 +2780,18 @@ bool Measure::setProperty(Pid propertyId, const PropertyValue& value)
         break;
     case Pid::USER_STRETCH:
         setUserStretch(value.toDouble());
+        break;
+    case Pid::REPEAT_END:
+        setRepeatEnd(value.toBool());
+        score()->invalidateRepeatList();
+        break;
+    case Pid::REPEAT_START:
+        setRepeatStart(value.toBool());
+        score()->invalidateRepeatList();
+        break;
+    case Pid::REPEAT_JUMP:
+        setRepeatJump(value.toBool());
+        score()->invalidateRepeatList();
         break;
     default:
         return MeasureBase::setProperty(propertyId, value);
@@ -2942,6 +2810,10 @@ PropertyValue Measure::propertyDefault(Pid propertyId) const
     case Pid::TIMESIG_NOMINAL:
     case Pid::TIMESIG_ACTUAL:
         return PropertyValue();
+    case Pid::EXCLUDE_FROM_NUMBERING:
+        return false;
+    case Pid::MEASURE_NUMBER_OFFSET:
+        return 0;
     case Pid::MEASURE_NUMBER_MODE:
         return int(MeasureNumberMode::AUTO);
     case Pid::BREAK_MMR:
@@ -2950,9 +2822,9 @@ PropertyValue Measure::propertyDefault(Pid propertyId) const
         return 2;
     case Pid::USER_STRETCH:
         return 1.0;
-    case Pid::NO_OFFSET:
-        return 0;
-    case Pid::IRREGULAR:
+    case Pid::REPEAT_END:
+    case Pid::REPEAT_START:
+    case Pid::REPEAT_JUMP:
         return false;
     default:
         break;
@@ -3032,7 +2904,7 @@ Measure* Measure::coveringMMRestOrThis()
         return m_mmRest;
     }
 
-    if (m_mmRestCount != -1) {
+    if (isMMRest()) {
         return this;
     }
 
@@ -3041,11 +2913,11 @@ Measure* Measure::coveringMMRestOrThis()
         m = m->prevMeasure();
     }
 
-    if (m) {
+    if (m && !m->m_mmRest->mmRestLast()->isBefore(this)) {
         return m->m_mmRest;
     }
 
-    return 0;
+    return this;
 }
 
 const Measure* Measure::coveringMMRestOrThis() const
@@ -3264,7 +3136,7 @@ EngravingItem* Measure::nextElementStaff(staff_idx_t staff, EngravingItem* fromI
     }
 
     // handle measure elements
-    if (e->explicitParent() == this) {
+    if (e->ownershipParent() == this) {
         auto i = std::find(el().begin(), el().end(), e);
         if (i != el().end()) {
             if (++i != el().end()) {
@@ -3276,7 +3148,7 @@ EngravingItem* Measure::nextElementStaff(staff_idx_t staff, EngravingItem* fromI
         }
     }
 
-    for (; e && !e->isSegment(); e = e->parentItem()) {
+    for (; e && !e->isSegment(); e = e->layoutParent()) {
     }
     Segment* seg = toSegment(e);
     Segment* nextSegment = seg ? seg->next() : first();
@@ -3285,7 +3157,7 @@ EngravingItem* Measure::nextElementStaff(staff_idx_t staff, EngravingItem* fromI
         return next;
     }
 
-    return score()->lastElement();
+    return Navigation::lastElement(score());
 }
 
 //---------------------------------------------------------
@@ -3300,7 +3172,7 @@ EngravingItem* Measure::prevElementStaff(staff_idx_t staff, EngravingItem* fromI
     }
 
     // handle measure elements
-    if (e->explicitParent() == this) {
+    if (e->ownershipParent() == this) {
         auto i = std::find(el().rbegin(), el().rend(), e);
         if (i != el().rend()) {
             if (++i != el().rend()) {
@@ -3319,13 +3191,13 @@ EngravingItem* Measure::prevElementStaff(staff_idx_t staff, EngravingItem* fromI
             return seg->lastElementForNavigation(staff);
         }
     }
-    return score()->firstElement();
+    return Navigation::firstElement(score());
 }
 
 double Measure::firstNoteRestSegmentX(bool leading) const
 {
     const System* sys = system();
-    double margin = style().styleMM(Sid::headerToLineStartDistance);
+    double margin = style().styleAbsolute(Sid::headerToLineStartDistance);
     for (const Segment* seg = first(); seg; seg = seg->next()) {
         if (seg->isChordRestType()) {
             double noteRestPos = seg->measure()->pos().x() + seg->pos().x();
@@ -3352,7 +3224,7 @@ double Measure::firstNoteRestSegmentX(bool leading) const
                     }
                 }
                 if (seg->isStartRepeatBarLineType()) {
-                    margin = style().styleMM(Sid::lineEndToBarlineDistance);
+                    margin = style().styleAbsolute(Sid::lineEndToBarlineDistance);
                 }
                 return std::min(seg->measure()->pos().x() + seg->pos().x() + width + margin, noteRestPos);
             } else if (!isFirstInSystem() && !isFirstInSection() && prevMeasure()) {
@@ -3368,7 +3240,7 @@ double Measure::firstNoteRestSegmentX(bool leading) const
                     width = std::max(width, endBl->pos().x() + endBl->ldata()->bbox().right());
                 }
 
-                const double startBlMargin = style().styleMM(Sid::barlineToLineStartDistance);
+                const double startBlMargin = style().styleAbsolute(Sid::barlineToLineStartDistance);
 
                 return std::min(endBlSeg->measure()->pos().x() + endBlSeg->pos().x() + width + startBlMargin, noteRestPos);
             } else {
@@ -3383,11 +3255,11 @@ double Measure::firstNoteRestSegmentX(bool leading) const
 double Measure::endingXForOpenEndedLines() const
 {
     const System* sys = system();
-    double margin = style().styleMM(Sid::lineEndToBarlineDistance);
+    double margin = style().styleAbsolute(Sid::lineEndToBarlineDistance);
     double systemEndX = sys->ldata()->bbox().width();
 
     Segment* lastSeg = last();
-    while (lastSeg && !lastSeg->isType(SegmentType::BarLineType)) {
+    while (lastSeg && !lastSeg->isType(SegmentType::BarLineTypes)) {
         lastSeg = lastSeg->prevEnabled();
     }
     if (!lastSeg) {
@@ -3403,7 +3275,7 @@ double Measure::endingXForOpenEndedLines() const
 
 String Measure::accessibleInfo() const
 {
-    return String(u"%1: %2").arg(EngravingItem::accessibleInfo(), String::number(no() + 1));
+    return String(u"%1: %2").arg(EngravingItem::accessibleInfo(), String::number(measureNumber() + 1));
 }
 
 void Measure::styleChanged()
@@ -3563,7 +3435,6 @@ void Measure::setEndBarLineType(BarLineType val, track_idx_t track, bool visible
     if (!bl) {
         // no suitable bar line: create a new one
         bl = Factory::createBarLine(seg);
-        bl->setParent(seg);
         bl->setTrack(track);
         Part* part = score()->staff(track / VOICES)->part();
         // by default, barlines for multi-staff parts should span across staves
@@ -3640,7 +3511,7 @@ bool Measure::canAddStringTunings(staff_idx_t staffIdx) const
         staffIdx = staff->idx();
     }
 
-    const StringData* stringData = staff->part()->instrument(tick())->stringData();
+    const StringData* stringData = staff->originPart(tick())->instrument(tick())->stringData();
     if (!stringData || stringData->frettedStrings() == 0) {
         return false;
     }

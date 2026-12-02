@@ -19,6 +19,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "exportprojectscenario.h"
 
 #include "global/io/fileinfo.h"
@@ -27,6 +28,16 @@
 #include "translation.h"
 #include "defer.h"
 #include "log.h"
+
+#include "engraving/dom/score.h"
+
+#include "notation/iexcerptnotation.h" // IWYU pragma: keep
+#include "notation/imasternotation.h"
+#include "notation/inotation.h"
+#include "notation/inotationelements.h" // IWYU pragma: keep
+#include "notation/inotationpainting.h" // IWYU pragma: keep
+
+#include "inotationproject.h"
 
 using namespace muse;
 using namespace muse::io;
@@ -39,17 +50,18 @@ std::vector<INotationWriter::UnitType> ExportProjectScenario::supportedUnitTypes
         return {};
     }
 
-    if (auto writer = writers()->writer(exportType.suffixes.front().toStdString())) {
-        return writer->supportedUnitTypes();
+    auto writer = writers()->writer(exportType.suffixes.front().toStdString());
+    if (!writer) {
+        return {};
     }
 
-    return {};
+    return writer->supportedUnitTypes();
 }
 
 RetVal<muse::io::path_t> ExportProjectScenario::askExportPath(const INotationPtrList& notations, const ExportType& exportType,
-                                                              INotationWriter::UnitType unitType, muse::io::path_t defaultPath) const
+                                                              INotationWriter::UnitType unitType, muse::io::path_t defaultDirPath) const
 {
-    INotationProjectPtr project = context()->currentProject();
+    INotationProjectPtr project = context()->project();
 
     std::string filenameAddition;
 
@@ -83,8 +95,12 @@ RetVal<muse::io::path_t> ExportProjectScenario::askExportPath(const INotationPtr
         }
     }
 
-    if (defaultPath == "") {
+    muse::io::path_t defaultPath;
+    if (defaultDirPath == "") {
         defaultPath = configuration()->defaultSavingFilePath(project, filenameAddition, exportType.suffixes.front().toStdString());
+    } else {
+        defaultPath = defaultDirPath.appendingComponent(io::filename(project->path(), false) + filenameAddition)
+                      .appendingSuffix(exportType.suffixes.front().toStdString());
     }
 
     RetVal<muse::io::path_t> exportPath;
@@ -146,7 +162,7 @@ bool ExportProjectScenario::exportScores(notation::INotationPtrList notations, c
     size_t currentFileNum = 0;
 
     if (writerProgress) {
-        showExportProgress(isAudioFileSuffix(suffix));
+        showExportProgress(isAudioExport(suffix));
         m_exportProgress.start();
 
         writerProgress->progressChanged().onReceive(this, [this, &currentFileNum, fileCount](int64_t current, int64_t total,
@@ -320,7 +336,7 @@ bool ExportProjectScenario::isMainNotation(INotationPtr notation) const
 
 IMasterNotationPtr ExportProjectScenario::masterNotation() const
 {
-    return context()->currentMasterNotation();
+    return context()->masterNotation();
 }
 
 muse::io::path_t ExportProjectScenario::completeExportPath(const muse::io::path_t& basePath, INotationPtr notation, bool isMain,
@@ -403,9 +419,14 @@ Ret ExportProjectScenario::doExportLoop(const muse::io::path_t& scorePath, std::
     }
 
     while (true) {
-        io::FileStream outputFile(scorePath);
-        outputFile.setMeta("file_path", scorePath.toStdString());
-        if (!outputFile.open(FileStream::WriteOnly)) {
+        //! NOTE Most writers stream to the destination device (file on disk).
+        //! But there is one atypical case:
+        //! Export score to unpacked directory - creates a directory and writes files to it
+
+        // Remove previous file because we need to know whether
+        // exportFunction writes at scorePath
+        Ret ret = fileSystem()->remove(scorePath);
+        if (!ret) {
             if (askForRetry(filename)) {
                 continue;
             } else {
@@ -413,11 +434,26 @@ Ret ExportProjectScenario::doExportLoop(const muse::io::path_t& scorePath, std::
             }
         }
 
-        Ret ret = exportFunction(outputFile);
+        FileStream outputFile(scorePath);
+        outputFile.setMeta("file_path", scorePath.toStdString());
+        if (!outputFile.open(IODevice::WriteOnly)) {
+            if (askForRetry(filename)) {
+                continue;
+            } else {
+                return make_ret(Ret::Code::Cancel);
+            }
+        }
+
+        ret = exportFunction(outputFile);
         outputFile.close();
 
-        if (!ret || outputFile.hasError()) {
+        if (!ret) {
             if (ret.code() == static_cast<int>(Ret::Code::Cancel)) {
+                const bool isFileMode = fileSystem()->exists(scorePath);
+                if (!isFileMode) {
+                    return ret;
+                }
+
                 // On Windows, remove() may fail immediately after close()
                 // because the file lock has not been released yet
                 for (int i = 0; i < 10; ++i) {
@@ -453,7 +489,7 @@ void ExportProjectScenario::showExportProgress(bool isAudioExport) const
 
 void ExportProjectScenario::openFolder(const muse::io::path_t& path) const
 {
-    Ret ret = interactive()->revealInFileBrowser(path.toQString());
+    Ret ret = platformInteractive()->revealInFileBrowser(path.toQString());
 
     if (!ret) {
         LOGE() << "Could not open folder: " << path.toQString();

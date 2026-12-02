@@ -23,7 +23,8 @@
 #include <gtest/gtest.h>
 
 #include "engraving/dom/masterscore.h"
-#include "engraving/editing/undo.h"
+#include "engraving/editing/implodeexplode.h"
+#include "engraving/editing/transaction/undostack.h"
 
 #include "utils/scorerw.h"
 #include "utils/scorecomp.h"
@@ -48,7 +49,7 @@ void Engraving_ImplodeExplodeTests::testUndoExplode(String fileName)
     String reference2(IMPLODEEXP_DATA_DIR + fileName + "02-ref.mscx");
 
     MasterScore* score = ScoreRW::readScore(readFile);
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     score->doLayout();
 
     // select all
@@ -58,7 +59,7 @@ void Engraving_ImplodeExplodeTests::testUndoExplode(String fileName)
 
     // do
     score->startCmd(TranslatableString::untranslatable("Implode/explode tests"));
-    score->cmdExplode();
+    ImplodeExplode::explode(score);
     score->endCmd();
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, writeFile1, reference1));
 
@@ -79,7 +80,7 @@ void Engraving_ImplodeExplodeTests::testUndoImplode(String filename)
     String reference2(IMPLODEEXP_DATA_DIR + filename + "02-ref.mscx");
 
     MasterScore* score = ScoreRW::readScore(readFile);
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
     score->doLayout();
 
     // select all
@@ -89,7 +90,7 @@ void Engraving_ImplodeExplodeTests::testUndoImplode(String filename)
 
     // do
     score->startCmd(TranslatableString::untranslatable("Implode/explode tests"));
-    score->cmdImplode();
+    ImplodeExplode::implode(score);
     score->endCmd();
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, writeFile1, reference1));
 

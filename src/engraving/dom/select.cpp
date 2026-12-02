@@ -26,7 +26,6 @@
 */
 
 #include "global/containers.h"
-#include "global/io/buffer.h"
 
 #include "../types/types.h"
 
@@ -36,6 +35,7 @@
 #include "arpeggio.h"
 #include "articulation.h"
 #include "beam.h"
+#include "box.h"
 #include "breath.h"
 #include "chord.h"
 #include "dynamic.h"
@@ -55,6 +55,7 @@
 #include "mscore.h"
 #include "note.h"
 #include "notedot.h"
+#include "pagelockindicator.h"
 #include "part.h"
 #include "partialtie.h"
 #include "rest.h"
@@ -66,6 +67,8 @@
 #include "stem.h"
 #include "stemslash.h"
 #include "sticking.h"
+#include "system.h"
+#include "systemlockindicator.h"
 #include "tie.h"
 #include "tremolosinglechord.h"
 #include "tremolotwochord.h"
@@ -76,7 +79,6 @@
 #include "log.h"
 
 using namespace mu;
-using namespace muse::io;
 using namespace mu::engraving;
 
 // ====================================================
@@ -89,6 +91,8 @@ Selection::Selection(Score* s)
     m_state         = SelState::NONE;
     m_startSegment  = 0;
     m_endSegment    = 0;
+    m_startBox      = 0;
+    m_endBox        = 0;
     m_activeSegment = 0;
     m_staffStart    = 0;
     m_staffEnd      = 0;
@@ -155,7 +159,7 @@ ChordRest* Selection::cr() const
         return 0;
     }
     if (e->isNote()) {
-        e = e->parentItem();
+        e = toNote(e)->chord();
     }
     if (e->isChordRest()) {
         return toChordRest(e);
@@ -286,7 +290,7 @@ ChordRest* Selection::firstChordRest(track_idx_t track) const
     if (m_el.size() == 1) {
         EngravingItem* el = m_el[0];
         if (el->isNote()) {
-            return toChordRest(el->explicitParent());
+            return toChordRest(el->ownershipParent());
         } else if (el->isChordRest()) {
             return toChordRest(el);
         }
@@ -295,7 +299,7 @@ ChordRest* Selection::firstChordRest(track_idx_t track) const
     ChordRest* cr = nullptr;
     for (EngravingItem* el : m_el) {
         if (el->isNote()) {
-            el = el->parentItem();
+            el = toNote(el)->chord();
         }
         if (el->isChordRest()) {
             if (track != muse::nidx && el->track() != track) {
@@ -322,7 +326,7 @@ ChordRest* Selection::lastChordRest(track_idx_t track) const
         EngravingItem* el = m_el[0];
         if (el) {
             if (el->isNote()) {
-                return toChordRest(el->explicitParent());
+                return toChordRest(el->ownershipParent());
             } else if (el->isChordRest()) {
                 return toChordRest(el);
             }
@@ -364,30 +368,35 @@ MeasureBase* Selection::startMeasureBase() const
 {
     EngravingItem* selectionElement = element();
     if (selectionElement) {
-        if (selectionElement->isHBox()) {
+        if (selectionElement->isBox()) {
             return toMeasureBase(selectionElement);
         }
         MeasureBase* mb = selectionElement->findMeasureBase();
         if (mb) {
             return mb;
         }
+    }
+
+    if (m_startBox) {
+        return m_startBox;
     }
 
     if (tickStart().negative()) { // Tick is not set
         return nullptr;
     }
 
-    bool mmrests = m_score->style().styleB(Sid::createMultiMeasureRests);
-    Fraction refTick = tickStart();
-
-    return mmrests ? m_score->tick2measureMM(refTick) : m_score->tick2measure(refTick);
+    MeasureBase* mb = m_score->tick2measureBase(tickStart());
+    if (mb && mb->isMeasure()) {
+        mb = toMeasure(mb)->coveringMMRestOrThis();
+    }
+    return mb;
 }
 
 MeasureBase* Selection::endMeasureBase() const
 {
     EngravingItem* selectionElement = element();
     if (selectionElement) {
-        if (selectionElement->isHBox()) {
+        if (selectionElement->isBox()) {
             return toMeasureBase(selectionElement);
         }
         MeasureBase* mb = selectionElement->findMeasureBase();
@@ -396,39 +405,81 @@ MeasureBase* Selection::endMeasureBase() const
         }
     }
 
+    if (m_endBox) {
+        return m_endBox;
+    }
+
     if (tickEnd().negative()) { // Tick is not set
         return nullptr;
     }
 
-    bool mmrests = m_score->style().styleB(Sid::createMultiMeasureRests);
-    Fraction refTick = tickEnd() - Fraction::eps();
+    MeasureBase* mb = m_score->tick2measureBase(tickEnd() - Fraction::eps());
+    if (mb && mb->isMeasure()) {
+        mb = toMeasure(mb)->coveringMMRestOrThis();
+    }
+    return mb;
+}
 
-    return mmrests ? m_score->tick2measureMM(refTick) : m_score->tick2measure(refTick);
+std::vector<MeasureBase*> Selection::measureBasesInSelection() const
+{
+    MeasureBase* startMB = startMeasureBase();
+    MeasureBase* endMB = endMeasureBase();
+    if (!startMB || !endMB) {
+        return {};
+    }
+
+    std::vector<MeasureBase*> measureBases;
+    for (MeasureBase* mb = startMB; mb && mb->isBeforeOrEqual(endMB); mb = mb->nextMM()) {
+        measureBases.push_back(mb);
+    }
+
+    return measureBases;
 }
 
 std::vector<System*> Selection::selectedSystems() const
 {
     EngravingItem* el = element();
-    if (el && (el->isSystemLockIndicator() /*TODO: || el->isStaffVisibilityIndicator*/)) {
-        return { const_cast<System*>(toIndicatorIcon(el)->system()) };
+    if (el && (el->isSystemLockIndicator() || el->isPageLockIndicator() /*TODO: || el->isStaffVisibilityIndicator*/)) {
+        return { const_cast<System*>(toSystemIndicatorIcon(el)->system()) };
     }
 
-    const MeasureBase* startMB = startMeasureBase();
-    const MeasureBase* endMB = endMeasureBase();
-    if (!startMB || !endMB) {
-        return {};
-    }
-
-    bool mmrests = score()->style().styleB(Sid::createMultiMeasureRests);
     std::vector<System*> systems;
-    for (const MeasureBase* mb = startMB; mb && mb->isBeforeOrEqual(endMB); mb = mmrests ? mb->nextMM() : mb->next()) {
+    for (const MeasureBase* mb : measureBasesInSelection()) {
+        if (!mb->isMeasure() && !mb->isHBox()) {
+            continue;
+        }
         System* sys = mb->system();
-        if ((mb->isMeasure() || mb->isHBox()) && (systems.empty() || sys != systems.back())) {
+        IF_ASSERT_FAILED(sys) {
+            continue;
+        }
+        if (systems.empty() || sys != systems.back()) {
             systems.push_back(sys);
         }
     }
 
     return systems;
+}
+
+std::vector<Page*> mu::engraving::Selection::pagesContainingSelection() const
+{
+    if (const EngravingItem* el = element()) {
+        if (el->isPageLockIndicator()) {
+            return { const_cast<Page*>(toPageLockIndicator(el)->page()) };
+        }
+        if (el->isSystemLockIndicator()) {
+            Page* page = toSystemLockIndicator(el)->system()->page();
+            return page ? std::vector<Page*> { page } : std::vector<Page*> {};
+        }
+    }
+
+    std::vector<Page*> pages;
+    for (const MeasureBase* mb : measureBasesInSelection()) {
+        Page* page = mb->page();
+        if (page && !muse::contains(pages, page)) {
+            pages.push_back(page);
+        }
+    }
+    return pages;
 }
 
 void Selection::deselectAll()
@@ -467,6 +518,8 @@ void Selection::clear()
     m_el.clear();
     m_startSegment  = 0;
     m_endSegment    = 0;
+    m_startBox      = 0;
+    m_endBox        = 0;
     m_activeSegment = 0;
     m_staffStart    = 0;
     m_staffEnd      = 0;
@@ -687,36 +740,53 @@ void Selection::updateSelectedElements()
         update();
         return;
     }
+
+    // TODO: Quite a lot of nesting - should clean this up...
     if (m_state == SelState::RANGE && m_plannedTick1 != Fraction(-1, 1) && m_plannedTick2 != Fraction(-1, 1)) {
         const staff_idx_t staffStart = m_staffStart;
         const staff_idx_t staffEnd = m_staffEnd;
+        Box* startBox = m_startBox;
+        Box* endBox = m_endBox;
 
         deselectAll();
 
-        Segment* s1 = m_score->tick2segmentMM(m_plannedTick1);
-        Segment* s2 = m_score->tick2segmentMM(m_plannedTick2, /* first */ true /* HACK */);
-        if (s2 && s2->measure()->isMMRest()) {
-            s2 = s2->prev1MM(); // HACK
-        }
-        // These hacks are needed to prevent https://musescore.org/node/173381.
-        // This should exclude any segments belonging to MM-rest range from the selection.
-        if (s1 && s2 && s1->tick() + s1->ticks() > s2->tick()) {
-            // can happen with MM rests as tick2measure returns only the first segment for them.
+        Segment* s1 = nullptr;
+        Segment* s2 = nullptr;
 
-            m_plannedTick1 = Fraction(-1, 1);
-            m_plannedTick2 = Fraction(-1, 1);
-            return;
-        }
+        if (startBox && endBox && m_plannedTick1 == m_plannedTick2) {
+            // Box-only range...
+            if (m_plannedTick1 == m_score->endTick()) {
+                s1 = m_score->lastSegmentMM();
+            } else {
+                s1 = m_score->tick2segmentMM(m_plannedTick1, true, SegmentType::Duration);
+                s2 = s1;
+            }
+        } else {
+            s1 = m_score->tick2segmentMM(m_plannedTick1);
+            s2 = m_score->tick2segmentMM(m_plannedTick2, /* first */ true /* HACK */);
+            if (s2 && s2->measure()->isMMRest()) {
+                s2 = s2->prev1MM(); // HACK
+            }
+            // These hacks are needed to prevent https://musescore.org/node/173381.
+            // This should exclude any segments belonging to MM-rest range from the selection.
+            if (s1 && s2 && s1->tick() + s1->ticks() > s2->tick()) {
+                // can happen with MM rests as tick2measure returns only the first segment for them.
 
-        if (s2 && s2 == s2->measure()->first()) {
-            // we want the last segment of the previous measure (unless it's part of a MMrest)
-            Measure* prevMeasure = s2->measure()->prevMeasure();
-            if (!(prevMeasure && prevMeasure != prevMeasure->coveringMMRestOrThis())) {
-                s2 = s2->prev1();
+                m_plannedTick1 = Fraction(-1, 1);
+                m_plannedTick2 = Fraction(-1, 1);
+                return;
+            }
+
+            if (s2 && s2 == s2->measure()->first()) {
+                // we want the last segment of the previous measure (unless it's part of a MMrest)
+                Measure* prevMeasure = s2->measure()->prevMeasure();
+                if (!(prevMeasure && prevMeasure != prevMeasure->coveringMMRestOrThis())) {
+                    s2 = s2->prev1();
+                }
             }
         }
 
-        setRange(s1, s2, staffStart, staffEnd);
+        setRange(s1, s2, staffStart, staffEnd, startBox, endBox);
 
         m_plannedTick1 = Fraction(-1, 1);
         m_plannedTick2 = Fraction(-1, 1);
@@ -855,13 +925,46 @@ bool Selection::rangeContainsMultiNoteChords() const
     return m_rangeContainsMultiNoteChords;
 }
 
-void Selection::setRange(Segment* startSegment, Segment* endSegment, staff_idx_t staffStart, staff_idx_t staffEnd)
+void Selection::setStartSegment(Segment* s)
+{
+    m_startSegment = s;
+    validateBoxesAndSegments();
+}
+
+void Selection::setEndSegment(Segment* s)
+{
+    m_endSegment = s;
+    validateBoxesAndSegments();
+}
+
+void Selection::validateBoxesAndSegments()
+{
+    if (m_startBox) {
+        IF_ASSERT_FAILED(m_startSegment && m_startSegment->tick() == m_startBox->tick()) {
+            m_startBox = nullptr;
+        }
+    }
+
+    if (m_endBox) {
+        const Fraction endTick = m_endSegment ? m_endSegment->tick() : m_score->endTick();
+        IF_ASSERT_FAILED(endTick == m_endBox->tick()) {
+            m_endBox = nullptr;
+        }
+    }
+}
+
+void Selection::setRange(Segment* startSegment, Segment* endSegment, staff_idx_t staffStart, staff_idx_t staffEnd,
+                         Box* startBox, Box* endBox)
 {
     assert(staffEnd > staffStart && staffEnd <= m_score->nstaves());
     assert(!(endSegment && !startSegment));
 
-    m_startSegment  = startSegment;
+    m_startSegment = startSegment;
     m_endSegment = endSegment;
+    m_startBox = startBox;
+    m_endBox = endBox;
+    validateBoxesAndSegments();
+
     m_activeSegment = endSegment;
     m_staffStart = staffStart;
     m_staffEnd = staffEnd;
@@ -882,13 +985,16 @@ void Selection::setRange(Segment* startSegment, Segment* endSegment, staff_idx_t
 //    creating MM rests is pending).
 //---------------------------------------------------------
 
-void Selection::setRangeTicks(const Fraction& tick1, const Fraction& tick2, staff_idx_t staffStart, staff_idx_t staffEnd)
+void Selection::setRangeTicks(const Fraction& tick1, const Fraction& tick2, staff_idx_t staffStart, staff_idx_t staffEnd,
+                              Box* startBox, Box* endBox)
 {
     assert(staffEnd > staffStart && staffEnd <= m_score->nstaves());
 
     m_plannedTick1 = tick1;
     m_plannedTick2 = tick2;
     m_startSegment = m_endSegment = m_activeSegment = nullptr;
+    m_startBox = startBox;
+    m_endBox = endBox;
     m_staffStart = staffStart;
     m_staffEnd = staffEnd;
     m_activeTrack = staff2track(staffStart);
@@ -963,6 +1069,37 @@ void Selection::dump()
     }
 }
 
+bool Selection::rangeIsValid() const
+{
+    if (!isRange()) {
+        return false;
+    }
+
+    //! NOTE: m_startSegment being non-null and m_endSegment being null is a
+    //! valid case. It means we've selected the last segment of the final measure...
+    if (!m_startSegment) {
+        return false;
+    }
+
+    if (m_endSegment && m_endSegment->tick() <= m_startSegment->tick()) {
+        const bool isBoxOnlyRange = m_startBox && m_endBox && tickStart() == tickEnd()
+                                    && m_startBox->isBeforeOrEqual(m_endBox);
+        if (!isBoxOnlyRange) {
+            return false;
+        }
+    }
+
+    const size_t totalStaves = m_score->nstaves();
+    if (m_staffStart == muse::nidx || m_staffStart >= totalStaves) {
+        return false;
+    }
+    if (m_staffEnd == muse::nidx || m_staffEnd > totalStaves) {
+        return false;
+    }
+
+    return m_staffStart < m_staffEnd;
+}
+
 //---------------------------------------------------------
 //   updateState
 ///   update selection and input state
@@ -970,18 +1107,8 @@ void Selection::dump()
 
 void Selection::updateState()
 {
-    const size_t totalStaves = m_score->nstaves();
-
-    //! NOTE: m_startSegment being non-null and m_endSegment being null is a valid case. It means we've selected the
-    //! last segment of the final measure...
-    const bool rangeSegsInvalid = !m_startSegment || (m_endSegment && m_endSegment->tick() <= m_startSegment->tick());
-    const bool rangeStavesInvalid = m_staffStart == muse::nidx || m_staffStart >= totalStaves
-                                    || m_staffEnd == muse::nidx || m_staffEnd > totalStaves
-                                    || m_staffStart >= m_staffEnd;
-    const bool rangeIsValid = isRange() && !rangeSegsInvalid && !rangeStavesInvalid;
-
     //! NOTE: Range can be valid even if no elements are selectable in that range...
-    if (m_el.size() == 0 && !rangeIsValid) {
+    if (m_el.size() == 0 && !rangeIsValid()) {
         setState(SelState::NONE);
     } else if (m_state == SelState::NONE) {
         setState(SelState::LIST);
@@ -1048,96 +1175,10 @@ muse::ByteArray Selection::mimeData() const
     return a;
 }
 
-static bool hasElementInTrack(Segment* startSeg, Segment* endSeg, track_idx_t track)
-{
-    for (Segment* seg = startSeg; seg != endSeg; seg = seg->next1MM()) {
-        if (!seg->enabled()) {
-            continue;
-        }
-        if (seg->element(track)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-static Fraction firstElementInTrack(Segment* startSeg, Segment* endSeg, track_idx_t track)
-{
-    for (Segment* seg = startSeg; seg != endSeg; seg = seg->next1MM()) {
-        if (!seg->enabled()) {
-            continue;
-        }
-        if (seg->element(track)) {
-            return seg->tick();
-        }
-    }
-    return Fraction(-1, 1);
-}
-
 muse::ByteArray Selection::staffMimeData() const
 {
-    Buffer buffer;
-    buffer.open(IODevice::WriteOnly);
-    XmlWriter xml(&buffer);
-
-    xml.startDocument();
-
-    SelectionFilter filter = selectionFilter();
-    Fraction curTick;
-
-    Fraction ticks = tickEnd() - tickStart();
-    int staves = static_cast<int>(staffEnd() - staffStart());
-
-    XmlWriter::Attributes staffListAttributes = {
-        { "version", (MScore::testMode ? "2.00" : Constants::MSC_VERSION_STR) },
-        { "tick", tickStart().toString() },
-        { "len", ticks.toString() },
-        { "staff", staffStart() },
-        { "staves", staves },
-    };
-
-    // Note: canCopy() ensures that the whole selection has a single time stretch ratio.
-    Fraction timeStretch = score()->staff(staffStart())->timeStretch(tickStart());
-    if (timeStretch != Fraction(1, 1)) {
-        staffListAttributes.push_back({ "timeStretch", timeStretch.toString() });
-    }
-
-    xml.startElement("StaffList", staffListAttributes);
-
-    Segment* seg1 = m_startSegment;
-    Segment* seg2 = m_endSegment;
-
-    for (staff_idx_t staffIdx = staffStart(); staffIdx < staffEnd(); ++staffIdx) {
-        track_idx_t startTrack = staffIdx * VOICES;
-        track_idx_t endTrack   = startTrack + VOICES;
-
-        xml.startElement("Staff", { { "id", staffIdx } });
-
-        Staff* staff = m_score->staff(staffIdx);
-        Part* part = staff->part();
-        Interval interval = part->instrument(seg1->tick())->transpose();
-        if (interval.chromatic) {
-            xml.tag("transposeChromatic", interval.chromatic);
-        }
-        if (interval.diatonic) {
-            xml.tag("transposeDiatonic", interval.diatonic);
-        }
-        xml.startElement("voiceOffset");
-        for (voice_idx_t voice = 0; voice < VOICES; voice++) {
-            if (hasElementInTrack(seg1, seg2, startTrack + voice) && filter.canSelectVoice(voice)) {
-                Fraction offset = firstElementInTrack(seg1, seg2, startTrack + voice) - tickStart();
-                xml.tag("voice", { { "id", voice } }, offset.ticks());
-            }
-        }
-        xml.endElement();     // </voiceOffset>
-
-        rw::RWRegister::writer(m_score->iocContext())->writeSegments(xml, &filter, startTrack, endTrack, seg1, seg2, false, false, curTick);
-        xml.endElement();
-    }
-
-    xml.endElement();
-    xml.flush();
-    return buffer.data();
+    return rw::RWRegister::writer()->writeStaffSelection(m_score, selectionFilter(), staffStart(), staffEnd(), tickStart(), tickEnd(),
+                                                         m_startSegment, m_endSegment);
 }
 
 muse::ByteArray Selection::symbolListMimeData() const
@@ -1146,12 +1187,6 @@ muse::ByteArray Selection::symbolListMimeData() const
         EngravingItem* e;
         Segment* s;
     };
-
-    Buffer buffer;
-    buffer.open(IODevice::WriteOnly);
-    XmlWriter xml(&buffer);
-
-    xml.startDocument();
 
     track_idx_t topTrack    = 1000000;
     track_idx_t bottomTrack = 0;
@@ -1170,10 +1205,10 @@ muse::ByteArray Selection::symbolListMimeData() const
         case ElementType::CHORD_BRACKET:
         case ElementType::TREMOLO_SINGLECHORD: {
             // ignore articulations not attached to chords/rest or segment
-            if (!e->explicitParent()->isChordRest()) {
+            if (!e->ownershipParent()->isChordRest()) {
                 continue;
             }
-            ChordRest* cr = toChordRest(e->explicitParent());
+            ChordRest* cr = toChordRest(e->ownershipParent());
             seg = cr->segment();
         } break;
         case ElementType::FERMATA:
@@ -1186,6 +1221,7 @@ muse::ByteArray Selection::symbolListMimeData() const
         case ElementType::CAPO:
         case ElementType::STRING_TUNINGS:
         case ElementType::STAFF_TEXT:
+        case ElementType::STAVE_SHARING_LABEL:
             seg = toStaffTextBase(e)->segment();
             break;
         case ElementType::EXPRESSION:
@@ -1206,8 +1242,8 @@ muse::ByteArray Selection::symbolListMimeData() const
         case ElementType::HARMONY:
         case ElementType::FRET_DIAGRAM:
             // ignore chord symbols or fret diagrams not attached to segment
-            if (e->explicitParent()->isSegment()) {
-                seg = toSegment(e->explicitParent());
+            if (e->ownershipParent()->isSegment()) {
+                seg = toSegment(e->ownershipParent());
                 break;
             }
             continue;
@@ -1265,22 +1301,18 @@ muse::ByteArray Selection::symbolListMimeData() const
         map.insert(std::pair<int64_t, MapData>(((int64_t)track << 32) + seg->tick().ticks(), mapData));
     }
 
-    xml.startElement("SymbolList", { { "version", Constants::MSC_VERSION_STR },
-                         { "fromtrack", topTrack },
-                         { "totrack", bottomTrack } });
-
-    // scan the map, outputting elements each with a relative <track> tag on track change,
-    // a relative tick and the number of CR segments to skip
+    // scan the map, computing for each element a relative track and tick offset,
+    // and the number of CR segments to skip
+    std::vector<SelectedSymbol> symbols;
     track_idx_t currTrack = muse::nidx;
     for (auto iter = map.cbegin(); iter != map.cend(); ++iter) {
         int numSegs;
         track_idx_t track = static_cast<track_idx_t>(iter->first >> 32);
         if (currTrack != track) {
-            xml.tag("trackOffset", static_cast<int>(track - topTrack));
             currTrack = track;
             seg       = firstSeg;
         }
-        xml.tag("tickOffset", static_cast<int>(iter->first & 0xFFFFFFFF) - firstTick.ticks());
+        int tickOffset = static_cast<int>(iter->first & 0xFFFFFFFF) - firstTick.ticks();
         numSegs = 0;
         // with figured bass, we need to look for the proper segment
         // not only according to ChordRest elements, but also annotations
@@ -1320,14 +1352,10 @@ muse::ByteArray Selection::symbolListMimeData() const
                 numSegs++;
             }
         }
-        xml.tag("segDelta", numSegs);
-        rw::RWRegister::writer(m_score->iocContext())->writeItem(iter->second.e, xml);
+        symbols.push_back({ track, tickOffset, numSegs, iter->second.e });
     }
 
-    xml.endElement();
-    xml.flush();
-    buffer.close();
-    return buffer.data();
+    return rw::RWRegister::writer()->writeSymbolListSelection(topTrack, bottomTrack, symbols);
 }
 
 std::vector<EngravingItem*> Selection::elements(ElementType type) const
@@ -1541,27 +1569,41 @@ bool Selection::canCopy() const
 }
 
 //---------------------------------------------------------
-//   measureRange
+//   measureBaseRange
 //    return false if no measure range selected
 //---------------------------------------------------------
 
-bool Selection::measureRange(Measure** m1, Measure** m2) const
+bool Selection::measureBaseRange(MeasureBase** mb1, MeasureBase** mb2) const
 {
     if (!isRange()) {
         return false;
     }
-    *m1 = startSegment()->measure();
+
+    if (m_startBox) {
+        *mb1 = m_startBox;
+    } else {
+        *mb1 = startSegment()->measure();
+    }
+
     Segment* s2 = endSegment();
-    *m2 = s2 ? s2->measure() : m_score->lastMeasure();
-    if (*m1 == *m2) {
+    if (m_endBox) {
+        *mb2 = m_endBox;
+    } else {
+        *mb2 = s2 ? s2->measure() : m_score->lastMeasure();
+    }
+
+    if (*mb1 == *mb2) {
         return true;
     }
+
     // if selection extends to last segment of a measure,
     // then endSegment() will point to next measure
     // this won't normally happen because end barlines are excluded from range selection
     // but just in case, detect this and back up one measure
-    if (*m2 && s2 && (*m2)->tick() == s2->tick()) {
-        *m2 = (*m2)->prevMeasure();
+    if (*mb2 && s2) {
+        if ((*mb2)->isMeasure() && (*mb2)->tick() == s2->tick()) {
+            *mb2 = (*mb2)->prevMeasure();
+        }
     }
     return true;
 }
@@ -1599,9 +1641,9 @@ const std::list<EngravingItem*> Selection::uniqueElements() const
 //    elements show up in the list.
 //---------------------------------------------------------
 
-std::list<Note*> Selection::uniqueNotes(track_idx_t track, bool tied) const
+std::vector<Note*> Selection::uniqueNotes(track_idx_t track, bool tied) const
 {
-    std::list<Note*> l;
+    std::vector<Note*> l;
 
     auto addNote = [&l](Note* note) {
         bool alreadyThere = false;
@@ -1666,36 +1708,60 @@ void Selection::extendRangeSelection(ChordRest* cr)
 //    extending by a chord rest.
 //---------------------------------------------------------
 
-void Selection::extendRangeSelection(Segment* seg, Segment* segAfter, staff_idx_t staffIdx, const Fraction& tick, const Fraction& etick)
+void Selection::extendRangeSelection(Segment* seg, Segment* segAfter, staff_idx_t staffIdx, const Fraction& tick,
+                                     const Fraction& etick, Box* box)
 {
     bool activeSegmentIsStart = false;
     staff_idx_t activeStaff = m_activeTrack / VOICES;
 
-    if (staffIdx < m_staffStart) {
-        m_staffStart = staffIdx;
-    } else if (staffIdx >= m_staffEnd) {
-        m_staffEnd = staffIdx + 1;
-    } else if (m_staffEnd - m_staffStart > 1) { // at least 2 staff selected
-        if (staffIdx == m_staffStart + 1 && activeStaff == m_staffStart) {   // going down
+    // TODO: Quite a lot of nesting - should clean this up...
+    if (!box) {
+        if (staffIdx < m_staffStart) {
             m_staffStart = staffIdx;
-        } else if (staffIdx == m_staffEnd - 2 && activeStaff == m_staffEnd - 1) { // going up
+        } else if (staffIdx >= m_staffEnd) {
             m_staffEnd = staffIdx + 1;
+        } else if (m_staffEnd - m_staffStart > 1) { // at least 2 staff selected
+            if (staffIdx == m_staffStart + 1 && activeStaff == m_staffStart) {   // going down
+                m_staffStart = staffIdx;
+            } else if (staffIdx == m_staffEnd - 2 && activeStaff == m_staffEnd - 1) { // going up
+                m_staffEnd = staffIdx + 1;
+            }
         }
     }
 
-    if (tick < tickStart()) {
+    // start/end tick may not have changed, but a Box at the same tick may still lie outside the range...
+    bool extendsBackwards = tick < tickStart();
+    bool extendsForwards = etick > tickEnd();
+    if (box) {
+        if (box->tick() == tickStart()) {
+            extendsBackwards = !m_startBox || box->isBefore(m_startBox);
+        }
+        if (box->tick() == tickEnd()) {
+            extendsForwards = !m_endBox || m_endBox->isBefore(box);
+        }
+    }
+
+    if (extendsBackwards) {
+        // Range extends backwards...
         m_startSegment = seg;
+        m_startBox = box;
         activeSegmentIsStart = true;
-    } else if (etick > tickEnd()) {
+    } else if (extendsForwards) {
+        // Range extends forwards...
         m_endSegment = segAfter;
+        m_endBox = box;
     } else {
         if (m_activeSegment == m_startSegment) {
             m_startSegment = seg;
+            m_startBox = box;
             activeSegmentIsStart = true;
         } else {
             m_endSegment = segAfter;
+            m_endBox = box;
         }
     }
+    validateBoxesAndSegments();
+
     m_activeSegment = activeSegmentIsStart ? m_startSegment : m_endSegment;
     m_score->setSelectionChanged(true);
     assert(!(m_endSegment && !m_startSegment));

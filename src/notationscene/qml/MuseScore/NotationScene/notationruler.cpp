@@ -22,12 +22,19 @@
 
 #include "notationruler.h"
 
-#include "notation/notationtypes.h"
+#include "draw/types/color.h"
+#include "draw/types/drawtypes.h"
+
+#include "engraving/dom/measure.h"
+#include "engraving/dom/score.h"
+#include "engraving/dom/segment.h"
+#include "engraving/dom/staff.h"
 #include "engraving/dom/sig.h"
+#include "engraving/dom/system.h"
+#include "engraving/dom/timesig.h"
 
 #include "ui/view/iconcodes.h"
 #include "draw/painter.h"
-#include "draw/types/color.h"
 
 using namespace mu::notation;
 using namespace mu::engraving;
@@ -46,13 +53,25 @@ void NotationRuler::paint(Painter* painter, const NoteInputState& state)
     const System* system = currSegment->system();
     const Measure* measure = currSegment->measure();
     const SysStaff* sysStaff = system ? system->staff(state.staffIdx()) : nullptr;
-    const TimeSignature* timeSig = staff ? staff->timeSig(state.tick()) : nullptr;
+    const TimeSig* timeSig = staff ? staff->timeSig(state.tick()) : nullptr;
 
     if (!measure || !sysStaff || !timeSig) {
         return;
     }
 
     const muse::PointF measurePos = measure->canvasPos();
+    const size_t lineCount = timeSig->numerator() * 2;
+    const double spatium = staff->score()->style().spatium();
+    const double aboveStaffSpacing = spatium * 2;
+    const double lineY = measurePos.y() + sysStaff->y() - aboveStaffSpacing;
+
+    if (state.beyondScore()) {
+        const Measure* lastMeasure = state.staff()->score()->lastMeasure();
+        const double lineX = lastMeasure->pageBoundingRect().right() + spatium;
+        paintLine(painter, LineType::CurrentPosition, PointF(lineX, lineY), spatium, state.voice());
+        return;
+    }
+
     const int inputTicks = state.tick().ticks();
     const int measureTicks = measure->tick().ticks();
     const int ticksBeat = mu::engraving::ticks_beat(timeSig->denominator());
@@ -73,11 +92,6 @@ void NotationRuler::paint(Painter* painter, const NoteInputState& state)
         const size_t line = (segmentTicks - measureTicks) / subdivisionTicks;
         lineToSegment[line] = &segment;
     }
-
-    const size_t lineCount = timeSig->numerator() * 2;
-    const double spatium = staff->score()->style().spatium();
-    const double aboveStaffSpacing = spatium * 2;
-    const double lineY = measurePos.y() + sysStaff->y() - aboveStaffSpacing;
 
     size_t prevAccurateLine = muse::nidx;
     bool currentPositionPainted = false;
@@ -131,7 +145,7 @@ NotationRuler::LineType NotationRuler::lineType(int lineTicks, int inputTicks, s
 void NotationRuler::paintLine(Painter* painter, LineType type, const PointF& point, double spatium, voice_idx_t voiceIdx)
 {
     muse::RectF rect;
-    Color color = configuration()->selectionColor(voiceIdx);
+    muse::Color color = configuration()->selectionColor(voiceIdx);
 
     switch (type) {
     case LineType::CurrentPosition:
@@ -162,7 +176,7 @@ void NotationRuler::paintLine(Painter* painter, LineType type, const PointF& poi
 
         painter->setPen(color);
         painter->setFont(font);
-        painter->drawText(rect, AlignHCenter | AlignBottom,
+        painter->drawText(rect, AlignHCenter | AlignBottom, TextDontClip,
                           Char(static_cast<char16_t>(muse::ui::IconCode::Code::DURATION_CURSOR)));
     } else {
         painter->fillRect(rect, color);

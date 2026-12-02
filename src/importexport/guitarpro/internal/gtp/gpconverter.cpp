@@ -1,5 +1,6 @@
 #include "gpconverter.h"
 
+#include "engraving/dom/pitchspelling.h"
 #include "translation.h"
 
 #include "gpdommodel.h"
@@ -7,7 +8,8 @@
 #include "engraving/dom/arpeggio.h"
 #include "engraving/dom/bend.h"
 #include "engraving/dom/box.h"
-#include "engraving/dom/bracketItem.h"
+#include "engraving/dom/bracketitem.h"
+#include "engraving/editing/editstaffbrackets.h"
 #include "engraving/dom/chord.h"
 #include "engraving/dom/chordline.h"
 #include "engraving/dom/clef.h"
@@ -40,6 +42,7 @@
 #include "engraving/dom/spanner.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/stafftext.h"
+#include "engraving/dom/tapping.h"
 #include "engraving/dom/tempotext.h"
 #include "engraving/dom/text.h"
 #include "engraving/dom/tie.h"
@@ -49,7 +52,10 @@
 #include "engraving/dom/tuplet.h"
 #include "engraving/dom/volta.h"
 #include "engraving/dom/capo.h"
+#include "engraving/dom/stringtunings.h"
 #include "engraving/types/symid.h"
+
+#include "engraving/editing/editchord.h"
 
 #include "../utils.h"
 #include "../guitarprodrumset.h"
@@ -195,8 +201,10 @@ static ContiniousElementsBuilder::ImportType hairpinToImportType(GPBeat::Hairpin
 
 static void setPitchByOttavaType(mu::engraving::Note* note, mu::engraving::OttavaType type)
 {
-    note->setPitch(clampPitch(note->pitch() - ottavaDefault[int(type)].shift, true));
+    note->setPitch(clampPitchOctaved(note->pitch() - ottavaDefault[int(type)].shift));
 }
+
+static std::unordered_map<uint64_t, mu::engraving::StringData> stringDatas;
 
 GPConverter::GPConverter(Score* score, std::unique_ptr<GPDomModel>&& gpDom, const muse::modularity::ContextPtr& iocCtx)
     : muse::Contextable(iocCtx), _score(score), _gpDom(std::move(gpDom))
@@ -262,6 +270,7 @@ void GPConverter::convertGP()
     clearDefectedSpanner();
     fixPercussion();
     addCapos();
+    utils::addPlayCountTexts(_score);
 }
 
 void GPConverter::fixPercussion()
@@ -302,7 +311,7 @@ void GPConverter::fillTuplet()
     Tuplet* tuplet = m_nextTupletInfo.tuplet;
     ChordRest* firstCr = m_nextTupletInfo.elements.front();
     tuplet->setTrack(firstCr->track());
-    tuplet->setParent(firstCr->measure());
+    tuplet->setOwnershipParent(firstCr->measure());
     tuplet->setTick(firstCr->tick());
     tuplet->setBaseLen(Fraction(1, m_nextTupletInfo.lowestBase));
     tuplet->setTicks(m_nextTupletInfo.duration);
@@ -337,10 +346,11 @@ void GPConverter::convert(const std::vector<std::unique_ptr<GPMasterBar> >& mast
 
     addTempoMap();
     addInstrumentChanges();
-    m_guitarBendImporter->applyBendsToChords();
+    m_guitarBendImporter->addElementsToScore();
 
     addFermatas();
     addContinuousSlideHammerOn();
+    addTuning();
 }
 
 void GPConverter::convertMasterBar(const GPMasterBar* mB, Context ctx)
@@ -657,6 +667,7 @@ void GPConverter::convertNotes(const std::vector<std::shared_ptr<GPNote> >& note
     if (cr->isChord()) {
         Chord* ch = toChord(cr);
         ch->sortNotes();
+        mu::iex::guitarpro::utils::createGhostNoteParenGroups(ch);
     }
 }
 
@@ -741,14 +752,14 @@ void GPConverter::addTimeSig(const GPMasterBar* mB, Measure* measure)
     for (size_t staffIdx = 0; staffIdx < staves; ++staffIdx) {
         Staff* staff = _score->staff(staffIdx);
         if (staff->staffType()->genTimesig()) {
-            TimeSig* t = Factory::createTimeSig(_score->dummy()->segment());
+            Segment* s = measure->getSegment(SegmentType::TimeSig, tick);
+            TimeSig* t = Factory::createTimeSig(s);
             track_idx_t curTrack = staffIdx * VOICES;
             t->setTrack(curTrack);
             t->setSig(scoreTimeSig);
             if (mB->freeTime()) {
                 t->setLargeParentheses(true);
             }
-            Segment* s = measure->getSegment(SegmentType::TimeSig, tick);
             s->add(t);
         }
     }
@@ -853,7 +864,7 @@ void GPConverter::addSection(const GPMasterBar* mB, Measure* measure)
 
     if (!mB->section().first.isEmpty()) {
         Segment* s = measure->getSegment(SegmentType::ChordRest, measure->tick());
-        RehearsalMark* t = Factory::createRehearsalMark(_score->dummy()->segment());
+        RehearsalMark* t = Factory::createRehearsalMark(s);
         t->setPlainText(mB->section().first);
         t->setType(RehearsalMark::Type::Main);
         t->setTrack(0);
@@ -861,7 +872,7 @@ void GPConverter::addSection(const GPMasterBar* mB, Measure* measure)
     }
     if (!mB->section().second.isEmpty()) {
         Segment* s = measure->getSegment(SegmentType::ChordRest, measure->tick());
-        RehearsalMark* t = Factory::createRehearsalMark(_score->dummy()->segment());
+        RehearsalMark* t = Factory::createRehearsalMark(s);
         t->setPlainText(mB->section().second);
         t->setType(RehearsalMark::Type::Additional);
         t->setTrack(0);
@@ -974,11 +985,11 @@ void GPConverter::addKeySig(const GPMasterBar* mB, Measure* measure)
 
         Staff* staff = _score->staff(staffIdx);
         if (staff->staffType()->genTimesig()) {
-            KeySig* t = mu::engraving::Factory::createKeySig(_score->dummy()->segment());
+            Segment* s = measure->getSegment(SegmentType::KeySig, tick);
+            KeySig* t = mu::engraving::Factory::createKeySig(s);
             t->setTrack(staffIdx * VOICES);
             t->setKey(scoreKeySig);
             t->setMode(scoreMode);
-            Segment* s = measure->getSegment(SegmentType::KeySig, tick);
             s->add(t);
             _lastKeySigs[staffIdx] = mB->keySig();
         }
@@ -1001,25 +1012,25 @@ void GPConverter::setUpGPScore(const GPScore* gpscore)
 
     MeasureBase* m = nullptr;
     if (!_score->measures()->first()) {
-        m = Factory::createTitleVBox(_score->dummy()->system());
+        m = Factory::createTitleVBox(_score);
         _score->measures()->append(m);
     } else {
         m = _score->measures()->first();
         if (!m->isVBox()) {
-            MeasureBase* mb = Factory::createTitleVBox(_score->dummy()->system());
+            MeasureBase* mb = Factory::createTitleVBox(_score);
             _score->addMeasure(mb, m);
             m = mb;
         }
     }
 
     if (!gpscore->title().isEmpty() || engravingConfiguration()->guitarProImportExperimental()) {
-        Text* s = Factory::createText(_score->dummy(), TextStyleType::TITLE);
+        Text* s = Factory::createText(m, TextStyleType::TITLE);
         s->setPlainText(gpscore->title());
         m->add(s);
     }
     if (!gpscore->subTitle().isEmpty() || !gpscore->artist().isEmpty() || !gpscore->album().isEmpty()
         || engravingConfiguration()->guitarProImportExperimental()) {
-        Text* s = Factory::createText(_score->dummy(), TextStyleType::SUBTITLE);
+        Text* s = Factory::createText(m, TextStyleType::SUBTITLE);
         String str;
         if (!gpscore->subTitle().isEmpty()) {
             str.append(gpscore->subTitle());
@@ -1040,13 +1051,13 @@ void GPConverter::setUpGPScore(const GPScore* gpscore)
         m->add(s);
     }
     if (!gpscore->composer().isEmpty()) {
-        Text* s = Factory::createText(_score->dummy(), TextStyleType::COMPOSER);
+        Text* s = Factory::createText(m, TextStyleType::COMPOSER);
         s->setPlainText(muse::mtrc("iex_guitarpro", "Music by %1").arg(gpscore->composer()));
         m->add(s);
     }
 
     if (!gpscore->poet().isEmpty() || engravingConfiguration()->guitarProImportExperimental()) {
-        Text* s = Factory::createText(_score->dummy(), TextStyleType::LYRICIST);
+        Text* s = Factory::createText(m, TextStyleType::LYRICIST);
         if (!gpscore->poet().isEmpty()) {
             s->setPlainText(muse::mtrc("iex_guitarpro", "Words by %1").arg(gpscore->poet()));
         }
@@ -1057,6 +1068,7 @@ void GPConverter::setUpGPScore(const GPScore* gpscore)
 
 void GPConverter::setUpTracks(const std::map<int, std::unique_ptr<GPTrack> >& tracks)
 {
+    stringDatas.clear();
     for (const auto& track : tracks) {
         setUpTrack(track.second);
     }
@@ -1072,7 +1084,6 @@ void GPConverter::setUpTrack(const std::unique_ptr<GPTrack>& tR)
     Part* part = new Part(_score);
     part->setPlainLongName(tR->name());
     part->setPlainShortName(tR->shortName());
-    part->setPartName(tR->name());
     part->setId(idx);
 
     _score->appendPart(part);
@@ -1082,7 +1093,8 @@ void GPConverter::setUpTrack(const std::unique_ptr<GPTrack>& tR)
     }
 
     if (tR->staffCount() > 1) {
-        part->staff(0)->addBracket(mu::engraving::Factory::createBracketItem(_score->dummy(), BracketType::BRACE, 2));
+        EditStaffBrackets::addBracket(_score, part->staff(0)->idx(),
+                                      mu::engraving::Factory::createBracketItem(_score->dummy(), BracketType::BRACE, 2));
         part->staff(0)->setBarLineSpan(true);
     }
 
@@ -1094,6 +1106,10 @@ void GPConverter::setUpTrack(const std::unique_ptr<GPTrack>& tR)
 
     int pan_val = static_cast<int>(std::lround(tR->rse().pan * 127));
     part->instrument()->channel(0)->setPan(std::clamp(pan_val, 0, 127));
+
+    Instrument* instr = part->instrument();
+    instr->setSingleNoteDynamics(false);
+    instr->setTranspose(tR->transpose());
 
     if (midiChannel == PERC_CHANNEL) {
         String drumInstrName = tR->instrument();
@@ -1126,54 +1142,45 @@ void GPConverter::setUpTrack(const std::unique_ptr<GPTrack>& tR)
             part->instrument()->setDrumset(drumset::gpDrumset);
         }
         staff->setStaffType(Fraction(0, 1), *StaffType::preset(type));
-    }
+    } else {
+        auto staffProperties = tR->staffProperties();
 
-    std::vector<int> standartTuning = { 40, 45, 50, 55, 59, 64 };
-    Instrument* instr = part->instrument();
+        int capoFret = staffProperties.capoFret;
 
-    if (!tR->staffProperty().empty()) {
-        auto staffProperty = tR->staffProperty();
-
-        int capoFret = staffProperty[0].capoFret;
-
-        part->setCapoFret(capoFret);
         m_capoParams.insert_or_assign(part->id().toUint64(), capoFret);
-        auto tunning = staffProperty[0].tunning;
-        bool usePresetTable = staffProperty[0].ignoreFlats;
+        auto tuning = staffProperties.tuning;
+        bool usePresetTable = staffProperties.ignoreFlats;
 
         std::array<uint64_t, 3> flatPresets{ 0x3f3a36312c27, 0x3c37332e2924, 0x3f3a36312c25 };
 
         uint64_t k = 0;
-        for (size_t i = 0; i < tunning.size(); ++i) {
-            k |= (uint64_t)tunning[i] << 8 * i;
+        for (size_t i = 0; i < tuning.size(); ++i) {
+            k |= (uint64_t)tuning[i] << 8 * i;
         }
         bool useFlats
-            = usePresetTable ? std::find(flatPresets.begin(), flatPresets.end(), k) != flatPresets.end() : staffProperty[0].useFlats;
-        auto fretCount = staffProperty[0].fretCount;
+            = usePresetTable ? std::find(flatPresets.begin(), flatPresets.end(), k) != flatPresets.end() : staffProperties.useFlats;
+        auto fretCount = staffProperties.fretCount;
 
-        if (tunning.empty()) {
-            tunning = standartTuning;
+        if (tuning.empty()) {
+            tuning = utils::standardTuningFor(25, 6); // 6 string guitar
         }
 
         int transpose = tR->transpose();
-        for (auto& t : tunning) {
+        for (auto& t : tuning) {
             t -= transpose;
         }
 
-        StringData stringData = StringData(fretCount, static_cast<int>(tunning.size()), tunning.data(), useFlats);
-        instr->setStringData(stringData);
-    } else if (!instr->useDrumset()) {
-        StringData stringData = StringData(24, static_cast<int>(standartTuning.size()), standartTuning.data());
+        StringData stringData = StringData(fretCount, static_cast<int>(tuning.size()), tuning.data(), useFlats);
+        stringDatas.insert_or_assign(part->id().toUint64(), stringData);
+        // We're using Tuning String for non-standard string data
+        // Instrument string data should be set to the standard
+        tuning = utils::standardTuningFor(programm, (int)tuning.size());
+        for (auto& t : tuning) {
+            t -= tR->transpose();
+        }
+        stringData = StringData(fretCount, static_cast<int>(tuning.size()), tuning.data());
         instr->setStringData(stringData);
     }
-
-    instr->setSingleNoteDynamics(false);
-
-    // this code sets score lyrics from the first processed track.
-//    if (_score->OffLyrics.isEmpty())
-//        _score->OffLyrics = tR->lyrics();
-
-    instr->setTranspose(tR->transpose());
 }
 
 void GPConverter::collectTempoMap(const GPMasterTracks* mTr)
@@ -1264,7 +1271,15 @@ void GPConverter::addContinuousSlideHammerOn()
             }
 
             if (nextCr->isChord() && !toChord(nextCr)->graceNotes().empty()) {
-                nextCr = toChord(nextCr)->graceNotes().front();
+                Chord* firstGrace = toChord(nextCr)->graceNotes().front();
+                bool isDiveGrace = false;
+                if (!firstGrace->notes().empty()) {
+                    Note* gn = firstGrace->notes().front();
+                    isDiveGrace = gn->ghost() || gn->diveFor() || gn->diveBack();
+                }
+                if (!isDiveGrace) {
+                    nextCr = firstGrace;
+                }
             }
         }
 
@@ -1302,6 +1317,10 @@ void GPConverter::addContinuousSlideHammerOn()
             GuitarBend* bend = bendNote->bendFor();
 
             while (bend) {
+                if (bend->isDive()) {
+                    break;
+                }
+
                 bendNote = bend->endNote();
                 IF_ASSERT_FAILED(bendNote) {
                     LOGE() << "glissando start note may be incorrect";
@@ -1327,14 +1346,12 @@ void GPConverter::addContinuousSlideHammerOn()
 
         /// Layout info
         if (slide.second == SlideHammerOn::LegatoSlide || slide.second == SlideHammerOn::Slide) {
-            Glissando* gl = mu::engraving::Factory::createGlissando(_score->dummy());
-            gl->setAnchor(Spanner::Anchor::NOTE);
+            Glissando* gl = mu::engraving::Factory::createGlissando(startNote);
             gl->setStartElement(startNote);
             gl->setTrack(track);
             gl->setTick(startTick);
             gl->setTick2(endNote->chord()->tick());
             gl->setEndElement(endNote);
-            gl->setParent(startNote);
             gl->setText(u"");
             gl->setGlissandoType(GlissandoType::STRAIGHT);
             gl->setGlissandoShift(slide.second == SlideHammerOn::Slide);
@@ -1485,7 +1502,6 @@ void GPConverter::addTempoMap()
             tt->setXmlText(tempoText);
             tt->setTrack(0);
             segment->add(tt);
-            _score->setTempo(tick, tt->tempo());
 
             if (_lastGradualTempoChange) {
                 _lastGradualTempoChange->setTick2(tick);
@@ -1508,7 +1524,7 @@ void GPConverter::addTempoMap()
             }
 
             if (tempIt->second.linear) {
-                GradualTempoChange* tempoChange = Factory::createGradualTempoChange(segment);
+                GradualTempoChange* tempoChange = Factory::createGradualTempoChange(_score->dummy());
                 tempoChange->setTick(tick);
                 tempoChange->setTrack(0);
                 _lastGradualTempoChange = tempoChange;
@@ -1526,10 +1542,7 @@ void GPConverter::addInstrumentChanges()
             int bar = soundAutomation.second.bar;
             float pos = soundAutomation.second.position;
 
-            Measure* m = _score->crMeasure(bar);
-            Segment* seg = m->first(SegmentType::ChordRest);
             int trackIdx = track.second->idx();
-            float position = soundAutomation.second.position; // offset for automation segment in current measure
 
             int midiProgramm = 0;
             String instrName;
@@ -1548,6 +1561,17 @@ void GPConverter::addInstrumentChanges()
                 continue;
             }
 
+            Measure* m = _score->crMeasure(bar);
+            Segment* seg = m->first(SegmentType::ChordRest);
+            if (pos != 0) {
+                // searching for correct segment to put instrument change
+                Fraction tick = m->tick() + Fraction::fromTicks(pos * Constants::DIVISION);
+                Segment* positionedSegment = m->findSegment(SegmentType::ChordRest, tick);
+                if (positionedSegment) {
+                    seg = positionedSegment;
+                }
+            }
+
             Instrument instr;
             instr.setTranspose(track.second->transpose());
             instr.setStringData(*_score->parts()[trackIdx]->instrument()->stringData());
@@ -1556,18 +1580,9 @@ void GPConverter::addInstrumentChanges()
                 instr.setDrumset(drumset::gpDrumset);
             }
 
-            InstrumentChange* instrCh =  Factory::createInstrumentChange(_score->dummy()->segment(), instr);
+            InstrumentChange* instrCh =  Factory::createInstrumentChange(seg, instr);
             instrCh->setTrack(trackIdx * VOICES);
             instrCh->setXmlText(instrName);
-
-            if (position != 0) {
-                // searching for correct segment to put instrument change
-                Fraction tick = m->tick() + Fraction::fromTicks(position * Constants::DIVISION);
-                Segment* positionedSegment = m->findSegment(SegmentType::ChordRest, tick);
-                if (positionedSegment) {
-                    seg = positionedSegment;
-                }
-            }
 
             seg->add(instrCh);
         }
@@ -1675,7 +1690,7 @@ void GPConverter::addClef(const GPBar* bar, int curTrack)
     }
 
     Segment* s = lastMeasure->getSegment(SegmentType::HeaderClef, tick);
-    Clef* cl = mu::engraving::Factory::createClef(_score->dummy()->segment());
+    Clef* cl = mu::engraving::Factory::createClef(s);
     cl->setTrack(curTrack);
     cl->setClefType(clef);
 
@@ -1686,7 +1701,7 @@ void GPConverter::addClef(const GPBar* bar, int curTrack)
 Measure* GPConverter::addMeasure(const GPMasterBar* mB)
 {
     Fraction tick = _score->measures()->last() ? _score->measures()->last()->endTick() : Fraction(0, 1);
-    Measure* measure = Factory::createMeasure(_score->dummy()->system());
+    Measure* measure = Factory::createMeasure(_score);
     measure->setTick(tick);
     GPMasterBar::TimeSig sig = mB->timeSig();
     auto scoreTimeSig = Fraction(sig.numerator, sig.denominator);
@@ -1719,9 +1734,9 @@ ChordRest* GPConverter::addChordRest(const GPBeat* beat, const Context& ctx)
 
     ChordRest* cr{ nullptr };
     if (beat->isRest()) {
-        cr = Factory::createRest(_score->dummy()->segment());
+        cr = Factory::createRest(_score->dummy());
     } else {
-        cr = Factory::createChord(_score->dummy()->segment());
+        cr = Factory::createChord(_score->dummy());
     }
 
     cr->setTrack(ctx.curTrack);
@@ -1811,9 +1826,9 @@ void GPConverter::addOrnament(const GPNote* gpnote, Note* note)
         return SymId::ornamentUpPrall;
     };
 
-    Articulation* art = mu::engraving::Factory::createArticulation(_score->dummy()->chord());
+    Articulation* art = mu::engraving::Factory::createArticulation(_score->dummy());
     art->setSymId(scoreOrnament(gpnote->ornament()));
-    if (!_score->toggleArticulation(note, art)) {
+    if (!EditChord::toggleArticulation(_score, note, art)) {
         delete art;
     }
 }
@@ -1836,7 +1851,7 @@ Note* GPConverter::addHarmonic(const GPNote* gpnote, Note* note)
 
     Note* hnote = nullptr;
     if (gpnote->harmonic().type != GPNote::Harmonic::Type::Natural) {
-        hnote = mu::engraving::Factory::createNote(_score->dummy()->chord());
+        hnote = mu::engraving::Factory::createNote(note->chord());
         hnote->setTrack(note->track());
         hnote->setString(note->string());
         hnote->setPitch(note->pitch());
@@ -1864,7 +1879,7 @@ Note* GPConverter::addHarmonic(const GPNote* gpnote, Note* note)
     int harmonicFret = utils::harmonicOvertone(note, gpnote->harmonic().fret, gproHarmonicType);
     int string = harmonicNote->string();
     int harmonicPitch = harmonicNote->part()->instrument()->stringData()->getPitch(string,
-                                                                                   harmonicFret + harmonicNote->part()->capoFret(),
+                                                                                   harmonicFret + capoFret(harmonicNote->part()),
                                                                                    harmonicNote->staff());
 
     harmonicNote->setPitch(harmonicPitch);
@@ -1901,7 +1916,7 @@ void GPConverter::addAccent(const GPNote* gpnote, Note* note)
 
     for (size_t flagIdx = 0; flagIdx < gpnote->accents().size(); flagIdx++) {
         if (gpnote->accents()[flagIdx] && symbolsIds.find(accentType(flagIdx)) == symbolsIds.end()) {
-            Articulation* art = mu::engraving::Factory::createArticulation(_score->dummy()->chord());
+            Articulation* art = mu::engraving::Factory::createArticulation(note->chord());
             art->setSymId(accentType(flagIdx));
             note->chord()->add(art);
         }
@@ -1952,7 +1967,7 @@ void GPConverter::addSingleSlide(const GPNote* gpnote, Note* note)
 
     for (size_t flagIdx = 2; flagIdx < gpnote->slides().size(); flagIdx++) {
         if (gpnote->slides()[flagIdx]) {
-            ChordLine* cl = Factory::createChordLine(_score->dummy()->chord());
+            ChordLine* cl = Factory::createChordLine(note->chord());
             cl->setChordLineType(slideType(flagIdx));
             cl->setStraight(true);
             note->chord()->add(cl);
@@ -1975,7 +1990,7 @@ void GPConverter::addPickScrape(const GPNote* gpnote, Note* note)
 {
     if (gpnote->pickScrape() != GPNote::PickScrape::None && m_currentGPBeat) {
         if (engravingConfiguration()->guitarProImportExperimental()) {
-            ChordLine* cl = mu::engraving::Factory::createChordLine(_score->dummy()->chord());
+            ChordLine* cl = mu::engraving::Factory::createChordLine(note->chord());
             cl->setChordLineType(gpnote->pickScrape() == GPNote::PickScrape::Down ? ChordLineType::FALL : ChordLineType::DOIT);
             cl->setWavy(true);
             note->chord()->add(cl);
@@ -1993,6 +2008,63 @@ void GPConverter::collectHammerOn(const GPNote* gpnote, Note* note)
     }
 }
 
+static mu::engraving::PitchValues gpBendCurveToPitchValues(const GPNote::Bend& b)
+{
+    using namespace mu::engraving;
+
+    auto gpTimeToMuTime = [] (float time) {
+        return time * PitchValue::MAX_TIME / 100;
+    };
+
+    //! NOTE: In GPX format, -1 means "not set". Normalize to sensible defaults.
+    const float originOffset = std::max(0.f, b.originOffset);
+    const float destOffset = std::max(0.f, b.destinationOffset);
+    const bool hasMiddleValue = (b.middleValue != -1) && !(b.middleOffset1 == 12 && b.middleOffset2 == 12);
+
+    PitchValues pitchValues;
+
+    pitchValues.push_back(PitchValue(gpTimeToMuTime(originOffset), b.originValue));
+    PitchValue lastPoint = pitchValues.back();
+
+    if (hasMiddleValue) {
+        if (PitchValue value(gpTimeToMuTime(b.middleOffset1), b.middleValue);
+            b.middleOffset1 >= 0 && b.middleOffset1 < destOffset && value != lastPoint) {
+            pitchValues.push_back(std::move(value));
+        }
+
+        if (PitchValue value(gpTimeToMuTime(b.middleOffset2), b.middleValue);
+            b.middleOffset2 >= 0 && b.middleOffset2 != b.middleOffset1
+            && b.middleOffset2 < destOffset
+            && value != lastPoint) {
+            pitchValues.push_back(std::move(value));
+        }
+
+        if (b.middleOffset1 == -1 && b.middleOffset2 == -1 && b.middleValue != -1) {
+            //!@NOTE It seems when middle point is places exactly in the middle
+            //!of bend  GP6 stores this value equal -1
+            if (destOffset > 50) {
+                pitchValues.push_back(PitchValue(gpTimeToMuTime(50), b.middleValue));
+            }
+        }
+    }
+
+    if (b.destinationOffset <= 0) {
+        if (hasMiddleValue) {
+            PitchValue fixGpxValue = PitchValue(gpTimeToMuTime(50), b.middleValue);
+            if (b.middleValue > b.destinationValue && pitchValues.back() != fixGpxValue) {
+                pitchValues.push_back(fixGpxValue);
+            }
+        }
+        pitchValues.push_back(PitchValue(gpTimeToMuTime(100), b.destinationValue)); //! In .gpx this value might be exist
+    } else {
+        if (PitchValue value(gpTimeToMuTime(destOffset), b.destinationValue); value != pitchValues.back()) {
+            pitchValues.push_back(std::move(value));
+        }
+    }
+
+    return pitchValues;
+}
+
 void GPConverter::addBend(const GPNote* gpnote, Note* note)
 {
     if (!gpnote->bend() || gpnote->bend()->isEmpty()) {
@@ -2001,55 +2073,7 @@ void GPConverter::addBend(const GPNote* gpnote, Note* note)
 
     using namespace mu::engraving;
 
-    auto gpTimeToMuTime = [] (float time) {
-        return time * PitchValue::MAX_TIME / 100;
-    };
-
-    const GPNote::Bend* gpBend = gpnote->bend();
-
-    bool bendHasMiddleValue = true;
-    if (gpBend->middleOffset1 == 12 && gpBend->middleOffset2 == 12) {
-        bendHasMiddleValue = false;
-    }
-
-    PitchValues pitchValues;
-
-    pitchValues.push_back(PitchValue(gpTimeToMuTime(gpBend->originOffset), gpBend->originValue));
-    PitchValue lastPoint = pitchValues.back();
-
-    if (bendHasMiddleValue) {
-        if (PitchValue value(gpTimeToMuTime(gpBend->middleOffset1), gpBend->middleValue);
-            gpBend->middleOffset1 >= 0 && gpBend->middleOffset1 < gpBend->destinationOffset && value != lastPoint) {
-            pitchValues.push_back(std::move(value));
-        }
-
-        if (PitchValue value(gpTimeToMuTime(gpBend->middleOffset2), gpBend->middleValue);
-            gpBend->middleOffset2 >= 0 && gpBend->middleOffset2 != gpBend->middleOffset1
-            && gpBend->middleOffset2 < gpBend->destinationOffset
-            && value != lastPoint) {
-            pitchValues.push_back(std::move(value));
-        }
-
-        if (gpBend->middleOffset1 == -1 && gpBend->middleOffset2 == -1 && gpBend->middleValue != -1) {
-            //!@NOTE It seems when middle point is places exactly in the middle
-            //!of bend  GP6 stores this value equal -1
-            if (gpBend->destinationOffset > 50) {
-                pitchValues.push_back(PitchValue(gpTimeToMuTime(50), gpBend->middleValue));
-            }
-        }
-    }
-
-    if (gpBend->destinationOffset <= 0) {
-        PitchValue fixGpxValue = PitchValue(gpTimeToMuTime(50), gpBend->middleValue);
-        if (gpBend->middleValue > gpBend->destinationValue && pitchValues.back() != fixGpxValue) {
-            pitchValues.push_back(fixGpxValue);
-        }
-        pitchValues.push_back(PitchValue(gpTimeToMuTime(100), gpBend->destinationValue)); //! In .gpx this value might be exist
-    } else {
-        if (PitchValue value(gpTimeToMuTime(gpBend->destinationOffset), gpBend->destinationValue); value != lastPoint) {
-            pitchValues.push_back(std::move(value));
-        }
-    }
+    PitchValues pitchValues = gpBendCurveToPitchValues(*gpnote->bend());
 
     if (pitchValues.size() < 2) {
         return;
@@ -2090,9 +2114,18 @@ void GPConverter::setPitch(Note* note, const GPNote::MidiPitch& midiPitch)
         //       instead.
         pitch = note->part()->instrument()->channel(0)->program();
     } else {
-        pitch
-            = note->part()->instrument()->stringData()->getPitch(musescoreString, midiPitch.fret + note->part()->capoFret(),
-                                                                 nullptr) + note->part()->instrument()->transpose().chromatic;
+        if (stringDatas.empty()) {
+            pitch = note->part()->instrument()->stringData()->getPitch(musescoreString, midiPitch.fret + capoFret(note->part()),
+                                                                       nullptr) + note->part()->instrument()->transpose().chromatic;
+        } else {
+            if (const auto sd = stringDatas.find(note->part()->id().toUint64()); sd != stringDatas.end()) {
+                pitch = sd->second.getPitch(musescoreString, midiPitch.fret + capoFret(note->part()),
+                                            nullptr) + note->part()->instrument()->transpose().chromatic;
+            } else {
+                pitch = note->part()->instrument()->stringData()->getPitch(musescoreString, midiPitch.fret + capoFret(note->part()),
+                                                                           nullptr) + note->part()->instrument()->transpose().chromatic;
+            }
+        }
     }
 
     pitch = std::clamp(pitch, 0, 127);
@@ -2124,28 +2157,10 @@ void GPConverter::setPitch(Note* note, const GPNote::MidiPitch& midiPitch)
 
 void GPConverter::setTpc(Note* note, int accidental)
 {
-    std::map<int, int> toneToTpc = {
-        { 0,  14 },
-        { 1,  21 },
-        { 2,  16 },
-        { 3,  11 },
-        { 4,  18 },
-        { 5,  13 },
-        { 6,  20 },
-        { 7,  15 },
-        { 8,  22 },
-        { 9,  17 },
-        { 10, 24 },
-        { 11, 19 },
-    };
-
-    if (note->staff()->capo({ 0, 1 }).fretPosition != 0 || accidental == GPNote::invalidAccidental) {
+    if (0 == accidental || accidental == GPNote::invalidAccidental) {
         note->setTpcFromPitch();
     } else {
-        int tone = (note->pitch() - accidental + 12) % 12;
-        int tpc = toneToTpc[tone] + accidental * 7;
-        note->setTpc1(tpc);
-        note->setTpc2(tpc);
+        note->setTpcFromPitch(accidental < 0 ? Prefer::FLATS : Prefer::SHARPS);
     }
 }
 
@@ -2187,7 +2202,7 @@ void GPConverter::addDynamic(const GPBeat* gpb, ChordRest* cr)
         return u"ppp";
     };
 
-    Dynamic* dynamic = Factory::createDynamic(_score->dummy()->segment());
+    Dynamic* dynamic = Factory::createDynamic(cr->segment());
     dynamic->setTrack(cr->track());
     dynamic->setDynamicType(convertDynamic(gpb->dynamic()));
     cr->segment()->add(dynamic);
@@ -2200,8 +2215,8 @@ void GPConverter::addTie(const GPNote* gpnote, Note* note, TieMap& ties)
         return;
     }
 
-    auto startTie = [](Note* startNote, Score* sc, TieMap& ties, track_idx_t curTrack) {
-        Tie* tie = Factory::createTie(sc->dummy());
+    auto startTie = [](Note* startNote, TieMap& ties, track_idx_t curTrack) {
+        Tie* tie = Factory::createTie(startNote);
         startNote->add(tie);
         ties[curTrack].push_back(tie);
     };
@@ -2228,7 +2243,7 @@ void GPConverter::addTie(const GPNote* gpnote, Note* note, TieMap& ties)
                 if (m_tremolosInChords.find(startChord) != m_tremolosInChords.end()) {
                     TremoloType type = m_tremolosInChords.at(startChord);
                     DO_ASSERT(!isTremoloTwoChord(type));
-                    TremoloSingleChord* t = Factory::createTremoloSingleChord(_score->dummy()->chord());
+                    TremoloSingleChord* t = Factory::createTremoloSingleChord(endChord);
                     t->setTremoloType(type);
                     endChord->add(t);
                     muse::remove(m_tremolosInChords, startChord);
@@ -2241,10 +2256,10 @@ void GPConverter::addTie(const GPNote* gpnote, Note* note, TieMap& ties)
     };
 
     if (gpnote->tieType() == GPNote::TieType::Start) {
-        startTie(note, _score, ties, note->track());
+        startTie(note, ties, note->track());
     } else if (gpnote->tieType() == GPNote::TieType::Mediate) {
         endTie(note, ties, note->track());
-        startTie(note, _score, ties, note->track());
+        startTie(note, ties, note->track());
     } else if (gpnote->tieType() == GPNote::TieType::End) {
         endTie(note, ties, note->track());
     }
@@ -2357,8 +2372,27 @@ void GPConverter::addPalmMute(const GPBeat* gpbeat, ChordRest* cr)
 
 void GPConverter::addDive(const GPBeat* beat, ChordRest* cr)
 {
-    m_continiousElementsBuilder->buildContiniousElement(cr, ElementType::WHAMMY_BAR, ContiniousElementsBuilder::ImportType::WHAMMY_BAR,
-                                                        beat->dive());
+    if (!beat->hasWhammy() || !cr->isChord()) {
+        return;
+    }
+
+    //! GPX reuses the same GPBeat pointer for multiple beat positions — treat as hold.
+    const track_idx_t track = cr->track();
+    PitchValues pitchValues;
+    if (m_lastWhammyBeat[track] == beat && beat->whammy().destinationValue != 0) {
+        const float holdValue = beat->whammy().destinationValue;
+        pitchValues.push_back(PitchValue(0, holdValue));
+        pitchValues.push_back(PitchValue(PitchValue::MAX_TIME, holdValue));
+    } else {
+        pitchValues = gpBendCurveToPitchValues(beat->whammy());
+    }
+    m_lastWhammyBeat[track] = beat;
+
+    if (pitchValues.size() < 2) {
+        return;
+    }
+
+    m_guitarBendImporter->collectDive(toChord(cr), pitchValues);
 }
 
 void GPConverter::addPickScrape(const GPBeat* beat, ChordRest* cr)
@@ -2427,7 +2461,6 @@ void GPConverter::addFretDiagram(const GPBeat* gpnote, ChordRest* cr, const Cont
     if (asHarmony) {
         Harmony* h = Factory::createHarmony(cr->segment());
         h->setTrack(cr->track());
-        h->setParent(cr->segment());
         h->setHarmonyType(HarmonyType::STANDARD);
         h->setHarmony(diagram.name); // F#dim7
         h->setPlainText(h->harmonyName());
@@ -2435,7 +2468,7 @@ void GPConverter::addFretDiagram(const GPBeat* gpnote, ChordRest* cr, const Cont
         return;
     }
 
-    FretDiagram* fretDiagram = mu::engraving::Factory::createFretDiagram(_score->dummy()->segment());
+    FretDiagram* fretDiagram = mu::engraving::Factory::createFretDiagram(cr->segment());
     fretDiagram->setTrack(cr->track());
     fretDiagram->setStrings(diagram.stringCount);
     fretDiagram->setFretOffset(diagram.baseFret);
@@ -2474,7 +2507,7 @@ void GPConverter::addSlapped(const GPBeat* beat, ChordRest* cr)
         return;
     }
 
-    Articulation* art = mu::engraving::Factory::createArticulation(_score->dummy()->chord());
+    Articulation* art = mu::engraving::Factory::createArticulation(cr);
     art->setTextType(ArticulationTextType::SLAP);
     cr->add(art);
 }
@@ -2485,7 +2518,7 @@ void GPConverter::addPopped(const GPBeat* beat, ChordRest* cr)
         return;
     }
 
-    Articulation* art = mu::engraving::Factory::createArticulation(_score->dummy()->chord());
+    Articulation* art = mu::engraving::Factory::createArticulation(cr);
     art->setTextType(ArticulationTextType::POP);
     cr->add(art);
 }
@@ -2504,7 +2537,7 @@ void GPConverter::addBrush(const GPBeat* beat, ChordRest* cr)
         }
     };
 
-    Arpeggio* arp = mu::engraving::Factory::createArpeggio(_score->dummy()->chord());
+    Arpeggio* arp = mu::engraving::Factory::createArpeggio(_score->dummy());
     arp->setArpeggioType(brushType(beat->brush()));
     arp->setStretch(beat->arpeggioStretch());
 
@@ -2525,7 +2558,7 @@ void GPConverter::addArpeggio(const GPBeat* beat, ChordRest* cr)
         }
     };
 
-    Arpeggio* arp = mu::engraving::Factory::createArpeggio(_score->dummy()->chord());
+    Arpeggio* arp = mu::engraving::Factory::createArpeggio(_score->dummy());
     arp->setArpeggioType(arpeggioType(beat->arpeggio()));
     arp->setStretch(beat->arpeggioStretch());
     cr->add(arp);
@@ -2544,7 +2577,6 @@ void GPConverter::addTimer(const GPBeat* beat, ChordRest* cr)
     st->setPlainText(String::number(minutes)
                      + u':'
                      + (seconds < 10 ? u'0' + String::number(seconds) : String::number(seconds)));
-    st->setParent(cr->segment());
     st->setTrack(cr->track());
     cr->segment()->add(st);
 }
@@ -2621,7 +2653,7 @@ void GPConverter::addTuplet(const GPBeat* beat, ChordRest* cr)
     m_nextTupletInfo.lowestBase = std::min(m_nextTupletInfo.lowestBase, cr->ticks().denominator());
 
     if (!m_nextTupletInfo.tuplet) {
-        m_nextTupletInfo.tuplet  = Factory::createTuplet(_score->dummy()->measure());
+        m_nextTupletInfo.tuplet  = Factory::createTuplet(_score->dummy());
         m_nextTupletInfo.tuplet->setRatio(currentTupletType);
         m_nextTupletInfo.ratio = currentTupletType;
         m_nextTupletInfo.measure = cr->measure();
@@ -2678,9 +2710,9 @@ void GPConverter::addFadding(const GPBeat* beat, ChordRest* cr)
         }
     };
 
-    Articulation* art = mu::engraving::Factory::createArticulation(_score->dummy()->chord());
+    Articulation* art = mu::engraving::Factory::createArticulation(_score->dummy());
     art->setSymId(scoreFadding(beat->fadding()));
-    if (!_score->toggleArticulation(toChord(cr)->upNote(), art)) {
+    if (!EditChord::toggleArticulation(_score, toChord(cr)->upNote(), art)) {
         delete art;
     }
 }
@@ -2708,9 +2740,9 @@ void GPConverter::addPickStroke(const GPBeat* beat, ChordRest* cr)
         }
     };
 
-    Articulation* art = mu::engraving::Factory::createArticulation(_score->dummy()->chord());
+    Articulation* art = mu::engraving::Factory::createArticulation(_score->dummy());
     art->setSymId(scorePickStroke(beat->pickStroke()));
-    if (!_score->toggleArticulation(toChord(cr)->upNote(), art)) {
+    if (!EditChord::toggleArticulation(_score, toChord(cr)->upNote(), art)) {
         delete art;
     }
 }
@@ -2732,7 +2764,7 @@ void GPConverter::addTremolo(const GPBeat* beat, ChordRest* cr)
         }
     };
 
-    TremoloSingleChord* t = Factory::createTremoloSingleChord(_score->dummy()->chord());
+    TremoloSingleChord* t = Factory::createTremoloSingleChord(_score->dummy());
     t->setTremoloType(scoreTremolo(beat->tremolo()));
     Chord* ch = toChord(cr);
     ch->add(t);
@@ -2755,9 +2787,9 @@ void GPConverter::addWah(const GPBeat* beat, ChordRest* cr)
         return SymId::brassMuteClosed;
     };
 
-    Articulation* art = Factory::createArticulation(_score->dummy()->chord());
+    Articulation* art = Factory::createArticulation(_score->dummy());
     art->setSymId(scoreWah(beat->wah()));
-    if (!_score->toggleArticulation(toChord(cr)->upNote(), art)) {
+    if (!EditChord::toggleArticulation(_score, toChord(cr)->upNote(), art)) {
         delete art;
     }
 }
@@ -2771,14 +2803,14 @@ void GPConverter::addGolpe(const GPBeat* beat, ChordRest* cr)
         return;
     }
 
-    Articulation* art = Factory::createArticulation(_score->dummy()->chord());
+    Articulation* art = Factory::createArticulation(_score->dummy());
     art->setSymId(SymId::guitarGolpe);
 
     if (beat->golpe() == GPBeat::Golpe::Thumb) {
         art->setAnchor(ArticulationAnchor::BOTTOM);
     }
 
-    if (!_score->toggleArticulation(toChord(cr)->upNote(), art)) {
+    if (!EditChord::toggleArticulation(_score, toChord(cr)->upNote(), art)) {
         delete art;
     }
 }
@@ -2833,7 +2865,7 @@ void GPConverter::addLyrics(const GPBeat* beat, ChordRest* cr, const Context& ct
         return;
     }
 
-    Lyrics* lyr = Factory::createLyrics(_score->dummy()->chord());
+    Lyrics* lyr = Factory::createLyrics(_score->dummy());
 
     if (lyrStr.back() == '-') {
         lyr->setSyllabic(LyricsSyllabic::MIDDLE);
@@ -2977,6 +3009,56 @@ void GPConverter::setBeamMode(const GPBeat* beat, ChordRest* cr, Measure* measur
     m_previousBeamMode = beamMode;
 }
 
+void GPConverter::addTuning()
+{
+    const Measure* m = _score->firstMeasure();
+
+    // NOTE: GP doesn't support multiple tunings on one part
+    // We're safe to just take the very first chord rest segment
+    // and check if it has any non-standard tuning
+    const Fraction& f{ 0, 1 };
+
+    for (auto p : _score->parts()) {
+        for (auto s : p->staves()) {
+            if (!s->isPrimaryStaff()) {
+                continue;
+            }
+
+            Segment* seg = m->findSegment(SegmentType::ChordRest, f);
+
+            IF_ASSERT_FAILED(seg) {
+                LOGE() << "First measure MUST has a chord rest segment after import";
+                return;
+            }
+
+            if (stringDatas.find(p->id().toUint64()) == stringDatas.end()) {
+                continue;
+            }
+
+            const StringData sd = stringDatas.at(p->id().toUint64());
+            std::vector<int> tuning(sd.strings());
+            for (size_t i = 0; i < tuning.size(); ++i) {
+                tuning[i] = sd.stringList().at(i).pitch + p->instrument()->transpose().chromatic;
+            }
+
+            if (utils::isStandardTuning(p->instrument()->channel(0)->program(), tuning)) {
+                continue;
+            }
+
+            StringTunings* tun = Factory::createStringTunings(seg);
+            tun->setStringData(sd);
+            tun->setTrack(staff2track(s->idx()));
+            seg->add(tun);
+        }
+    }
+}
+
+int GPConverter::capoFret(const Part* part) const
+{
+    const auto it = m_capoParams.find(part->id().toUint64());
+    return it != m_capoParams.end() ? it->second : 0;
+}
+
 void GPConverter::addCapos()
 {
     const Measure* firstMeasure = _score->firstMeasure();
@@ -2995,7 +3077,7 @@ void GPConverter::addCapos()
             params.transposeMode = CapoParams::TransposeMode::TAB_ONLY;
             params.fretPosition = it->second;
 
-            Capo* capo = Factory::createCapo(_score->dummy()->segment());
+            Capo* capo = Factory::createCapo(_score->dummy());
             capo->setTrack(track);
             capo->setParams(params);
             segment->add(capo);

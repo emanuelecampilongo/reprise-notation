@@ -47,6 +47,8 @@ QString EditStyleUtils::pageCodeForElement(const EngravingItem* element)
         return "spacing";
 
     case ElementType::INSTRUMENT_NAME:
+        return "instrument-names";
+
     case ElementType::TEXT:
     case ElementType::HARP_DIAGRAM: {
         if (element->isText()) {
@@ -175,6 +177,9 @@ QString EditStyleUtils::pageCodeForElement(const EngravingItem* element)
     case ElementType::STAFF_TEXT:
         return "staff-text";
 
+    case ElementType::STAVE_SHARING_LABEL:
+        return "stave-sharing";
+
     case ElementType::TEMPO_TEXT:
         return "tempo-text";
 
@@ -294,6 +299,9 @@ QString EditStyleUtils::subPageCodeForElement(const EngravingItem* element)
         case TextStyleType::STAFF:
             return "staff";
 
+        case TextStyleType::STAVE_SHARING:
+            return "stave-sharing";
+
         case TextStyleType::EXPRESSION:
             return "expression";
 
@@ -393,6 +401,9 @@ QString EditStyleUtils::subPageCodeForElement(const EngravingItem* element)
         case TextStyleType::PALM_MUTE:
             return "palm-mute";
 
+        case TextStyleType::JIANPU_NUMBER:
+            return "jianpu-number";
+
         case TextStyleType::USER1:
             return "user1";
 
@@ -431,6 +442,7 @@ QString EditStyleUtils::subPageCodeForElement(const EngravingItem* element)
 
         case TextStyleType::DYNAMICS:
         case TextStyleType::DEFAULT:
+        case TextStyleType::GROUP_BRACKET:
         case TextStyleType::TEXT_TYPES:
         case TextStyleType::IGNORED_TYPES:
             return QString();

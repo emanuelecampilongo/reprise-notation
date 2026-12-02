@@ -31,8 +31,12 @@ import MuseScore.Preferences
 Page {
     id: root
 
-    title: qsTrc("appshell/gettingstarted", "Welcome to Reprise Notation")
-    explanation: qsTrc("appshell/gettingstarted", "Let’s get started by choosing a theme.")
+    title: qsTrc("appshell/gettingstarted", "Benvenuti in Reprise Notation")
+    explanation: introduction.text + "\n\n" + qsTrc("appshell/gettingstarted", "Scegli il tema per iniziare.")
+
+    RepriseIntroduction {
+        id: introduction
+    }
 
     titleContentSpacing: model.isFollowSystemThemeAvailable ? 24 : 28
 
@@ -78,7 +82,9 @@ Page {
             Layout.alignment: Qt.AlignCenter
 
             themes: model.highContrastEnabled ? model.highContrastThemes : model.generalThemes
+            themeCodes: model.highContrastEnabled ? model.highContrastThemeCodes : model.generalThemeCodes
             currentThemeCode: model.currentThemeCode
+            highContrast: model.highContrastEnabled
 
             spacing: 48
 
@@ -98,9 +104,6 @@ Page {
 
             colors: model.accentColors
             currentColorIndex: model.currentAccentColorIndex
-
-            sampleSize: 20
-            spacing: 4
 
             navigationPanel.section: root.navigationSection
             navigationPanel.order: root.navigationStartRow + 3

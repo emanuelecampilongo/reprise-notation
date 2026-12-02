@@ -34,7 +34,7 @@
 #include "midi/imidioutport.h"
 #include "midi/imidiinport.h"
 #include "playback/iplaybackconfiguration.h"
-#include "global/iinteractive.h"
+#include "interactive/iinteractive.h"
 
 namespace mu::preferences {
 class AudioMidiPreferencesModel : public QObject, public muse::Contextable, public muse::async::Asyncable
@@ -42,7 +42,8 @@ class AudioMidiPreferencesModel : public QObject, public muse::Contextable, publ
     Q_OBJECT
     QML_ELEMENT;
 
-    Q_PROPERTY(int currentAudioApiIndex READ currentAudioApiIndex WRITE setCurrentAudioApiIndex NOTIFY currentAudioApiIndexChanged)
+    Q_PROPERTY(
+        int currentAudioDriverIndex READ currentAudioDriverIndex WRITE setCurrentAudioDriverIndex NOTIFY currentAudioDriverIndexChanged)
 
     Q_PROPERTY(QVariantList midiInputDevices READ midiInputDevices NOTIFY midiInputDevicesChanged)
     Q_PROPERTY(QString midiInputDeviceId READ midiInputDeviceId NOTIFY midiInputDeviceIdChanged)
@@ -67,9 +68,9 @@ class AudioMidiPreferencesModel : public QObject, public muse::Contextable, publ
     muse::GlobalInject<muse::audio::IAudioConfiguration> audioConfiguration;
     muse::GlobalInject<muse::midi::IMidiConfiguration> midiConfiguration;
     muse::GlobalInject<playback::IPlaybackConfiguration> playbackConfiguration;
-    muse::ContextInject<muse::audio::IAudioDriverController> audioDriverController = { this };
-    muse::ContextInject<muse::midi::IMidiOutPort> midiOutPort = { this };
-    muse::ContextInject<muse::midi::IMidiInPort> midiInPort = { this };
+    muse::GlobalInject<muse::midi::IMidiOutPort> midiOutPort;
+    muse::GlobalInject<muse::midi::IMidiInPort> midiInPort;
+    muse::GlobalInject<muse::audio::IAudioDriverController> audioDriverController;
     muse::ContextInject<muse::IInteractive> interactive = { this };
 
 public:
@@ -77,7 +78,7 @@ public:
 
     Q_INVOKABLE void init();
 
-    int currentAudioApiIndex() const;
+    int currentAudioDriverIndex() const;
 
     QString midiInputDeviceId() const;
     Q_INVOKABLE void inputDeviceSelected(const QString& deviceId);
@@ -85,7 +86,7 @@ public:
     QString midiOutputDeviceId() const;
     Q_INVOKABLE void outputDeviceSelected(const QString& deviceId);
 
-    Q_INVOKABLE QStringList audioApiList() const;
+    Q_INVOKABLE QStringList audioDrivers() const;
 
     Q_INVOKABLE void restartAudioAndMidiDevices();
 
@@ -105,7 +106,7 @@ public:
     bool useSoundFontLowPassFilter() const;
 
 public slots:
-    void setCurrentAudioApiIndex(int index);
+    void setCurrentAudioDriverIndex(int index);
 
     void setUseMIDI20Output(bool use);
 
@@ -117,7 +118,7 @@ public slots:
     void setUseSoundFontLowPassFilter(bool value);
 
 signals:
-    void currentAudioApiIndexChanged(int index);
+    void currentAudioDriverIndexChanged(int index);
     void midiInputDeviceIdChanged();
     void midiOutputDeviceIdChanged();
 

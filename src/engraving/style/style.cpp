@@ -22,6 +22,10 @@
 
 #include "style.h"
 
+#include "global/modularity/ioc.h"
+
+#include "iengravingfontsprovider.h"
+
 #include "types/constants.h"
 #include "compat/pageformat.h"
 #include "rw/compat/readchordlisthook.h"
@@ -56,10 +60,10 @@ const PropertyValue& MStyle::value(Sid idx) const
     return StyleDef::styleValues[size_t(idx)].defaultValue;
 }
 
-Millimetre MStyle::valueMM(Sid idx) const
+double MStyle::valueAbsolute(Sid idx) const
 {
     if (idx == Sid::NOSTYLE) {
-        return Millimetre();
+        return 0.0;
     }
 
     return m_precomputedValues[size_t(idx)];
@@ -181,6 +185,15 @@ bool MStyle::readProperties(XmlReader& e)
             case P_TYPE::PLACEMENT_H:
                 set(idx, PlacementH(e.readText().toInt()));
                 break;
+            case P_TYPE::DIRECTION_H:
+                set(idx, DirectionH(e.readText().toInt()));
+                break;
+            case P_TYPE::ORIENTATION:
+                set(idx, TConv::fromXml(e.readAsciiText(), Orientation::HORIZONTAL));
+                break;
+            case P_TYPE::SHARED_LABEL_ORIENTATION:
+                set(idx, TConv::fromXml(e.readAsciiText(), SharedLabelOrientation::HORIZONTAL));
+                break;
             case P_TYPE::HOOK_TYPE:
                 set(idx, HookType(e.readText().toInt()));
                 break;
@@ -234,6 +247,15 @@ bool MStyle::readProperties(XmlReader& e)
                 break;
             case P_TYPE::MEASURE_NUMBER_PLACEMENT:
                 set(idx, TConv::fromXml(e.readAsciiText(), MeasureNumberPlacement::ABOVE_SYSTEM));
+                break;
+            case P_TYPE::INSTRUMENT_NAMES_ALIGN:
+                set(idx, TConv::fromXml(e.readAsciiText(), InstrumentNamesAlign::RIGHT_RIGHT));
+                break;
+            case P_TYPE::INSTRUMENT_NAMES_FORMAT:
+                set(idx, TConv::fromXml(e.readAsciiText(), InstrumentNamesFormat::NAME_IN_TRANSP_NUM));
+                break;
+            case P_TYPE::AUTO_ON_OFF:
+                set(idx, TConv::fromXml(e.readAsciiText(), AutoOnOff::AUTO));
                 break;
             default:
                 ASSERT_X(u"unhandled type " + String::number(int(type)));
@@ -319,6 +341,83 @@ bool MStyle::readTextStyleValCompat(XmlReader& e)
 
     set(sid, int(newFontStyle));
     return true;
+}
+
+void MStyle::applyCompatStyleVals(int mscVersion)
+{
+    if (mscVersion < 500) {
+        set(Sid::windsNameByGroup, false);
+        set(Sid::vocalsNameByGroup, false);
+        set(Sid::maskSlurs, false);
+        set(Sid::maskTies, false);
+        set(Sid::dashBarWidth, value(Sid::barWidth));
+        set(Sid::lyricsStackingOrder, int(LyricsStackingOrder::LYRICS_AFTER_PEDALS));
+    }
+
+    if (mscVersion < 470) {
+        set(Sid::dividerLeftAlignToSystemBarline, false);
+        set(Sid::dividerRightAlignToSystemBarline, false);
+
+        // Musical symbol size
+        compat::CompatUtils::setMusicSymbolSize470(*this);
+
+        // Make sure new position styles are initially the same as align values
+        // Exclude text styles which had align & position separated in 4.6
+        compat::CompatUtils::setPositionStylesFromAlign(this, { Sid::chordSymbolAAlign, Sid::chordSymbolBAlign, Sid::romanNumeralAlign,
+                                                                Sid::nashvilleNumberAlign, Sid::repeatLeftAlign, Sid::repeatRightAlign });
+
+        if (value(Sid::chordStyle).value<ChordStylePreset>() == ChordStylePreset::JAZZ) {
+            set(Sid::harmonyParenUseSmuflSym, true);
+        }
+    }
+
+    if (mscVersion < 460) {
+        bool verticalChordAlign = value(Sid::maxChordShiftAbove).value<Spatium>() != 0.0_sp
+                                  || value(Sid::maxChordShiftBelow).value<Spatium>() != 0.0_sp
+                                  || value(Sid::maxFretShiftAbove).value<Spatium>() != 0.0_sp
+                                  || value(Sid::maxFretShiftBelow).value<Spatium>() != 0.0_sp;
+        set(Sid::verticallyAlignChordSymbols, verticalChordAlign);
+        // Make sure new position styles are initially the same as align values
+        compat::CompatUtils::setPositionStylesFromAlign(this);
+
+        if (value(Sid::measureNumberPosition).value<AlignH>() == AlignH::HCENTER) {
+            set(Sid::measureNumberHPlacement, AlignH::HCENTER);
+        }
+
+        if (value(Sid::pedalPlacement).value<PlacementV>() == PlacementV::BELOW
+            && value(Sid::pedalHookHeight).value<Spatium>().val() < 0) {
+            set(Sid::pedalHookHeight, -value(Sid::pedalHookHeight).value<Spatium>());
+        }
+        if (value(Sid::ottavaHookBelow).value<Spatium>().val() < 0) {
+            set(Sid::ottavaHookBelow, -value(Sid::ottavaHookBelow).value<Spatium>());
+        }
+        set(Sid::repeatPlayCountShow, false);
+
+        set(Sid::harmonyHarmonyDistance, value(Sid::minHarmonyDistance));
+    }
+
+    if (mscVersion == 450) {
+        // 450 spacing was a bit narrower
+        set(Sid::spacingDensity, 1.30);
+    }
+
+    if (mscVersion < 450) {
+        // Didn't exist before 4.5. Default to false for compatibility.
+        set(Sid::scaleRythmicSpacingForSmallNotes, false);
+        set(Sid::maskBarlinesForText, false);
+        set(Sid::showCourtesiesRepeats, false);
+        set(Sid::showCourtesiesOtherJumps, false);
+        set(Sid::showCourtesiesAfterCancellingRepeats, false);
+        set(Sid::showCourtesiesAfterCancellingOtherJumps, false);
+        set(Sid::changesBeforeBarlineRepeats, false);
+        set(Sid::changesBeforeBarlineOtherJumps, false);
+    }
+
+    if (mscVersion < 420 && !MScore::testMode) {
+        // This style didn't exist before version 4.2. For files older than 4.2, defaults
+        // to INSIDE for compatibility. For files 4.2 and newer, defaults to OUTSIDE.
+        set(Sid::tiePlacementChord, TiePlacement::INSIDE);
+    }
 }
 
 bool MStyle::read(IODevice* device, bool ign)
@@ -633,70 +732,7 @@ void MStyle::read(XmlReader& e, compat::ReadChordListHook* readChordListHook, in
         }
     }
 
-    if (mscVersion < 470) {
-        set(Sid::dividerLeftAlignToSystemBarline, false);
-        set(Sid::dividerRightAlignToSystemBarline, false);
-
-        // Musical symbol size
-        compat::CompatUtils::setMusicSymbolSize470(this);
-
-        // Make sure new position styles are initially the same as align values
-        // Exclude text styles which had align & position separated in 4.6
-        compat::CompatUtils::setPositionStylesFromAlign(this, { Sid::chordSymbolAAlign, Sid::chordSymbolBAlign, Sid::romanNumeralAlign,
-                                                                Sid::nashvilleNumberAlign, Sid::repeatLeftAlign, Sid::repeatRightAlign });
-
-        if (value(Sid::chordStyle).value<ChordStylePreset>() == ChordStylePreset::JAZZ) {
-            set(Sid::harmonyParenUseSmuflSym, true);
-        }
-    }
-
-    if (mscVersion < 460) {
-        bool verticalChordAlign = value(Sid::maxChordShiftAbove).value<Spatium>() != 0.0_sp
-                                  || value(Sid::maxChordShiftBelow).value<Spatium>() != 0.0_sp
-                                  || value(Sid::maxFretShiftAbove).value<Spatium>() != 0.0_sp
-                                  || value(Sid::maxFretShiftBelow).value<Spatium>() != 0.0_sp;
-        set(Sid::verticallyAlignChordSymbols, verticalChordAlign);
-        // Make sure new position styles are initially the same as align values
-        compat::CompatUtils::setPositionStylesFromAlign(this);
-
-        if (value(Sid::measureNumberPosition).value<AlignH>() == AlignH::HCENTER) {
-            set(Sid::measureNumberHPlacement, AlignH::HCENTER);
-        }
-
-        if (value(Sid::pedalPlacement).value<PlacementV>() == PlacementV::BELOW
-            && value(Sid::pedalHookHeight).value<Spatium>().val() < 0) {
-            set(Sid::pedalHookHeight, -value(Sid::pedalHookHeight).value<Spatium>());
-        }
-        if (value(Sid::ottavaHookBelow).value<Spatium>().val() < 0) {
-            set(Sid::ottavaHookBelow, -value(Sid::ottavaHookBelow).value<Spatium>());
-        }
-        set(Sid::repeatPlayCountShow, false);
-
-        set(Sid::harmonyHarmonyDistance, value(Sid::minHarmonyDistance));
-    }
-
-    if (mscVersion == 450) {
-        // 450 spacing was a bit narrower
-        set(Sid::spacingDensity, 1.30);
-    }
-
-    if (mscVersion < 450) {
-        // Didn't exist before 4.5. Default to false for compatibility.
-        set(Sid::scaleRythmicSpacingForSmallNotes, false);
-        set(Sid::maskBarlinesForText, false);
-        set(Sid::showCourtesiesRepeats, false);
-        set(Sid::showCourtesiesOtherJumps, false);
-        set(Sid::showCourtesiesAfterCancellingRepeats, false);
-        set(Sid::showCourtesiesAfterCancellingOtherJumps, false);
-        set(Sid::changesBeforeBarlineRepeats, false);
-        set(Sid::changesBeforeBarlineOtherJumps, false);
-    }
-
-    if (mscVersion < 420 && !MScore::testMode) {
-        // This style didn't exist before version 4.2. For files older than 4.2, defaults
-        // to INSIDE for compatibility. For files 4.2 and newer, defaults to OUTSIDE.
-        set(Sid::tiePlacementChord, TiePlacement::INSIDE);
-    }
+    applyCompatStyleVals(mscVersion);
 
     if (readChordListHook) {
         readChordListHook->validate();
@@ -730,6 +766,10 @@ void MStyle::save(XmlWriter& xml, bool optimize)
             xml.tag(st.xmlName, value(idx).value<Spatium>().val());
         } else if (P_TYPE::DIRECTION_V == type) {
             xml.tag(st.xmlName, int(value(idx).value<DirectionV>()));
+        } else if (P_TYPE::ORIENTATION == type) {
+            xml.tag(st.xmlName, TConv::toXml(value(idx).value<Orientation>()));
+        } else if (P_TYPE::SHARED_LABEL_ORIENTATION == type) {
+            xml.tag(st.xmlName, TConv::toXml(value(idx).value<SharedLabelOrientation>()));
         } else if (P_TYPE::ALIGN == type) {
             Align a = value(idx).value<Align>();
             // Don't write if it's the default value
@@ -767,6 +807,12 @@ void MStyle::save(XmlWriter& xml, bool optimize)
             xml.tag(st.xmlName, TConv::toXml(value(idx).value<RepeatPlayCountPreset>()));
         } else if (P_TYPE::MEASURE_NUMBER_PLACEMENT == type) {
             xml.tag(st.xmlName, TConv::toXml(value(idx).value<MeasureNumberPlacement>()));
+        } else if (P_TYPE::INSTRUMENT_NAMES_ALIGN == type) {
+            xml.tag(st.xmlName, TConv::toXml(value(idx).value<InstrumentNamesAlign>()));
+        } else if (P_TYPE::INSTRUMENT_NAMES_FORMAT == type) {
+            xml.tag(st.xmlName, TConv::toXml(value(idx).value<InstrumentNamesFormat>()));
+        } else if (P_TYPE::AUTO_ON_OFF == type) {
+            xml.tag(st.xmlName, TConv::toXml(value(idx).value<AutoOnOff>()));
         } else {
             PropertyValue val = value(idx);
             //! NOTE for compatibility

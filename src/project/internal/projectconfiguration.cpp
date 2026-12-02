@@ -29,7 +29,9 @@
 #include "settings.h"
 
 #include "engraving/infrastructure/mscio.h"
-#include "project/internal/notationproject.h"
+
+#include "internal/notationproject.h"
+#include "types/projectmeta.h"
 
 #include "log.h"
 
@@ -45,10 +47,12 @@ static const Settings::Key USER_TEMPLATES_PATH(module_name, "application/paths/m
 static const Settings::Key LAST_OPENED_PROJECTS_PATH(module_name, "application/paths/lastOpenedProjectsPath");
 static const Settings::Key LAST_SAVED_PROJECTS_PATH(module_name, "application/paths/lastSavedProjectsPath");
 static const Settings::Key USER_PROJECTS_PATH(module_name, "application/paths/myScores");
+static const Settings::Key LAST_OPENED_CONVERT_FILE_PATH(module_name, "application/paths/lastOpenedConvertFilePath");
 static const Settings::Key SHOULD_ASK_SAVE_LOCATION_TYPE(module_name, "project/shouldAskSaveLocationType");
 static const Settings::Key LAST_USED_SAVE_LOCATION_TYPE(module_name, "project/lastUsedSaveLocationType");
 static const Settings::Key SHOULD_WARN_BEFORE_PUBLISH(module_name, "project/shouldWarnBeforePublish");
 static const Settings::Key SHOULD_WARN_BEFORE_SAVING_PUBLICLY_TO_CLOUD(module_name, "project/shouldWarnBeforeSavingPubliclyToCloud");
+static const Settings::Key HOME_SCORES_PAGE_TAB_INDEX(module_name, "project/homeScoresPageTabIndex");
 static const Settings::Key HOME_SCORES_PAGE_VIEW_TYPE(module_name, "project/homeScoresPageViewType");
 static const Settings::Key PREFERRED_SCORE_CREATION_MODE_KEY(module_name, "project/preferredScoreCreationMode");
 static const Settings::Key MIGRATION_OPTIONS(module_name, "project/migration");
@@ -68,7 +72,6 @@ static const Settings::Key DISABLE_VERSION_CHECKING(module_name, "project/disabl
 static const Settings::Key CREATE_BACKUP_BEFORE_SAVING(module_name, "project/createBackupBeforeSaving");
 
 static const std::string DEFAULT_FILE_SUFFIX(".mscz");
-static const std::string DEFAULT_FILE_FILTER("*.mscz");
 
 ProjectConfiguration::ProjectConfiguration(const muse::modularity::ContextPtr& iocCtx)
     : muse::Contextable(iocCtx)
@@ -90,6 +93,8 @@ void ProjectConfiguration::init()
 
     Val preferredScoreCreationMode = Val(PreferredScoreCreationMode::FromInstruments);
     settings()->setDefaultValue(PREFERRED_SCORE_CREATION_MODE_KEY, preferredScoreCreationMode);
+
+    settings()->setDefaultValue(HOME_SCORES_PAGE_TAB_INDEX, Val(0));
 
     settings()->setDefaultValue(HOME_SCORES_PAGE_VIEW_TYPE, Val(HomeScoresPageViewType::Grid));
 
@@ -117,8 +122,6 @@ void ProjectConfiguration::init()
     settings()->setDefaultValue(SHOW_ALSO_SHARE_AUDIO_COM_DIALOG, Val(true));
     settings()->setDefaultValue(HAS_ASKED_ALSO_SHARE_AUDIO_COM, Val(false));
 
-    settings()->setDefaultValue(SHOW_CONVERT_FILE_PROCESSING_DIALOG, Val(true));
-
     settings()->setDefaultValue(SHOULD_DESTINATION_FOLDER_BE_OPENED_ON_EXPORT, Val(false));
     settings()->setDefaultValue(OPEN_DETAILED_PROJECT_UPLOADED_DIALOG, Val(true));
     settings()->setDefaultValue(HAS_ASKED_AUDIO_GENERATION_SETTINGS, Val(false));
@@ -130,6 +133,8 @@ void ProjectConfiguration::init()
     settings()->valueChanged(NUMBER_OF_SAVES_TO_GENERATE_AUDIO_KEY).onReceive(nullptr, [this](const Val& val) {
         m_numberOfSavesToGenerateAudioChanged.send(val.toInt());
     });
+    settings()->setDefaultValue(SHOW_CONVERT_FILE_PROCESSING_DIALOG, Val(true));
+
     settings()->setDefaultValue(SHOW_CLOUD_IS_NOT_AVAILABLE_WARNING, Val(true));
 
     settings()->setDefaultValue(DISABLE_VERSION_CHECKING, Val(false));
@@ -247,15 +252,16 @@ muse::io::path_t ProjectConfiguration::defaultUserProjectsPath() const
     return settings()->defaultValue(USER_PROJECTS_PATH).toPath();
 }
 
-muse::io::path_t ProjectConfiguration::defaultOpenProjectsPath() const
+void ProjectConfiguration::setLastOpenedConvertFilePath(const muse::io::path_t& path)
 {
-    muse::io::path_t dir = lastOpenedProjectsPath();
-    if (dir.empty()) {
-        dir = userProjectsPath();
-    }
+    settings()->setSharedValue(LAST_OPENED_CONVERT_FILE_PATH, Val(path));
+}
 
+muse::io::path_t ProjectConfiguration::defaultConvertFilePath() const
+{
+    muse::io::path_t dir = settings()->value(LAST_OPENED_CONVERT_FILE_PATH).toPath();
     if (dir.empty()) {
-        dir = defaultUserProjectsPath();
+        dir = globalConfiguration()->documentsPath();
     }
 
     return dir;
@@ -431,12 +437,14 @@ void ProjectConfiguration::setShouldWarnBeforeSavingPubliclyToCloud(bool shouldW
 
 int ProjectConfiguration::homeScoresPageTabIndex() const
 {
-    return m_homeScoresPageTabIndex;
+    return settings()->value(HOME_SCORES_PAGE_TAB_INDEX).toInt();
 }
 
 void ProjectConfiguration::setHomeScoresPageTabIndex(int index)
 {
-    m_homeScoresPageTabIndex = index;
+    // Intentionally not directly synced between instances
+    // (it would be weird if you switch the tab in one instance, and the others suddenly switch too)
+    settings()->setLocalValue(HOME_SCORES_PAGE_TAB_INDEX, Val(index));
 }
 
 IProjectConfiguration::HomeScoresPageViewType ProjectConfiguration::homeScoresPageViewType() const
@@ -638,11 +646,6 @@ muse::io::path_t ProjectConfiguration::newProjectTemporaryPath() const
     return globalConfiguration()->userAppDataPath() + "/new_project" + DEFAULT_FILE_SUFFIX;
 }
 
-bool ProjectConfiguration::isAccessibleEnabled() const
-{
-    return accessibilityConfiguration()->enabled();
-}
-
 bool ProjectConfiguration::shouldDestinationFolderBeOpenedOnExport() const
 {
     return settings()->value(SHOULD_DESTINATION_FOLDER_BE_OPENED_ON_EXPORT).toBool();
@@ -653,9 +656,16 @@ void ProjectConfiguration::setShouldDestinationFolderBeOpenedOnExport(bool shoul
     settings()->setSharedValue(SHOULD_DESTINATION_FOLDER_BE_OPENED_ON_EXPORT, Val(shouldDestinationFolderBeOpenedOnExport));
 }
 
-QUrl ProjectConfiguration::supportUrl() const
+QUrl ProjectConfiguration::supportForumUrl() const
 {
-    return QUrl("https://emanuelecampilongo.com/software/reprise-notation");
+    if (languagesService()->currentLanguage().code.startsWith("en")) {
+        // The English support forum
+        return QUrl("https://musescore.org/forum/6");
+    }
+
+    // The general forum page, where the support forum is linked at the top
+    // (except in English; there you have the Announcements forum)
+    return QUrl("https://musescore.org/forum");
 }
 
 QUrl ProjectConfiguration::dotComBugReportUrl() const
@@ -667,6 +677,14 @@ QUrl ProjectConfiguration::dotComBugReportUrl() const
 QUrl ProjectConfiguration::scoreUploadingGuidelinesUrl() const
 {
     return QUrl("https://musescore.com/score-uploading-guidelines");
+}
+
+QUrl ProjectConfiguration::termsOfUseUrl() const
+{
+    return QUrl("https://musescore.com/redirect/af?mu_target=https%3A%2F%2Fmusescore.com%2Flegal%2Fterms"
+                "%3Futm_medium%3DReferral%26utm_source%3Dmss%26utm_campaign%3DMU_WW_REF_MSS_DESKTOP_ALL_261026_crosslink"
+                "%26utm_content%3Dconvert_to_score"
+                "&utm_medium=Referral&utm_source=mss&utm_campaign=MU_WW_REF_MSS_DESKTOP_ALL_261026_crosslink&utm_content=convert_to_score");
 }
 
 bool ProjectConfiguration::openDetailedProjectUploadedDialog() const
@@ -772,12 +790,7 @@ void ProjectConfiguration::setShowConvertFileProcessingDialog(bool show)
     settings()->setSharedValue(SHOW_CONVERT_FILE_PROCESSING_DIALOG, Val(show));
 }
 
-muse::io::path_t ProjectConfiguration::convertedScoresPath() const
+muse::io::path_t ProjectConfiguration::watchedConvertsJsonPath() const
 {
-    return globalConfiguration()->userAppDataPath() + "/converted_scores";
-}
-
-muse::io::path_t ProjectConfiguration::pendingConvertsJsonPath() const
-{
-    return globalConfiguration()->userAppDataPath().appendingComponent("pending_converts.json");
+    return globalConfiguration()->userAppDataPath().appendingComponent("watched_converts.json");
 }

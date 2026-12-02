@@ -19,15 +19,24 @@
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 if (APPLE)
-    cmake_minimum_required(VERSION 3.26...3.31) # Min. required for Swift-C++ interop
+    # Required to prevent issues with incremental builds of MuseScoreQuickLookPreviewExtension
+    # (https://github.com/musescore/MuseScore/pull/33554)
+    cmake_minimum_required(VERSION 3.31)
 else()
-    cmake_minimum_required(VERSION 3.22...3.31) # Min. required by Qt 6.10
+    # Required to use C++20 modules in the future.
+    cmake_minimum_required(VERSION 3.28)
 endif()
 
-project(MuseScore LANGUAGES C CXX)
+set(MUSE_FRAMEWORK_PATH "${CMAKE_CURRENT_LIST_DIR}/muse" CACHE PATH "Path to muse framework")
+set(MUSE_FRAMEWORK_SRC_PATH ${MUSE_FRAMEWORK_PATH}/framework)
 
-set(CMAKE_CXX_STANDARD 17)
+include(${MUSE_FRAMEWORK_PATH}/buildscripts/cmake/SetupMacOSDeploymentTarget.cmake)
+
+project(MuseScoreStudio LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
 
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -36,12 +45,22 @@ set(CMAKE_MODULE_PATH
     ${CMAKE_CURRENT_LIST_DIR}
     ${CMAKE_CURRENT_LIST_DIR}/buildscripts
     ${CMAKE_CURRENT_LIST_DIR}/buildscripts/cmake
-    ${CMAKE_CURRENT_LIST_DIR}/src/framework/cmake
+    ${MUSE_FRAMEWORK_SRC_PATH}/cmake
+    ${MUSE_FRAMEWORK_PATH}/buildscripts/cmake
     ${CMAKE_MODULE_PATH}
     )
 
-set(MUSE_FRAMEWORK_PATH ${CMAKE_CURRENT_LIST_DIR})
-set(MUSE_FRAMEWORK_SRC_PATH ${CMAKE_CURRENT_LIST_DIR}/src/framework)
+###########################################
+# Check compiler version
+###########################################
+message(STATUS "C:   ${CMAKE_C_COMPILER_ID} ${CMAKE_C_COMPILER_VERSION}")
+message(STATUS "CXX: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
+
+include(CheckCompilerVersion)
+check_compile_version("Clang" 20 "https://github.com/musescore/MuseScore/wiki/Set-up-developer-environment")
+check_compile_version("AppleClang" 21 "https://github.com/musescore/MuseScore/wiki/Set-up-developer-environment")
+check_compile_version("GCC" 14 "https://github.com/musescore/MuseScore/wiki/Set-up-developer-environment")
+check_compile_version("MSVC" 19.40 "https://github.com/musescore/MuseScore/wiki/Set-up-developer-environment")
 
 ###########################################
 # Setup option and build settings
@@ -63,6 +82,8 @@ set(MUSE_APP_BUILD_MODE "dev" CACHE STRING "Build mode")
 # - release - for stable release builds
 
 set(MUSESCORE_REVISION "" CACHE STRING "Build revision")
+
+option(MUSE_MODULE_DOCKWINDOW_KDDOCKWIDGETS_V2 "Use KDDockWidgets v2" ON)
 
 include(${MUSE_FRAMEWORK_SRC_PATH}/cmake/MuseDeclareOptions.cmake)
 
@@ -87,6 +108,7 @@ option(MUE_BUILD_IMPEXP_BB_MODULE "Build importexport bb module" ON)
 option(MUE_BUILD_IMPEXP_BWW_MODULE "Build importexport bww module" ON)
 option(MUE_BUILD_IMPEXP_CAPELLA_MODULE "Build importexport capella module" ON)
 option(MUE_BUILD_IMPEXP_MIDI_MODULE "Build importexport midi module" ON)
+option(MUE_BUILD_IMPEXP_MLSCORE_MODULE "Build importexport mlscore module" OFF)
 option(MUE_BUILD_IMPEXP_MNX_MODULE "Build importexport mnx module" ON)
 option(MUE_BUILD_IMPEXP_MUSEDATA_MODULE "Build importexport musedata module" ON)
 option(MUE_BUILD_IMPEXP_MUSICXML_MODULE "Build importexport musicxml module" ON)
@@ -101,16 +123,18 @@ option(MUE_BUILD_IMPEXP_LYRICS_MODULE "Build importexport lyrics module" ON)
 
 option(MUE_BUILD_IMPORTEXPORT_TESTS "Build importexport tests" ON)
 
-option(MUE_BUILD_INSPECTOR_MODULE "Build inspector module" ON)
-option(MUE_BUILD_INSPECTOR_QML "Build inspector QML" ${MUE_BUILD_INSPECTOR_MODULE})
+option(MUE_BUILD_PROPERTIESPANEL_MODULE "Build propertiespanel module" ON)
+option(MUE_BUILD_PROPERTIESPANEL_QML "Build propertiespanel QML" ${MUE_BUILD_PROPERTIESPANEL_MODULE})
 
-option(MUE_BUILD_INSTRUMENTSSCENE_MODULE "Build instruments scene module" ON) 
+option(MUE_BUILD_INSTRUMENTSSCENE_MODULE "Build instruments scene module" ON)
 option(MUE_BUILD_INSTRUMENTSSCENE_QML "Build instruments scene QML" ${MUE_BUILD_INSTRUMENTSSCENE_MODULE})
+option(MUE_BUILD_INSTRUMENTSSCENE_TESTS "Build instruments scene tests" ${MUE_BUILD_INSTRUMENTSSCENE_MODULE})
 
 option(MUE_BUILD_MUSESOUNDS_MODULE "Build MuseSounds module" ON)
 option(MUE_BUILD_MUSESOUNDS_QML "Build musesounds QML" ${MUE_BUILD_MUSESOUNDS_MODULE})
+option(MUE_BUILD_MUSESOUNDS_TESTS "Build musesounds tests" ${MUE_BUILD_MUSESOUNDS_MODULE})
 
-option(MUE_BUILD_NOTATION_MODULE "Build notation module" ON) 
+option(MUE_BUILD_NOTATION_MODULE "Build notation module" ON)
 option(MUE_BUILD_NOTATION_TESTS "Build notation tests" ${MUE_BUILD_NOTATION_MODULE})
 
 option(MUE_BUILD_NOTATIONSCENE_MODULE "Build notation scene module" ON)
@@ -143,10 +167,10 @@ option(MUE_RUN_WINDEPLOYQT "Run windeployqt" OFF)
 
 # === Tests ===
 set(MUE_VTEST_MSCORE_REF_BIN "${CMAKE_CURRENT_LIST_DIR}/../MU_ORIGIN/MuseScore/build.debug/install/${INSTALL_SUBDIR}/mscore" CACHE PATH "Path to mscore ref bin")
+set(APP_WORKSPACE_CONFIG_FILE "${CMAKE_CURRENT_LIST_DIR}/src/app/configs/workspaces.cfg")
+set(APP_BUILTIN_WORKSPACES_DIR "${CMAKE_CURRENT_LIST_DIR}/share/workspaces")
 
 # === Compile ===
-set(MUE_COMPILE_MACOS_PRECOMPILED_DEPS_PATH "" CACHE PATH "Path to precompiled dependencies (macOS only; optional: if not specified, some libraries will be used from the system and others will be built from source)")
-
 option(MUSE_GENERATE_COMPILE_COMMANDS "Generate compile commands" OFF)
 option(MUSE_COMPILE_USE_UNITY "Use unity build" ON)
 option(MUSE_COMPILE_USE_COMPILER_CACHE "Try to use compiler cache: tries ccache, sccache, buildcache in that order. Use COMPILER_CACHE_PROGRAM to specify a specific compiler cache program." ON)
@@ -154,18 +178,9 @@ option(MUSE_COMPILE_USE_SHARED_LIBS_IN_DEBUG "Build shared libs if possible in d
 
 # === System libraries ===
 # Important for the maintainers of Linux distributions
-option(MUE_COMPILE_USE_SYSTEM_FLAC "Try use system flac" OFF)
-option(MUE_COMPILE_USE_SYSTEM_FREETYPE "Try use system freetype" OFF)
-option(MUE_COMPILE_USE_SYSTEM_HARFBUZZ "Try use system harfbuzz" OFF)
-option(MUE_COMPILE_USE_SYSTEM_OPUS "Try use system opus" OFF)
-option(MUE_COMPILE_USE_SYSTEM_OPUSENC "Try use system libopusenc" OFF)
-option(MUE_COMPILE_USE_SYSTEM_MNXDOM "Try use system mnxdom" OFF)
-option(MUE_COMPILE_USE_SYSTEM_PUGIXML "Try use system pugixml" OFF)
-option(MUE_COMPILE_USE_SYSTEM_LAME "Try use system lame" OFF)
-option(MUE_COMPILE_USE_SYSTEM_UTF8CPP "Try use system utf8cpp" OFF)
+option(MSS_USE_SYSTEM_MNXDOM "Try use system mnxdom" OFF)
 
 # === Debug ===
-option(MUE_ENABLE_LOAD_QML_FROM_SOURCE "Load qml files from source (not resource)" OFF)
 option(MUE_ENABLE_ENGRAVING_RENDER_DEBUG "Enable rendering debug" OFF)
 option(MUE_ENABLE_ENGRAVING_LD_ACCESS "Enable diagnostic engraving check layout data access" OFF)
 option(MUE_ENABLE_ENGRAVING_LD_PASSES "Enable engraving layout by passes" OFF)
@@ -181,15 +196,14 @@ set(QT_ADD_WEBSOCKET OFF)
 set(QT_QPROCESS_SUPPORTED ON)
 set(QT_CONCURRENT_SUPPORTED ON)
 set(QT_NO_PRIVATE_MODULE_WARNING ON)
+set(MUSE_MODULE_MULTIWINDOWS_SINGLEPROC_MODE ON)
+set(MUSE_MODULE_SHORTCUTS_V2 ON)
 
 if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/SetupConfigure.local.cmake")
     include(${CMAKE_CURRENT_LIST_DIR}/SetupConfigure.local.cmake)
 else()
     include(SetupConfigure)
 endif()
-
-set(MUSE_FRAMEWORK_SRC_PATH ${PROJECT_SOURCE_DIR}/src/framework)
-set(THIRDPARTY_DIR ${PROJECT_SOURCE_DIR}/thirdparty)
 
 ###########################################
 # Setup compiler and build environment
@@ -206,20 +220,18 @@ endif(MUSE_COMPILE_USE_COMPILER_CACHE)
 ###########################################
 # Setup external dependencies
 ###########################################
-
-if (MUE_COMPILE_MACOS_PRECOMPILED_DEPS_PATH)
-    list(PREPEND CMAKE_PREFIX_PATH ${MUE_COMPILE_MACOS_PRECOMPILED_DEPS_PATH})
-
-    # These are included in the precompiled dependencies, so let's use them from there
-    set(MUE_COMPILE_USE_SYSTEM_FLAC ON)
-    set(MUE_COMPILE_USE_SYSTEM_OPUS ON)
-endif()
+set(FETCHCONTENT_QUIET OFF)
+set(FETCHCONTENT_BASE_DIR ${PROJECT_BINARY_DIR}/_deps)
 
 include(SetupQt6)
 
 if (MUE_DOWNLOAD_SOUNDFONT)
     include(DownloadSoundFont)
 endif(MUE_DOWNLOAD_SOUNDFONT)
+
+set(FETCHCONTENT_BASE_DIR ${PROJECT_BINARY_DIR}/_deps)
+
+include(SetupDependencies)
 
 ###########################################
 # Add source tree
@@ -230,6 +242,14 @@ if (MUSE_ENABLE_UNIT_TESTS)
 endif()
 
 add_subdirectory(share)
+add_subdirectory(${MUSE_FRAMEWORK_SRC_PATH})
+set(REPRISE_VERSION_HEADER "${PROJECT_BINARY_DIR}/reprise_product_version.h")
+set(REPRISE_VERSION_SCRIPT "${PROJECT_SOURCE_DIR}/reprise/product/buildversion.cmake")
+add_custom_target(reprise_product_version
+    COMMAND ${CMAKE_COMMAND} "-DVERSION_HEADER=${REPRISE_VERSION_HEADER}" -P "${REPRISE_VERSION_SCRIPT}"
+    BYPRODUCTS "${REPRISE_VERSION_HEADER}"
+    VERBATIM
+)
 add_subdirectory(src)
 
 

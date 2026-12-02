@@ -22,10 +22,9 @@
 
 #pragma once
 
-#include <vector>
-
 #include "types/string.h"
 #include "../types/types.h"
+#include "key.h"
 
 namespace mu::engraving {
 class MidiNote;
@@ -78,8 +77,6 @@ enum class NoteCaseType : signed char {
 
 extern int pitch2tpc(int pitch, Key, Prefer prefer);
 
-extern int computeWindow(const std::vector<Note*>& notes, int start, int end);
-extern int tpc(int idx, int pitch, int opt);
 extern String tpc2name(int tpc, NoteSpellingType spelling, NoteCaseType noteCase, bool explicitAccidental = false, bool full = false);
 extern void tpc2name(int tpc, NoteSpellingType noteSpelling, NoteCaseType noteCase, String& s, String& acc, bool explicitAccidental = false,
                      bool full = false);
@@ -94,8 +91,15 @@ extern int tpc2step(int tpc);
 extern int tpc2stepByKey(int tpc, Key, int& alter);
 extern int tpc2alterByKey(int tpc, Key);
 extern int pitch2absStepByKey(int pitch, int tpc, Key, int& alter);
+extern int pitch2JianpuOctave(int pitch, int tpc, Key key, KeyMode mode);
+extern int pitch2JianpuOctave(int pitch, int tpc, int tonicTpc, KeyMode mode);
 extern int absStep2pitchByKey(int step, Key);
 extern int tpc2degree(int tpc, Key key);
+extern int jianpuTonicTpc(Key relativeMajorKey, KeyMode mode);
+extern void tpc2Jianpu(int tpc, int tonicTpc, KeyMode mode, String& accName, String& stepName);
+extern void jianpuKeyMapping(const KeySigEvent& ks, KeyMode& mode, int& tonicTpc);
+extern String jianpuKeyLabel(const KeySigEvent& ks);
+extern String jianpuAccidentalMark(const String& accName);
 extern int tpcInterval(int startTpc, int interval, int alter);
 extern int step2pitchInterval(int step, int alter);
 extern String tpc2Function(int tpc, Key key);
@@ -104,9 +108,9 @@ extern int function2Tpc(const String& s, Key key);
 extern int function2Tpc(const String& s, Key key, size_t& idx);
 extern int convertNote(const String& s, NoteSpellingType noteSpelling, NoteCaseType& noteCase, size_t& idx);
 extern int clampEnharmonic(int tpc, bool useDoubleSharpsFlats = true);
-extern int clampPitch(int pitch, bool octaved = false);
+extern int clampPitch(int pitch);
+extern int clampPitchOctaved(int pitch);
 extern Key clampKey(Key key, PreferSharpFlat prefer = PreferSharpFlat::NONE);
-extern int bestEnharmonicFit(const std::vector<int> tpcs, Key key);
 extern int key2Tpc(Key key);
 extern Key tpc2Key(int tpc);
 

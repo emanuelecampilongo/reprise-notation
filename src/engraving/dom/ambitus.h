@@ -26,7 +26,6 @@
 
 #include "pitchspelling.h"
 
-#include "../types/dimension.h"
 #include "../types/types.h"
 
 namespace mu::engraving {
@@ -49,9 +48,10 @@ public:
     static constexpr DirectionH DIRECTION_DEFAULT = DirectionH::AUTO;
     static constexpr bool HASLINE_DEFAULT = true;
     static constexpr Spatium LINEWIDTH_DEFAULT = 0.12_sp;
-    static constexpr double LINEOFFSET_DEFAULT = 0.8;               // the distance between notehead and line
+    static constexpr Spatium LINEOFFSET_DEFAULT = 0.8_sp;               // the distance between notehead and line
 
     Ambitus* clone() const override { return new Ambitus(*this); }
+    void setOwnershipParent(DummyParentOr<Segment> parent) { EngravingItem::setOwnershipParent(parent); }
 
     double mag() const override;
 
@@ -84,7 +84,7 @@ public:
     void setBottomTpc(int val, bool applyLogic = true);
 
     // some utility functions
-    Segment* segment() const { return (Segment*)explicitParent(); }
+    Segment* segment() const { return (Segment*)ownershipParent(); }
     SymId noteHead() const;
     double headWidth() const;
 
@@ -117,7 +117,7 @@ public:
 private:
 
     friend class Factory;
-    Ambitus(Segment* parent);
+    Ambitus(DummyParentOr<Segment> parent);
     Ambitus(const Ambitus& a);
 
     void normalize();

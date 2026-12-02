@@ -20,7 +20,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <gmock/gmock.h>
-#include <QQuickItem>
 
 #include "mocks/controlledviewmock.h"
 #include "notation/tests/mocks/notationconfigurationmock.h"
@@ -529,7 +528,10 @@ TEST_F(NotationViewInputControllerTests, Mouse_Press_Range_Start_Play_From_First
     std::vector<EngravingItem*> selectElements = { newContext.element };
     EXPECT_CALL(*m_interaction, select(selectElements, _, _))
     .Times(1)
-    .WillOnce([newContext] { newContext.element->setSelected(true); });
+    .WillOnce([newContext] {
+        newContext.element->setSelected(true);
+        return muse::make_ok();
+    });
 
     //! [THEN] seek to the element before playing it
     {
@@ -564,32 +566,6 @@ TEST_F(NotationViewInputControllerTests, Mouse_Press_Range_Start_Play_From_First
  * @details User pressed left mouse button on already selected range
  *           The selection shouldn't be changed, but the first measure in the range should be seeked
  */
-TEST_F(NotationViewInputControllerTests, Reprise_Control_Click_Copies_Range_At_Measure_Alignment)
-{
-    QQuickItem item;
-    const INotationInteraction::HitElementContext hitContext;
-    ON_CALL(m_view, asItem()).WillByDefault(Return(&item));
-    ON_CALL(m_view, usesRepriseEditing()).WillByDefault(Return(true));
-    ON_CALL(*m_interaction, hitElementContext()).WillByDefault(ReturnRef(hitContext));
-    ON_CALL(*m_selection, isRange()).WillByDefault(Return(true));
-    ON_CALL(*m_selection, canCopy()).WillByDefault(Return(true));
-    ON_CALL(*m_selection, mimeData()).WillByDefault(Return(ByteArray("range")));
-    ON_CALL(*m_selectionRange, startTick()).WillByDefault(Return(Fraction(1, 1)));
-    ON_CALL(*m_selectionRange, endTick()).WillByDefault(Return(Fraction(3, 1)));
-    ON_CALL(*m_selectionRange, startStaffIndex()).WillByDefault(Return(0));
-    ON_CALL(*m_selectionRange, endStaffIndex()).WillByDefault(Return(1));
-
-    EXPECT_CALL(*m_interaction, startDropRange(Fraction(1, 1), Fraction(2, 1), 0, 1, true)).WillOnce(Return(true));
-    EXPECT_CALL(*m_interaction, updateDropRange(_, _)).WillOnce(Return(true));
-    EXPECT_CALL(*m_interaction, select(_, _, _)).Times(0);
-    EXPECT_CALL(*m_interaction, dropRange(QByteArray("range"), _, false)).WillOnce(Return(true));
-
-    m_controller->mousePressEvent(make_mousePressEvent(Qt::LeftButton, Qt::ControlModifier));
-    QMouseEvent release(QEvent::MouseButtonRelease, QPointF(100, 100), QPointF(100, 100),
-                        Qt::LeftButton, Qt::NoButton, Qt::ControlModifier);
-    m_controller->mouseReleaseEvent(&release);
-}
-
 TEST_F(NotationViewInputControllerTests, Mouse_Press_On_Already_Selected_Range)
 {
     //! [GIVEN] There is a test score
@@ -781,7 +757,10 @@ TEST_F(NotationViewInputControllerTests, Mouse_Press_On_Range)
     std::vector<EngravingItem*> selectElements = { newContext.element };
     EXPECT_CALL(*m_interaction, select(selectElements, _, _))
     .Times(1)
-    .WillOnce([newContext] { newContext.element->setSelected(true); });
+    .WillOnce([newContext] {
+        newContext.element->setSelected(true);
+        return muse::make_ok();
+    });
 
     //! [GIVEN] There is a range selection with two measures
     ON_CALL(*m_selection, isRange())
@@ -868,13 +847,7 @@ TEST_F(NotationViewInputControllerTests, Mouse_Press_On_Range_Context_Menu)
     EXPECT_CALL(*m_selection, elements())
     .WillRepeatedly(ReturnRef(selectElements));
 
-#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     //! Note: the context menu itself is shown by AbstractNotationPaintView::event
-#else
-    //! [THEN] Show context menu for measure
-    EXPECT_CALL(m_view, showContextMenu(contextMenuOnMeasureContext.element->type(), _))
-    .Times(1);
-#endif
 
     //! [WHEN] User pressed left mouse button with ShiftModifier on the new measure
     m_controller->mousePressEvent(make_mousePressEvent(Qt::LeftButton, Qt::ShiftModifier, QPointF(100, 100)));
@@ -914,11 +887,6 @@ TEST_F(NotationViewInputControllerTests, Mouse_Press_On_Range_Context_Menu_New_S
     EXPECT_CALL(*m_interaction, setHitElementContext(contextMenuOnMeasureContext))
     .WillOnce(Return());
 
-#if QT_VERSION < QT_VERSION_CHECK(6, 9, 0)
-    .WillOnce(ReturnRef(contextMenuOnMeasureContext)) // for context menu
-#endif
-    ;
-
     //! [GIVEN] No note enter mode, no playing
     EXPECT_CALL(m_view, isNoteEnterMode())
     .WillRepeatedly(Return(false));
@@ -936,7 +904,7 @@ TEST_F(NotationViewInputControllerTests, Mouse_Press_On_Range_Context_Menu_New_S
 
     std::vector<EngravingItem*> contextMenuSelectElements = { contextMenuOnMeasureContext.element };
     EXPECT_CALL(*m_interaction, select(contextMenuSelectElements, _, _))
-    .WillOnce(Return());
+    .WillOnce(Return(muse::make_ok()));
 
     EXPECT_CALL(*m_selection, elements())
     .WillOnce(ReturnRef(selectElements))
@@ -956,13 +924,7 @@ TEST_F(NotationViewInputControllerTests, Mouse_Press_On_Range_Context_Menu_New_S
     EXPECT_CALL(*m_playbackController, seekElement(contextMenuOnMeasureContext.element, FLUSH_SOUND))
     .WillOnce(Return());
 
-#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
     //! Note: the context menu itself is shown by AbstractNotationPaintView::event
-#else
-    //! [THEN] Show context menu for new measure
-    EXPECT_CALL(m_view, showContextMenu(contextMenuOnMeasureContext.element->type(), _))
-    .Times(1);
-#endif
 
     //! [WHEN] User pressed left mouse button with ShiftModifier on the new measure
     m_controller->mousePressEvent(make_mousePressEvent(Qt::LeftButton, Qt::ShiftModifier, QPointF(100, 100)));

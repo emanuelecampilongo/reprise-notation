@@ -19,12 +19,13 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "masternotation.h"
 
-#include <cmath>
 #include <QFileInfo>
 
 #include "log.h"
+#include "realfn.h"
 #include "translation.h"
 
 #include "engraving/style/defaultstyle.h"
@@ -38,13 +39,20 @@
 #include "engraving/dom/measure.h"
 #include "engraving/dom/box.h"
 #include "engraving/dom/keysig.h"
-#include "engraving/dom/rest.h"
 #include "engraving/dom/sig.h"
 #include "engraving/dom/tempotext.h"
-#include "engraving/editing/undo.h"
 
+#include "engraving/editing/autospatium.h"
+#include "engraving/editing/editkeysig.h"
+#include "engraving/editing/edittimesig.h"
+#include "engraving/editing/transaction/transaction.h"
+
+#include "inotationelements.h" // IWYU pragma: keep
+#include "inotationsolomutestate.h"
 #include "excerptnotation.h"
 #include "masternotationparts.h"
+#include "notationautomation.h"
+#include "types/scorecreateoptions.h"
 
 #ifdef MUE_BUILD_ENGRAVING_PLAYBACK
 #include "notationplayback.h"
@@ -76,13 +84,15 @@ static IExcerptNotationPtr createAndInitExcerptNotation(MasterNotation* master, 
 MasterNotation::MasterNotation(project::INotationProject* project, const muse::modularity::ContextPtr& iocCtx)
     : Notation(this, iocCtx), m_project(project)
 {
-    m_parts = std::make_shared<MasterNotationParts>(this, interaction(), undoStack());
+    m_parts = std::make_shared<MasterNotationParts>(this, interaction(), undoStack(), style());
 
 #ifdef MUE_BUILD_ENGRAVING_PLAYBACK
     m_notationPlayback = std::make_shared<NotationPlayback>(this, m_notationChanged, iocCtx);
 #else
     m_notationPlayback = std::make_shared<NotationPlaybackStub>();
 #endif
+
+    m_notationAutomation = std::make_shared<NotationAutomation>(undoStack());
 
     m_parts->partsChanged().onNotify(this, [this]() {
         notifyAboutNotationChanged();
@@ -129,7 +139,7 @@ INotationPtr MasterNotation::notation()
     return shared_from_this();
 }
 
-void MasterNotation::initAfterSettingScore(const MasterScore* score)
+void MasterNotation::initAfterSettingScore(const MasterScore* score, bool disablePlayback)
 {
     IF_ASSERT_FAILED(score) {
         return;
@@ -143,11 +153,14 @@ void MasterNotation::initAfterSettingScore(const MasterScore* score)
         }
     });
 
-    m_notationPlayback->init();
+    if (!disablePlayback) {
+        m_notationPlayback->init();
+    }
+
     initExcerptNotations(score->excerpts());
 }
 
-void MasterNotation::setMasterScore(mu::engraving::MasterScore* score)
+void MasterNotation::setMasterScore(mu::engraving::MasterScore* score, bool disablePlayback)
 {
     if (masterScore() == score) {
         return;
@@ -156,10 +169,11 @@ void MasterNotation::setMasterScore(mu::engraving::MasterScore* score)
     TRACEFUNC;
 
     setScore(score);
+    std::static_pointer_cast<NotationAutomation>(m_notationAutomation)->setMasterScore(score);
 
     score->updateSwing();
 
-    initAfterSettingScore(score);
+    initAfterSettingScore(score, disablePlayback);
 }
 
 mu::engraving::MasterScore* MasterNotation::masterScore() const
@@ -189,7 +203,7 @@ static void clearMeasures(mu::engraving::MasterScore* masterScore)
         measures->clear();
     }
 
-    masterScore->setPlaylistDirty();
+    masterScore->invalidateRepeatList();
     masterScore->updateRepeatList();
 }
 
@@ -231,17 +245,18 @@ static void createMeasures(MasterScore* masterScore, const ScoreCreateOptions& s
 
         // Special handling for first measure (apply pickups, timesigs, and keysigs)...
 
-        measure->setIrregular(scoreOptions.withPickupMeasure);
+        measure->setExcludeFromNumbering(scoreOptions.withPickupMeasure);
         measure->adjustToLen(scoreOptions.withPickupMeasure ? scoreOptions.pickupTimesig : scoreOptions.globalTimesig);
 
         // Add timesigs...
-        TimeSig* timesig = Factory::createTimeSig(masterScore->dummy()->segment());
+        TimeSig* timesig = Factory::createTimeSig(masterScore->dummy());
         timesig->setSig(scoreOptions.globalTimesig, scoreOptions.timesigType);
-        masterScore->cmdAddTimeSig(measure, /*staffIdx*/ 0, timesig, /*local*/ false);
+        Transaction& tx = masterScore->transactionManager()->currentOrDummyTransaction();
+        EditTimeSig::addTimeSig(tx, masterScore, measure, /*staffIdx*/ 0, timesig, /*local*/ false);
 
         for (Staff* staff : masterScore->staves()) {
             // Add keysig for each staff...
-            masterScore->undoChangeKeySig(staff, measure->tick(), keySigEvent);
+            mu::engraving::EditKeySig::undoChangeKeySig(tx, masterScore, staff, measure->tick(), keySigEvent);
         }
     }
 }
@@ -253,6 +268,7 @@ Ret MasterNotation::setupNewScore(mu::engraving::MasterScore* score, const Score
     TRACEFUNC;
 
     setScore(score);
+    std::static_pointer_cast<NotationAutomation>(m_notationAutomation)->setMasterScore(score);
 
     undoStack()->lock();
 
@@ -263,6 +279,8 @@ Ret MasterNotation::setupNewScore(mu::engraving::MasterScore* score, const Score
     score->updateCapo();
 
     applyOptions(score, scoreOptions);
+
+    score->initAutomation();
 
     initAfterSettingScore(score);
     addExcerptsToMasterScore(score->excerpts());
@@ -282,7 +300,7 @@ void MasterNotation::applyOptions(mu::engraving::MasterScore* score, const Score
         mu::engraving::MeasureBase* mb = score->first();
         if (mb && mb->isVBox()) {
             mu::engraving::VBox* tvb = toVBox(mb);
-            nvb = Factory::createTitleVBox(score->dummy()->system());
+            nvb = Factory::createTitleVBox(score);
             nvb->setBoxHeight(tvb->boxHeight());
             nvb->setBoxWidth(tvb->boxWidth());
             nvb->setTopGap(tvb->topGap());
@@ -294,14 +312,14 @@ void MasterNotation::applyOptions(mu::engraving::MasterScore* score, const Score
             nvb->setAutoSizeEnabled(tvb->isAutoSizeEnabled());
         }
 
-        score->clearSystemLocks();
+        for (mu::engraving::Score* s : score->scoreList()) {
+            s->clearSystemLocks();
+        }
         clearMeasures(score);
 
         // for templates using built-in base page style, set score page style to default (may be user-defined)
-        bool isBaseWidth = (std::abs(score->style().styleD(Sid::pageWidth) - DefaultStyle::baseStyle().styleD(Sid::pageWidth)) < 0.1);
-        bool isBaseHeight = (std::abs(score->style().styleD(Sid::pageHeight) - DefaultStyle::baseStyle().styleD(Sid::pageHeight)) < 0.1);
-        if (isBaseWidth && isBaseHeight) {
-            for (auto st : pageStyles()) {
+        for (auto st : pageStyles()) {
+            if (st != Sid::pageTwosided && RealIsEqual(score->style().styleD(st), DefaultStyle::baseStyle().styleD(st))) {
                 score->style().set(st, DefaultStyle::defaultStyle().value(st));
             }
         }
@@ -321,7 +339,7 @@ void MasterNotation::applyOptions(mu::engraving::MasterScore* score, const Score
             mu::engraving::MeasureBase* measure = score->measures()->first();
             if (!measure->isVBox()) {
                 if (!nvb) {
-                    nvb = Factory::createTitleVBox(score->dummy()->system());
+                    nvb = Factory::createTitleVBox(score);
                 }
                 nvb->setTick(mu::engraving::Fraction(0, 1));
                 nvb->setNext(measure);
@@ -431,8 +449,8 @@ void MasterNotation::applyOptions(mu::engraving::MasterScore* score, const Score
         }
     }
 
-    score->setUpTempoMap();
-    score->autoUpdateSpatium();
+    score->updateTicksAndTimeSigMap();
+    AutoSpatium::update(score);
 
     {
         mu::engraving::ScoreLoad sl;
@@ -525,7 +543,7 @@ void MasterNotation::setExcerpts(const ExcerptNotationList& excerpts)
     doSetExcerpts(excerpts);
 }
 
-void MasterNotation::resetExcerpt(IExcerptNotationPtr excerptNotation)
+void MasterNotation::resetExcerpt(IExcerptNotationPtr& excerptNotation)
 {
     if (!excerptNotation || !excerptNotation->isInited()) {
         return;
@@ -663,7 +681,7 @@ void MasterNotation::updatePotentialExcerpts() const
     std::vector<Part*> partsWithoutExcerpt;
 
     for (Part* part : score()->parts()) {
-        if (findExcerptByPart(m_excerpts, part) != m_excerpts.end()) {
+        if (part->isSharedPart() || findExcerptByPart(m_excerpts, part) != m_excerpts.end()) {
             continue;
         }
 
@@ -743,6 +761,11 @@ Notification MasterNotation::hasPartsChanged() const
 INotationPlaybackPtr MasterNotation::playback() const
 {
     return m_notationPlayback;
+}
+
+INotationAutomationPtr MasterNotation::automation() const
+{
+    return m_notationAutomation;
 }
 
 void MasterNotation::initNotationSoloMuteState(const INotationPtr notation)

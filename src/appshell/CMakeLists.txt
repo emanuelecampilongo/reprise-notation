@@ -25,10 +25,17 @@ target_sources(appshell PRIVATE
     appshellmodule.h
     iappshellconfiguration.h
     appshelltypes.h
-    internal/applicationactioncontroller.cpp
-    internal/applicationactioncontroller.h
-    internal/applicationuiactions.cpp
-    internal/applicationuiactions.h
+    appshellcommands.h
+
+    internal/iappshellcommandscontroller.h
+    internal/appshellcommandscontroller.cpp
+    internal/appshellcommandscontroller.h
+    internal/appshellcommandsregister.cpp
+    internal/appshellcommandsregister.h
+    internal/appshellcommandsstate.cpp
+    internal/appshellcommandsstate.h
+    internal/appshellstate.cpp
+    internal/appshellstate.h
     internal/appshellconfiguration.cpp
     internal/appshellconfiguration.h
     internal/iappmenumodelhook.h
@@ -38,6 +45,10 @@ target_sources(appshell PRIVATE
     internal/sessionsmanager.h
     internal/startupscenario.cpp
     internal/startupscenario.h
+    internal/shortcutresolver.cpp
+    internal/shortcutresolver.h
+    internal/extensioncontextresolver.cpp
+    internal/extensioncontextresolver.h
     widgets/splashscreen/splashscreen.cpp
     widgets/splashscreen/splashscreen.h
     widgets/splashscreen/loadingscreenview.cpp
@@ -45,12 +56,6 @@ target_sources(appshell PRIVATE
     widgets/splashscreen/newinstanceloadingscreenview.cpp
     widgets/splashscreen/newinstanceloadingscreenview.h
 )
-
-if (OS_IS_WIN)
-    target_sources(appshell PRIVATE internal/platform/windows/reprisestoreupdates.cpp)
-    set_source_files_properties(internal/platform/windows/reprisestoreupdates.cpp PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
-    target_link_libraries(appshell PRIVATE Qt::Concurrent windowsapp)
-endif()
 
 if (OS_IS_MAC)
     target_sources(appshell PRIVATE
@@ -65,6 +70,8 @@ if (OS_IS_MAC)
         SKIP_PRECOMPILE_HEADERS ON
     )
 endif(OS_IS_MAC)
+
+add_dependencies(appshell reprise_product_version)
 
 qt_add_resources(appshell appshell_resources
     PREFIX

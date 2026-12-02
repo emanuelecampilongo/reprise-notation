@@ -6,7 +6,7 @@ endif()
 
 include(InstallRequiredSystemLibraries)
 
-set(CPACK_PACKAGE_NAME ${MUSE_APP_NAME})
+set(CPACK_PACKAGE_NAME ${MUSE_APP_NAME_MACHINE_READABLE})
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "MuseScore is a full featured WYSIWYG score editor")
 set(CPACK_PACKAGE_VENDOR "MuseScore Limited")
 set(CPACK_PACKAGE_CONTACT "https://musescore.org")
@@ -38,12 +38,13 @@ if(MUSE_APP_UNSTABLE)
     endif()
 endif(MUSE_APP_UNSTABLE)
 
-set(CPACK_PACKAGE_FILE_NAME "${MUSE_APP_NAME}-${MUSE_APP_VERSION}${git_date_string}")
-set(CPACK_PACKAGE_INSTALL_DIRECTORY ${MUSE_APP_NAME_VERSION})
+set(MUSESCORE_EXECUTABLE_NAME ${MUSE_APP_NAME_MACHINE_READABLE}${MUSE_APP_VERSION_MAJOR})
 
-set(MUSESCORE_EXECUTABLE_NAME "${MUSE_APP_NAME_HUMAN_READABLE}")
-set(CPACK_PACKAGE_EXECUTABLES "${MUSESCORE_EXECUTABLE_NAME}" "${MUSE_APP_TITLE_VERSION}") # exe name, label
-set(CPACK_CREATE_DESKTOP_LINKS "${MUSESCORE_EXECUTABLE_NAME}" "${MUSE_APP_TITLE_VERSION}") # exe name, label
+set(CPACK_PACKAGE_FILE_NAME "${MUSE_APP_NAME_MACHINE_READABLE}-${MUSE_APP_VERSION}${git_date_string}")
+set(CPACK_PACKAGE_INSTALL_DIRECTORY ${MUSESCORE_EXECUTABLE_NAME})
+
+set(CPACK_PACKAGE_EXECUTABLES "${MUSESCORE_EXECUTABLE_NAME}" "${MUSE_APP_NAME_HUMAN_READABLE} ${MUSE_APP_VERSION_MAJOR}") # exe name, label
+set(CPACK_CREATE_DESKTOP_LINKS "${MUSESCORE_EXECUTABLE_NAME}" "${MUSE_APP_NAME_HUMAN_READABLE} ${MUSE_APP_VERSION_MAJOR}") # exe name, label
 
 # Wix-specific options
 set(CPACK_GENERATOR "WIX")
@@ -70,13 +71,13 @@ set(CPACK_WIX_LICENSE_RTF "${PROJECT_SOURCE_DIR}/buildscripts/packaging/Windows/
 set(CPACK_WIX_PRODUCT_ICON "${PROJECT_SOURCE_DIR}/share/icons/AppIcon/RepriseAppIcon.ico")
 set(CPACK_WIX_UI_BANNER "${PROJECT_SOURCE_DIR}/buildscripts/packaging/Windows/Installer/installer_banner_wix.png")
 set(CPACK_WIX_UI_DIALOG "${PROJECT_SOURCE_DIR}/buildscripts/packaging/Windows/Installer/installer_background_wix.png")
-set(CPACK_WIX_PROGRAM_MENU_FOLDER "${MUSE_APP_TITLE_VERSION}")
+set(CPACK_WIX_PROGRAM_MENU_FOLDER "${MUSE_APP_NAME_HUMAN_READABLE} ${MUSE_APP_VERSION_MAJOR}")
 set(CPACK_WIX_EXTENSIONS "WixUtilExtension")
 
 # Extra CPack variables
 list(APPEND CPACK_WIX_CANDLE_EXTRA_FLAGS
-    "-dMUSE_APP_TITLE_VERSION=${MUSE_APP_TITLE_VERSION}"
-    "-dMUSE_APP_TITLE=${MUSE_APP_TITLE}"
+    "-dMUSE_APP_TITLE_VERSION=${MUSE_APP_NAME_HUMAN_READABLE} ${MUSE_APP_VERSION_MAJOR}"
+    "-dMUSE_APP_TITLE=${MUSE_APP_NAME_HUMAN_READABLE}"
     "-dMUSESCORE_EXECUTABLE_NAME=${MUSESCORE_EXECUTABLE_NAME}"
     "-dMUSE_APP_RELEASE_CHANNEL=${MUSE_APP_RELEASE_CHANNEL}"
     "-dCPACK_PACKAGE_VERSION_MAJOR=${CPACK_PACKAGE_VERSION_MAJOR}"
@@ -84,6 +85,20 @@ list(APPEND CPACK_WIX_CANDLE_EXTRA_FLAGS
 
 if (MUSE_APP_IS_PRERELEASE)
     list(APPEND CPACK_WIX_CANDLE_EXTRA_FLAGS "-dMUSE_APP_IS_PRERELEASE=ON")
+endif()
+
+# By default CPack runs the install rules again into its own staging directory,
+# so it would take the binaries from the build directory and run windeployqt again.
+# That overwrites the binaries that have already been signed in the install directory,
+# therefore pack the install directory as is.
+option(MUE_PACK_INSTALL_DIR "Pack the content of CMAKE_INSTALL_PREFIX instead of running the install rules again" OFF)
+
+if (MUE_PACK_INSTALL_DIR)
+    get_filename_component(MUE_PACK_INSTALL_DIR_PATH "${CMAKE_INSTALL_PREFIX}" ABSOLUTE BASE_DIR "${CMAKE_BINARY_DIR}")
+    message(STATUS "[SetupWindowsPackaging.cmake] Pack install dir: ${MUE_PACK_INSTALL_DIR_PATH}")
+    set(CPACK_INSTALLED_DIRECTORIES "${MUE_PACK_INSTALL_DIR_PATH};.")
+    # must be empty, otherwise CPack would run the install rules on top of the installed directory
+    set(CPACK_INSTALL_CMAKE_PROJECTS "")
 endif()
 
 include(CPack)

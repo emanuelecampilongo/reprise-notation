@@ -29,7 +29,7 @@ set(EXECUTABLE_NAME mscore)
 ###########################################
 include(GetPlatformInfo)
 if (OS_IS_WIN)
-    set(EXECUTABLE_NAME "${MUSE_APP_NAME_HUMAN_READABLE}")
+    set(EXECUTABLE_NAME ${MUSE_APP_NAME_MACHINE_READABLE}${MUSE_APP_VERSION_MAJOR})
 
     include(GetCompilerInfo)
 
@@ -56,7 +56,7 @@ elseif(OS_IS_LIN)
         set(EXECUTABLE_NAME "${EXECUTABLE_NAME}${MUSE_APP_INSTALL_SUFFIX}")
     endif(MUSE_APP_INSTALL_SUFFIX)
 
-    set(CMAKE_INSTALL_RPATH "${QT_INSTALL_LIBS}")
+    set(CMAKE_INSTALL_RPATH "\$ORIGIN/../lib;${QT_INSTALL_LIBS}")
     if (BUILD_SHARED_LIBS)
         set(CMAKE_INSTALL_RPATH "${CMAKE_INSTALL_RPATH};${SHARED_LIBS_INSTALL_DESTINATION}")
     endif(BUILD_SHARED_LIBS)
@@ -64,16 +64,13 @@ elseif(OS_IS_LIN)
 elseif(OS_IS_MAC)
 
     set(MACOSX_BUNDLE_GUI_IDENTIFIER ${MUSE_APP_GUI_IDENTIFIER})
-    set(MACOSX_BUNDLE_BUNDLE_NAME ${MUSE_APP_TITLE})
+    set(MACOSX_BUNDLE_BUNDLE_NAME ${MUSE_APP_NAME_HUMAN_READABLE})
     set(MACOSX_BUNDLE_LONG_VERSION_STRING ${MUSE_APP_VERSION})
     set(MACOSX_BUNDLE_SHORT_VERSION_STRING ${MUSE_APP_VERSION})
     set(MACOSX_BUNDLE_BUNDLE_VERSION ${CMAKE_BUILD_NUMBER})
-    set(MACOSX_BUNDLE_COPYRIGHT "Copyright © 1999-2026 MuseScore Limited. Published under the GNU General Public License version 3.")
+    set(MACOSX_BUNDLE_COPYRIGHT "Copyright © 1999-2026 MuseScore Limited and others. Published under the GNU General Public License version 3.")
 
     set(CMAKE_INSTALL_RPATH "${CMAKE_INSTALL_RPATH};${QT_INSTALL_LIBS};@loader_path/../Frameworks")
-    if (MUE_COMPILE_MACOS_PRECOMPILED_DEPS_PATH)
-        list(PREPEND CMAKE_INSTALL_RPATH "${MUE_COMPILE_MACOS_PRECOMPILED_DEPS_PATH}/lib")
-    endif()
 
     message("MACOSX_BUNDLE_VERSION: ${MACOSX_BUNDLE_LONG_VERSION_STRING}.${MACOSX_BUNDLE_BUNDLE_VERSION}")
 
@@ -120,13 +117,17 @@ endmacro()
 # This function also adds qml parts to the link
 add_to_link_if_exists(muse::accessibility)
 add_to_link_if_exists(muse::actions)
+add_to_link_if_exists(muse::rcommand)
+add_to_link_if_exists(muse::rcontrol)
 add_to_link_if_exists(muse::audio)
 add_to_link_if_exists(muse::audioplugins)
-add_to_link_if_exists(muse::autobot)
+add_to_link_if_exists(muse::testflow)
+add_to_link_if_exists(muse::automation)
 add_to_link_if_exists(muse::cloud)
 add_to_link_if_exists(muse::diagnostics)
 add_to_link_if_exists(muse::dockwindow)
 add_to_link_if_exists(muse::extensions)
+add_to_link_if_exists(muse::interactive)
 add_to_link_if_exists(muse::languages)
 add_to_link_if_exists(muse::learn)
 add_to_link_if_exists(muse::media)
@@ -137,6 +138,7 @@ add_to_link_if_exists(muse::multiwindows)
 add_to_link_if_exists(muse::musesampler)
 add_to_link_if_exists(muse::network)
 add_to_link_if_exists(muse::shortcuts)
+add_to_link_if_exists(muse::toast)
 add_to_link_if_exists(muse::tours)
 add_to_link_if_exists(muse::ui)
 add_to_link_if_exists(muse::ui_dialogs_qml)
@@ -150,7 +152,6 @@ add_to_link_if_exists(muse::workspace)
 
 add_to_link_if_exists(appshell)
 add_to_link_if_exists(braille)
-add_to_link_if_exists(context)
 add_to_link_if_exists(converter)
 add_to_link_if_exists(engraving)
 add_to_link_if_exists(iex_audioexport)
@@ -168,7 +169,7 @@ add_to_link_if_exists(iex_musicxml)
 add_to_link_if_exists(iex_ove)
 add_to_link_if_exists(iex_tabledit)
 add_to_link_if_exists(iex_videoexport)
-add_to_link_if_exists(inspector)
+add_to_link_if_exists(propertiespanel)
 add_to_link_if_exists(instrumentsscene)
 add_to_link_if_exists(musesounds)
 add_to_link_if_exists(notation)
@@ -177,7 +178,7 @@ add_to_link_if_exists(palette)
 add_to_link_if_exists(playback)
 add_to_link_if_exists(preferences)
 add_to_link_if_exists(print)
-add_to_link_if_exists(project)     
+add_to_link_if_exists(project)
 
 
 set(MSCORE_APPEND_SRC)
@@ -242,10 +243,15 @@ qt_add_executable(MuseScoreStudio
 ###########################################
 
 set_target_properties(MuseScoreStudio PROPERTIES OUTPUT_NAME ${EXECUTABLE_NAME})
+add_dependencies(MuseScoreStudio reprise_product_version)
+add_custom_command(TARGET MuseScoreStudio POST_BUILD
+    COMMAND ${CMAKE_COMMAND} "-DVERSION_HEADER=${REPRISE_VERSION_HEADER}" -DRECORD_BUILD=ON -P "${REPRISE_VERSION_SCRIPT}"
+    VERBATIM
+)
 
 if (MUSE_ENABLE_UNIT_TESTS_CODE_COVERAGE)
     set(COVERAGE_FLAGS -fprofile-arcs -ftest-coverage --coverage)
-    set(COVERAGE_LINK_FLAGS -lgcov --coverage)
+    set(COVERAGE_LINK_FLAGS --coverage)
     target_compile_options(MuseScoreStudio PRIVATE ${COVERAGE_FLAGS})
     target_link_options(MuseScoreStudio PRIVATE ${COVERAGE_LINK_FLAGS})
 endif()
@@ -258,6 +264,18 @@ if (OS_IS_MAC)
         MACOSX_BUNDLE_INFO_PLIST ${PROJECT_SOURCE_DIR}/buildscripts/packaging/macOS/Info.plist.in
         XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER ${MACOSX_BUNDLE_GUI_IDENTIFIER}
     )
+
+    # Embed the update helper so codesign --deep signs it with the bundle.
+    if (TARGET museupdater)
+        add_dependencies(MuseScoreStudio museupdater)
+        add_custom_command(TARGET MuseScoreStudio POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy
+                $<TARGET_FILE:museupdater>
+                $<TARGET_BUNDLE_DIR:MuseScoreStudio>/Contents/MacOS/museupdater
+            COMMENT "Embedding update helper (museupdater) into the app bundle"
+            VERBATIM
+        )
+    endif()
 endif (OS_IS_MAC)
 
 if (CC_IS_MINGW)
@@ -299,10 +317,36 @@ target_include_directories(MuseScoreStudio PRIVATE
 
 target_link_libraries(MuseScoreStudio PRIVATE ${LINK_LIB} ${COVERAGE_LINK_FLAGS})
 
+add_subdirectory(${PROJECT_SOURCE_DIR}/reprise/product ${PROJECT_BINARY_DIR}/reprise/product)
+target_link_libraries(MuseScoreStudio PRIVATE reprise_product)
+
+install(FILES
+    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/manifest.json
+    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/About.qml
+    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/Preferences.qml
+    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/ToolPanel.qml
+    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/ClefPicker.qml
+    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/change_clef.svg
+    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/key_signature.svg
+    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/time_signature.svg
+    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/SmartShapePanel.qml
+    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/smart_shape.svg
+    DESTINATION ${MUSE_APP_INSTALL_RESOURCES_LOCATION}/extensions/reprise-product
+)
+
+option(MUE_BUILD_REPRISE_BRIDGE "Build the experimental Reprise bridge" OFF)
+if (MUE_BUILD_REPRISE_BRIDGE AND NOT MUE_CONFIGURATION_IS_APPWEB AND MUE_BUILD_NOTATIONSCENE_QML)
+    add_subdirectory("${PROJECT_SOURCE_DIR}/reprise/bridge" "${PROJECT_BINARY_DIR}/reprise/bridge")
+    target_link_libraries(MuseScoreStudio PRIVATE reprise_bridge)
+    target_compile_definitions(MuseScoreStudio PRIVATE MUE_BUILD_REPRISE_BRIDGE)
+endif()
+
 if (CC_IS_EMCC)
     include(exported_functions.cmake)
     target_link_options(MuseScoreStudio PRIVATE ${EMCC_LINKER_FLAGS})
     target_link_options(MuseScoreStudio PRIVATE ${EXPORTED_FUNCTIONS})
+    # Used by the js api (src/web/appjs/distr), not exported by default since Emscripten 4
+    set_target_properties(MuseScoreStudio PROPERTIES QT_WASM_EXTRA_EXPORTED_METHODS "ccall,HEAPU8")
 endif()
 
 
@@ -346,7 +390,7 @@ if (OS_IS_WIN)
     endif (WIN_PORTABLE)
 
     if (MUE_RUN_WINDEPLOYQT)
-        set(deploy_tool_options_arg "--plugindir bin --qmldir ${PROJECT_SOURCE_DIR}")
+        set(deploy_tool_options_arg "--plugindir bin --qmldir ${PROJECT_SOURCE_DIR} --no-compiler-runtime")
         qt_generate_deploy_qml_app_script(
             TARGET MuseScoreStudio
             OUTPUT_SCRIPT deploy_script
@@ -362,15 +406,15 @@ if (OS_IS_WIN)
 ###########################################
 elseif(OS_IS_LIN)
     # Install mscore executable (package maintainers may add "MuseScore" and/or "musescore" aliases that symlink to mscore)
-    install(CODE "message(STATUS \"Creating symlink ${CMAKE_INSTALL_PREFIX}/bin/musescore${MUSE_APP_INSTALL_SUFFIX} -> ${CMAKE_INSTALL_PREFIX}/bin/mscore${MUSE_APP_INSTALL_SUFFIX}\")
-                  execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink \"${CMAKE_INSTALL_PREFIX}/bin/mscore${MUSE_APP_INSTALL_SUFFIX}\" \"${CMAKE_INSTALL_PREFIX}/bin/musescore${MUSE_APP_INSTALL_SUFFIX}\")")
+    install(CODE "message(STATUS \"Creating symlink \$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin/musescore${MUSE_APP_INSTALL_SUFFIX} -> ${CMAKE_INSTALL_PREFIX}/bin/mscore${MUSE_APP_INSTALL_SUFFIX}\")
+                  execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink \"${CMAKE_INSTALL_PREFIX}/bin/mscore${MUSE_APP_INSTALL_SUFFIX}\" \"\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin/musescore${MUSE_APP_INSTALL_SUFFIX}\")")
 
 ###########################################
 # FreeBSD
 ###########################################
 elseif(OS_IS_FBSD)
     # Install mscore executable (package maintainers may add "MuseScore" and/or "musescore" aliases that symlink to mscore)
-    install(CODE "message(STATUS \"Creating symlink ${CMAKE_INSTALL_PREFIX}/bin/musescore${MUSE_APP_INSTALL_SUFFIX} -> ${CMAKE_INSTALL_PREFIX}/bin/mscore${MUSE_APP_INSTALL_SUFFIX}\")
+    install(CODE "message(STATUS \"Creating symlink \$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/bin/musescore${MUSE_APP_INSTALL_SUFFIX} -> ${CMAKE_INSTALL_PREFIX}/bin/mscore${MUSE_APP_INSTALL_SUFFIX}\")
                   execute_process(COMMAND ${CMAKE_COMMAND} -E create_symlink \"${CMAKE_INSTALL_PREFIX}/bin/mscore${MUSE_APP_INSTALL_SUFFIX}\" \"${CMAKE_INSTALL_PREFIX}/bin/musescore${MUSE_APP_INSTALL_SUFFIX}\")")
 
 ###########################################
@@ -393,14 +437,24 @@ elseif(OS_IS_MAC)
             ${PROJECT_SOURCE_DIR}/fonts/leland/Leland.otf
             ${PROJECT_SOURCE_DIR}/fonts/leland/LelandText.otf
             ${PROJECT_SOURCE_DIR}/fonts/mscore-BC.ttf
-            ${PROJECT_SOURCE_DIR}/fonts/mscoreTab.ttf
+            ${PROJECT_SOURCE_DIR}/fonts/MuseScoreTabRenaiss.ttf
+            ${PROJECT_SOURCE_DIR}/fonts/MuseScoreTabPhalese.ttf
+            ${PROJECT_SOURCE_DIR}/fonts/MuseScoreTabBonneuilDeVisee.ttf
+            ${PROJECT_SOURCE_DIR}/fonts/MuseScoreTabBonneuilGaultier.ttf
+            ${PROJECT_SOURCE_DIR}/fonts/MuseScoreTabDowland.ttf
+            ${PROJECT_SOURCE_DIR}/fonts/MuseScoreTabLuteDidactic.ttf
+            ${PROJECT_SOURCE_DIR}/fonts/MuseScoreTabModern.ttf
+            ${PROJECT_SOURCE_DIR}/fonts/MuseScoreTabItalian.ttf
+            ${PROJECT_SOURCE_DIR}/fonts/MuseScoreTabFrench.ttf
+            ${PROJECT_SOURCE_DIR}/fonts/MuseScoreTabFrenchBaroqueHeadless.ttf
+            ${PROJECT_SOURCE_DIR}/fonts/MuseScoreTabFrenchBaroque.ttf
             ${PROJECT_SOURCE_DIR}/fonts/mscore/MScoreText.otf
             ${PROJECT_SOURCE_DIR}/fonts/musejazz/MuseJazzText.otf
             ${PROJECT_SOURCE_DIR}/fonts/petaluma/PetalumaScript.otf
             ${PROJECT_SOURCE_DIR}/fonts/petaluma/PetalumaText.otf
             ${PROJECT_SOURCE_DIR}/fonts/finalemaestro/FinaleMaestroText-Regular.otf
             ${PROJECT_SOURCE_DIR}/fonts/finalebroadway/FinaleBroadwayText.otf
-            DESTINATION ${Mscore_SHARE_NAME}${Mscore_INSTALL_NAME}fonts
+            DESTINATION ${MUSE_APP_INSTALL_RESOURCES_LOCATION}/fonts
     )
 
     qt_generate_deploy_qml_app_script(

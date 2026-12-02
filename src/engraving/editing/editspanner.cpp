@@ -24,17 +24,93 @@
 
 #include "../dom/chord.h"
 #include "../dom/engravingitem.h"
+#include "../dom/measure.h"
 #include "../dom/note.h"
+#include "../dom/score.h"
+#include "../dom/segment.h"
 #include "../dom/spanner.h"
+#include "../dom/textlinebase.h"
 #include "../dom/tie.h"
 
 using namespace mu::engraving;
 
 //---------------------------------------------------------
+//   EditSpanner
+//---------------------------------------------------------
+
+void EditSpanner::addSpanner(Transaction&, Score* score, Spanner* spanner, const PointF& pos, bool systemStavesOnly)
+{
+    staff_idx_t staffIdx = spanner->staffIdx();
+    Segment* segment;
+    Measure* measure = score->pos2measure(pos, &staffIdx, /*pitch*/ 0, &segment, /*offset*/ 0);
+    if (systemStavesOnly) {
+        staffIdx = 0;
+    }
+    // ignore if we do not have a measure
+    if (!measure) {
+        LOGD("addSpanner: cannot put object here");
+        delete spanner;
+        return;
+    }
+
+    // all spanners live in voice 0 (except slurs/ties)
+    track_idx_t track = staffIdx == muse::nidx ? muse::nidx : staffIdx * VOICES;
+
+    spanner->setTrack(track);
+    spanner->setTrack2(track);
+
+    if (spanner->anchor() == Spanner::Anchor::SEGMENT) {
+        spanner->setTick(segment->tick());
+        Fraction tick2 = std::min(segment->measure()->endTick(), score->lastMeasure()->endTick());
+        spanner->setTick2(tick2);
+    } else { // Anchor::MEASURE, Anchor::CHORD, Anchor::NOTE
+        spanner->setTick(measure->tick());
+        spanner->setTick2(measure->endTick());
+    }
+    spanner->eraseSpannerSegments();
+
+    bool ctrlModifier = isSystemTextLine(spanner) && !systemStavesOnly;
+    score->undoAddElement(spanner, true /*addToLinkedStaves*/, ctrlModifier);
+}
+
+void EditSpanner::addSpanner(Transaction&, Score* score, Spanner* spanner, staff_idx_t staffIdx, Segment* startSegment,
+                             Segment* endSegment, bool ctrlModifier)
+{
+    track_idx_t track = staffIdx * VOICES;
+    spanner->setTrack(track);
+    spanner->setTrack2(track);
+    for (auto ss : spanner->spannerSegments()) {
+        ss->setTrack(track);
+    }
+
+    bool isMeasureAnchor = spanner->anchor() == Spanner::Anchor::MEASURE;
+    Fraction tick1 = isMeasureAnchor ? startSegment->measure()->tick() : startSegment->tick();
+    spanner->setTick(tick1);
+
+    Fraction tick2;
+    if (!endSegment) {
+        tick2 = score->lastSegment()->tick();
+    } else if (endSegment == startSegment) {
+        tick2 = startSegment->measure()->last()->tick();
+    } else {
+        tick2 = endSegment->tick();
+    }
+    if (isMeasureAnchor) {
+        Measure* endMeasure = score->tick2measureMM(tick2);
+        if (endMeasure->tick() != tick2) {
+            tick2 = endMeasure->endTick();
+        }
+    }
+
+    spanner->setTick2(tick2);
+    score->undoAddElement(spanner, true, ctrlModifier);
+}
+
+//---------------------------------------------------------
 //   ChangeSpannerElements
 //---------------------------------------------------------
 
-void ChangeSpannerElements::flip(EditData*)
+void ChangeSpannerElements::flip()
 {
     EngravingItem* oldStartElement   = spanner->startElement();
     EngravingItem* oldEndElement     = spanner->endElement();
@@ -84,7 +160,7 @@ void ChangeSpannerElements::flip(EditData*)
 //   ChangeStartEndSpanner
 //---------------------------------------------------------
 
-void ChangeStartEndSpanner::flip(EditData*)
+void ChangeStartEndSpanner::flip()
 {
     EngravingItem* s = spanner->startElement();
     EngravingItem* e = spanner->endElement();

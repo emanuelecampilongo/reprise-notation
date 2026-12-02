@@ -33,12 +33,15 @@
 #include "io/buffer.h"
 #include "translation.h"
 
+#include "iengravingconfiguration.h"
+#include "iengravingcontextconfiguration.h"
 #include "iengravingfont.h"
 
 #include "rw/rwregister.h"
 
 #include "types/typesconv.h"
 
+#include "rendering/iscorerenderer.h"
 #include "rendering/score/autoplace.h"
 #include "rendering/score/chordlayout.h"
 #include "rendering/score/tlayout.h"
@@ -52,8 +55,10 @@
 #include "../editing/editdata.h"
 #include "../editing/editproperty.h"
 #include "../editing/elementeditdata.h"
+#include "../editing/navigation.h"
 
 #include "chord.h"
+#include "dummyparent.h"
 #include "factory.h"
 #include "linkedobjects.h"
 #include "masterscore.h"
@@ -63,6 +68,7 @@
 #include "page.h"
 #include "parenthesis.h"
 #include "part.h"
+#include "rootitem.h"
 #include "score.h"
 #include "segment.h"
 #include "shape.h"
@@ -108,7 +114,7 @@ EngravingItem::EngravingItem(const EngravingItem& e, bool link)
 
     if (e.m_leftParenthesis) {
         m_leftParenthesis = e.m_leftParenthesis->clone();
-        m_leftParenthesis->setParent(this);
+        m_leftParenthesis->setOwnershipParent(this);
         m_leftParenthesis->setTrack(track());
         if (link) {
             score()->undo(new Link(m_leftParenthesis, e.m_leftParenthesis));
@@ -116,7 +122,7 @@ EngravingItem::EngravingItem(const EngravingItem& e, bool link)
     }
     if (e.m_rightParenthesis) {
         m_rightParenthesis = e.m_rightParenthesis->clone();
-        m_rightParenthesis->setParent(this);
+        m_rightParenthesis->setOwnershipParent(this);
         m_rightParenthesis->setTrack(track());
         if (link) {
             score()->undo(new Link(m_rightParenthesis, e.m_rightParenthesis));
@@ -162,9 +168,29 @@ void EngravingItem::setAccessibleEnabled(bool enabled)
     m_accessibleEnabled = enabled;
 }
 
-EngravingItem* EngravingItem::parentItem(bool explicitParent) const
+EngravingItem* EngravingItem::accessibleParentItem() const
 {
-    EngravingObject* p = explicitParent ? this->explicitParent() : parent();
+    if (EngravingItem* p = layoutParent()) {
+        return p;
+    }
+
+    if (ownershipParent()) {
+        // attached to something, but not placed anywhere: in neither tree
+        return nullptr;
+    }
+
+    // not attached to anything: head of the tree those objects form
+    return score() && score()->dummy() ? score()->dummy()->rootItem() : nullptr;
+}
+
+EngravingItemList EngravingItem::accessibleChildren() const
+{
+    return childrenItems();
+}
+
+EngravingItem* EngravingItem::ownershipParentItem() const
+{
+    EngravingObject* p = ownershipParent();
     if (p && p->isEngravingItem()) {
         return toEngravingItem(p);
     }
@@ -172,24 +198,14 @@ EngravingItem* EngravingItem::parentItem(bool explicitParent) const
     return nullptr;
 }
 
-static void collectChildrenItems(const EngravingObject* item, EngravingItemList& list, bool all)
+EngravingItem* EngravingItem::layoutParent() const
 {
-    for (EngravingObject* ch : item->children()) {
-        if (ch->isEngravingItem()) {
-            list.push_back(toEngravingItem(ch));
-
-            if (all) {
-                collectChildrenItems(ch, list, all);
-            }
-        }
-    }
+    return ownershipParentItem();
 }
 
-EngravingItemList EngravingItem::childrenItems(bool all) const
+const std::shared_ptr<IEngravingConfiguration>& EngravingItem::configuration() const
 {
-    EngravingItemList list;
-    collectChildrenItems(this, list, all);
-    return list;
+    return score()->configuration.get();
 }
 
 const muse::modularity::ContextPtr& EngravingItem::iocContext() const
@@ -197,9 +213,9 @@ const muse::modularity::ContextPtr& EngravingItem::iocContext() const
     return score()->iocContext();
 }
 
-const std::shared_ptr<IEngravingConfiguration>& EngravingItem::configuration() const
+const std::shared_ptr<IEngravingContextConfiguration>& EngravingItem::contextConfiguration() const
 {
-    return score()->configuration.get();
+    return score()->contextConfiguration.get();
 }
 
 const std::shared_ptr<rendering::IScoreRenderer>& EngravingItem::renderer() const
@@ -256,7 +272,8 @@ void EngravingItem::localSpatiumChanged(double oldValue, double newValue)
 
 double EngravingItem::spatium() const
 {
-    if (systemFlag() || (explicitParent() && parentItem()->systemFlag())) {
+    EngravingItem* p = layoutParent();
+    if (systemFlag() || (p && p->systemFlag())) {
         return style().spatium();
     }
     Staff* s = staff();
@@ -284,6 +301,29 @@ bool EngravingItem::isInteractionAvailable() const
 bool EngravingItem::offsetIsSpatiumDependent() const
 {
     return sizeIsSpatiumDependent() || (m_flags & ElementFlag::ON_STAFF);
+}
+
+Sid EngravingItem::defaultPosSid() const
+{
+    return Sid::NOSTYLE;
+}
+
+PointF EngravingItem::defaultPos() const
+{
+    Sid styleId = defaultPosSid();
+
+    if (styleId == Sid::NOSTYLE) {
+        return PointF();
+    }
+
+    PointF offsetPos = style().value(styleId).value<PointF>();
+    if (offsetIsSpatiumDependent()) {
+        offsetPos *= spatium();
+    } else {
+        offsetPos *= DPMM;
+    }
+
+    return offsetPos;
 }
 
 PlacementV EngravingItem::placement() const
@@ -334,7 +374,7 @@ void EngravingItem::deleteLater()
     if (selected()) {
         score()->deselect(this);
     }
-    masterScore()->deleteLater(this);
+    masterScore()->cmdState().deleteLater(this);
 }
 
 //---------------------------------------------------------
@@ -378,7 +418,6 @@ void EngravingItem::reset()
     undoResetProperty(Pid::MIN_DISTANCE);
     undoResetProperty(Pid::OFFSET);
     undoResetProperty(Pid::LEADING_SPACE);
-    setOffsetChanged(false);
     EngravingObject::reset();
 }
 
@@ -428,6 +467,12 @@ bool EngravingItem::onTabStaff() const
 {
     const StaffType* stt = staffType();
     return stt ? stt->isTabStaff() : false;
+}
+
+bool EngravingItem::onJianpuStaff() const
+{
+    const Staff* st = staff();
+    return st ? st->isJianpuStaff(tick()) : false;
 }
 
 bool EngravingItem::hasGrips() const
@@ -577,14 +622,13 @@ void EngravingItem::setVoice(voice_idx_t v)
 
 Fraction EngravingItem::tick() const
 {
-    const EngravingItem* e = this;
-    while (e->explicitParent()) {
-        if (e->explicitParent()->isSegment()) {
-            return toSegment(e->explicitParent())->tick();
-        } else if (e->explicitParent()->isMeasureBase()) {
-            return toMeasureBase(e->explicitParent())->tick();
+    // walks EngravingObject, because the chain leaves EngravingItem at the score
+    for (const EngravingObject* e = ownershipParent(); e; e = e->ownershipParent()) {
+        if (e->isSegment()) {
+            return toSegment(e)->tick();
+        } else if (e->isMeasureBase()) {
+            return toMeasureBase(e)->tick();
         }
-        e = e->parentItem();
     }
     return Fraction(0, 1);
 }
@@ -595,12 +639,10 @@ Fraction EngravingItem::tick() const
 
 Fraction EngravingItem::rtick() const
 {
-    const EngravingItem* e = this;
-    while (e->explicitParent()) {
-        if (e->explicitParent()->isSegment()) {
-            return toSegment(e->explicitParent())->rtick();
+    for (const EngravingObject* e = ownershipParent(); e; e = e->ownershipParent()) {
+        if (e->isSegment()) {
+            return toSegment(e)->rtick();
         }
-        e = e->parentItem();
     }
     return Fraction(0, 1);
 }
@@ -630,6 +672,12 @@ Part* EngravingItem::part() const
 {
     Staff* s = staff();
     return s ? s->part() : 0;
+}
+
+Part* EngravingItem::originPart() const
+{
+    Part* p = part();
+    return p ? p->originPart(track(), tick()) : nullptr;
 }
 
 void EngravingItem::setColor(const Color& c)
@@ -662,9 +710,9 @@ Color EngravingItem::curColor(bool isVisible, const rendering::PaintOptions& opt
 
 Color EngravingItem::curColor(bool isVisible, Color normalColor, const rendering::PaintOptions& opt) const
 {
-    // the default element color is always interpreted as black in printing
     if (opt.isPrinting) {
-        return (normalColor == configuration()->defaultColor()) ? Color::BLACK : normalColor;
+        // For printing, always use the actual color of the item (default black unless overridden by the user)
+        return normalColor;
     }
 
     if (flag(ElementFlag::DROP_TARGET)) {
@@ -676,6 +724,13 @@ Color EngravingItem::curColor(bool isVisible, Color normalColor, const rendering
         marked = toNote(this)->mark();
     }
 
+    auto maybeOverrideColor = [&](Color c) -> Color {
+        if (opt.overrideItemColor) {
+            return opt.overrideItemColor(this, c);
+        }
+        return c;
+    };
+
     if (selected() || marked) {
         voice_idx_t voiceForColorChoice = track() == muse::nidx ? 0 : voice();
         if (hasVoiceAssignmentProperties()) {
@@ -684,21 +739,22 @@ Color EngravingItem::curColor(bool isVisible, Color normalColor, const rendering
                 voiceForColorChoice = VOICES;
             }
         }
-        return configuration()->selectionColor(voiceForColorChoice, isVisible, isUnlinkedFromMaster());
+        return maybeOverrideColor(
+            configuration()->selectionColor(voiceForColorChoice, isVisible, isUnlinkedFromMaster()));
     }
 
     if (!isVisible) {
         return configuration()->invisibleColor();
     }
 
-    if (opt.invertColors) {
-        if (normalColor == configuration()->defaultColor()) {
-            return configuration()->scoreInversionColor();
-        }
-        return normalColor.inverted();
+    if (!opt.ignoreDisplayedDefaultColor && normalColor == configuration()->defaultColor()) {
+        return maybeOverrideColor(configuration()->displayedDefaultColor(opt.invertColors));
     }
 
-    return normalColor;
+    if (opt.invertColors) {
+        return maybeOverrideColor(normalColor.inverted());
+    }
+    return maybeOverrideColor(normalColor);
 }
 
 PointF EngravingItem::systemPos() const
@@ -711,10 +767,10 @@ PointF EngravingItem::systemPos() const
     }
 
     PointF result = pos();
-    EngravingItem* ancestor = parentItem();
+    EngravingItem* ancestor = layoutParent();
     while (ancestor && !ancestor->isSystem()) {
         result += ancestor->pos();
-        ancestor = ancestor->parentItem();
+        ancestor = ancestor->layoutParent();
     }
 
     return result;
@@ -728,7 +784,8 @@ PointF EngravingItem::systemPos() const
 PointF EngravingItem::pagePos() const
 {
     PointF p(pos());
-    if (explicitParent() == nullptr) {
+    EngravingItem* parent = layoutParent();
+    if (parent == nullptr) {
         return p;
     }
 
@@ -763,7 +820,6 @@ PointF EngravingItem::pagePos() const
     if (m_flags & ElementFlag::ON_STAFF) {
         // Segments, measures and systems all contain multiple staves
         // Find the position of the stave that this item is on
-        EngravingItem* parent = parentItem();
         if (parent->isSegment()) {
             Segment* segment = toSegment(parent);
             Measure* measure = segment ? segment->measure() : nullptr;
@@ -781,8 +837,8 @@ PointF EngravingItem::pagePos() const
         }
         p.rx() = pageX();
     } else {
-        if (explicitParent()->explicitParent()) {
-            p += parentItem()->pagePos();
+        if (parent->layoutParent()) {
+            p += parent->pagePos();
         }
     }
     return p;
@@ -795,7 +851,8 @@ PointF EngravingItem::pagePos() const
 PointF EngravingItem::canvasPos() const
 {
     PointF p(pos());
-    if (explicitParent() == nullptr) {
+    EngravingItem* parent = layoutParent();
+    if (parent == nullptr) {
         return p;
     }
 
@@ -837,7 +894,6 @@ PointF EngravingItem::canvasPos() const
     if (m_flags & ElementFlag::ON_STAFF) {
         // Segments, measures and systems all contain multiple staves
         // Find the position of the stave that this item is on
-        EngravingItem* parent = parentItem();
         if (parent->isSegment()) {
             Segment* segment = toSegment(parent);
             Measure* measure = segment ? segment->measure() : nullptr;
@@ -857,7 +913,7 @@ PointF EngravingItem::canvasPos() const
         }
         p.rx() = canvasX();
     } else {
-        p += parentItem()->canvasPos();
+        p += parent->canvasPos();
     }
     return p;
 }
@@ -869,7 +925,7 @@ PointF EngravingItem::canvasPos() const
 double EngravingItem::pageX() const
 {
     double xp = x();
-    for (EngravingItem* e = parentItem(); e && e->parentItem(); e = e->parentItem()) {
+    for (EngravingItem* e = layoutParent(); e && e->layoutParent(); e = e->layoutParent()) {
         xp += e->x();
     }
     return xp;
@@ -882,7 +938,7 @@ double EngravingItem::pageX() const
 double EngravingItem::canvasX() const
 {
     double xp = x();
-    for (EngravingItem* e = parentItem(); e; e = e->parentItem()) {
+    for (EngravingItem* e = layoutParent(); e; e = e->layoutParent()) {
         xp += e->x();
     }
     return xp;
@@ -963,7 +1019,7 @@ void EngravingItem::dump() const
          typeName(), ldata->pos().x(), ldata->pos().y(),
          ldata->bbox().x(), ldata->bbox().y(), ldata->bbox().width(), ldata->bbox().height(),
          pageBoundingRect().x(), pageBoundingRect().y(), pageBoundingRect().width(), pageBoundingRect().height(),
-         explicitParent());
+         ownershipParent());
 }
 
 //---------------------------------------------------------
@@ -972,8 +1028,7 @@ void EngravingItem::dump() const
 
 muse::ByteArray EngravingItem::mimeData(const PointF& dragOffset) const
 {
-    Buffer buffer;
-    buffer.open(IODevice::WriteOnly);
+    auto buffer = Buffer::opened(IODevice::WriteOnly);
     XmlWriter xml(&buffer);
 
     xml.startElement("EngravingItem");
@@ -984,7 +1039,7 @@ muse::ByteArray EngravingItem::mimeData(const PointF& dragOffset) const
         xml.tagPoint("dragOffset", dragOffset);
     }
 
-    rw::RWRegister::writer(iocContext())->writeItem(this, xml);
+    rw::RWRegister::writer()->writeItem(this, xml);
 
     xml.endElement();
     xml.flush();
@@ -1171,8 +1226,8 @@ PropertyValue EngravingItem::getProperty(Pid propertyId) const
     case Pid::HAS_PARENTHESES:
         return parenthesesMode();
     default:
-        if (explicitParent()) {
-            return explicitParent()->getProperty(propertyId);
+        if (ownershipParent()) {
+            return ownershipParent()->getProperty(propertyId);
         }
 
         return PropertyValue();
@@ -1253,8 +1308,8 @@ bool EngravingItem::setProperty(Pid propertyId, const PropertyValue& v)
         setParenthesesMode(v.value<ParenthesesMode>());
         break;
     default:
-        if (explicitParent()) {
-            return explicitParent()->setProperty(propertyId, v);
+        if (ownershipParent()) {
+            return ownershipParent()->setProperty(propertyId, v);
         }
 
         LOG_PROP() << typeName() << " unknown <" << propertyName(propertyId) << ">(" << int(propertyId) << "), data: " << v.value<String>();
@@ -1284,6 +1339,86 @@ void EngravingItem::manageExclusionFromParts(bool exclude)
     }
 }
 
+EngravingItem* EngravingItem::sharedItem() const
+{
+    return ldata()->m_sharedItem;
+}
+
+const std::vector<EngravingItem*>& EngravingItem::originItems() const
+{
+    return ldata()->m_originItems;
+}
+
+void EngravingItem::connectSharedItem(EngravingItem* sharedItem, EngravingItem* originItem)
+{
+    if (originItem->ldata()->m_sharedItem == sharedItem) {
+        return;
+    }
+
+    IF_ASSERT_FAILED(sharedItem->type() == originItem->type()) {
+        return;
+    }
+
+    IF_ASSERT_FAILED(!sharedItem->isChord() && !originItem->isChord()) {
+        // Notes are connected, not chords
+        return;
+    }
+
+    IF_ASSERT_FAILED(sharedItem->ldata()->m_sharedItem == nullptr && originItem->ldata()->m_originItems.empty()) {
+        return;
+    }
+
+    originItem->mutldata()->m_sharedItem = sharedItem;
+
+    std::vector<EngravingItem*>& curOriginItems = sharedItem->mutldata()->m_originItems;
+    auto it = std::lower_bound(curOriginItems.begin(), curOriginItems.end(), originItem, [](EngravingItem* item1, EngravingItem* item2) {
+        return item1->track() < item2->track();
+    });
+
+    curOriginItems.insert(it, originItem);
+}
+
+void EngravingItem::disconnectSharedItem(EngravingItem* sharedItem, EngravingItem* originItem)
+{
+    IF_ASSERT_FAILED(originItem->m_layoutData->m_sharedItem == sharedItem) {
+        return;
+    }
+
+    originItem->m_layoutData->m_sharedItem = nullptr;
+
+    DO_ASSERT(muse::remove(sharedItem->m_layoutData->m_originItems, originItem));
+}
+
+void EngravingItem::disconnectAllOriginItems(EngravingItem* sharedItem)
+{
+    for (EngravingItem* originItem : sharedItem->originItems()) {
+        originItem->m_layoutData->m_sharedItem = nullptr;
+    }
+
+    sharedItem->m_layoutData->m_originItems.clear();
+}
+
+void EngravingItem::disconnectSharedTree(EngravingItem* item)
+{
+    auto disconnect = [](EngravingItem* item) {
+        if (EngravingItem* sharedItem = item->sharedItem()) {
+            disconnectSharedItem(sharedItem, item);
+        }
+
+        disconnectAllOriginItems(item);
+    };
+
+    if (item->isSpanner()) {
+        disconnect(item);
+        for (SpannerSegment* ss : toSpanner(item)->spannerSegments()) {
+            ss->scanElements(disconnect);
+        }
+        return;
+    }
+
+    item->scanElements(disconnect);
+}
+
 bool EngravingItem::isBefore(const EngravingItem* item) const
 {
     if (!item) {
@@ -1306,6 +1441,58 @@ bool EngravingItem::isBefore(const EngravingItem* item) const
     }
 
     return toSegment(thisSeg)->goesBefore(toSegment(otherSeg));
+}
+
+const Staff* EngravingItem::staffToCenterAgainst(bool above, const System* system) const
+{
+    const Part* thisPart = part();
+    const Staff* thisStaff = staff();
+    if (!thisPart || !thisStaff) {
+        return nullptr;
+    }
+
+    const Fraction itemTick = tick();
+    const Instrument* thisPartInstrument = thisPart->instrument(itemTick);
+    const bool thisInstrumentIsVocal = thisPartInstrument && thisPartInstrument->isVocalInstrument();
+    const bool participatesInStaffCentering = thisPart->nstaves() > 1 || thisInstrumentIsVocal;
+    if (!participatesInStaffCentering) {
+        return nullptr;
+    }
+
+    if (!system) {
+        if (isSpanner()) {
+            const Segment* startSeg = toSpanner(this)->startSegment();
+            system = startSeg ? startSeg->measure()->system() : nullptr;
+        } else {
+            system = toSystem(findAncestor(ElementType::SYSTEM));
+        }
+    }
+
+    if (!system) {
+        return nullptr;
+    }
+
+    const staff_idx_t thisIdx = thisStaff->idx();
+    const staff_idx_t otherIdx = above ? system->prevVisibleStaff(thisIdx) : system->nextVisibleStaff(thisIdx);
+    if (otherIdx == muse::nidx) {
+        return nullptr;
+    }
+
+    const Staff* otherStaff = score()->staff(otherIdx);
+    if (!otherStaff) {
+        return nullptr;
+    }
+
+    const Part* otherPart = otherStaff->part();
+    if (otherPart == thisPart) {
+        return otherStaff;
+    }
+
+    const Instrument* otherPartInstrument = otherPart->instrument(itemTick);
+    const bool otherInstrumentIsVocal = otherPartInstrument && otherPartInstrument->isVocalInstrument();
+
+    // If the staves are not of the same part, only allow centering if they are both vocal parts:
+    return thisInstrumentIsVocal && otherInstrumentIsVocal ? otherStaff : nullptr;
 }
 
 bool EngravingItem::appliesToAllVoicesInInstrument() const
@@ -1352,22 +1539,25 @@ bool EngravingItem::elementAppliesToTrack(const track_idx_t refTrack) const
 void EngravingItem::setPlacementBasedOnVoiceAssignment(DirectionV styledDirection)
 {
     PlacementV oldPlacement = placement();
-    bool offsetIsStyled = isStyled(Pid::OFFSET);
-
     PlacementV newPlacement = PlacementV::BELOW;
 
     DirectionV internalDirectionProperty = getProperty(Pid::DIRECTION).value<DirectionV>();
+    const bool directionIsAuto = internalDirectionProperty == DirectionV::AUTO && styledDirection == DirectionV::AUTO;
+    const bool centerBetweenStaves = getProperty(Pid::CENTER_BETWEEN_STAVES).value<AutoOnOff>() == AutoOnOff::ON;
+    const bool gapAbove = directionIsAuto && centerBetweenStaves && staffToCenterAgainst(true);
+    const bool gapBelow = directionIsAuto && centerBetweenStaves && staffToCenterAgainst(false);
+
     if (internalDirectionProperty != DirectionV::AUTO) {
         newPlacement = internalDirectionProperty == DirectionV::UP ? PlacementV::ABOVE : PlacementV::BELOW;
     } else if (styledDirection != DirectionV::AUTO) {
         newPlacement = styledDirection == DirectionV::UP ? PlacementV::ABOVE : PlacementV::BELOW;
-    } else if (part()->nstaves() > 1 && getProperty(Pid::CENTER_BETWEEN_STAVES).value<AutoOnOff>() == AutoOnOff::ON) {
+    } else if (centerBetweenStaves && part()->nstaves() > 1 && (gapAbove || gapBelow)) {
         bool isOnLastStaffOfInstrument = staffIdx() == part()->staves().back()->idx();
         newPlacement = isOnLastStaffOfInstrument ? PlacementV::ABOVE : PlacementV::BELOW;
     } else {
         VoiceAssignment voiceAssignment = getProperty(Pid::VOICE_ASSIGNMENT).value<VoiceAssignment>();
         if (voiceAssignment == VoiceAssignment::ALL_VOICE_IN_INSTRUMENT || voiceAssignment == VoiceAssignment::ALL_VOICE_IN_STAFF) {
-            if (style().styleB(Sid::dynamicsHairpinsAboveForVocalStaves) && part()->instrument()->isVocalInstrument()) {
+            if (style().styleB(Sid::dynamicsHairpinsAboveForVocalStaves) && originPart()->instrument(tick())->isVocalInstrument()) {
                 newPlacement = PlacementV::ABOVE;
             } else {
                 newPlacement = PlacementV::BELOW;
@@ -1384,7 +1574,7 @@ void EngravingItem::setPlacementBasedOnVoiceAssignment(DirectionV styledDirectio
                 if (segment && segment->isTimeTickType() && segment->measure() != measure) {
                     // Edge case: this is a TimeTick segment at the end of previous measure. Happens only
                     // when dynamic is anchorToEndOfPrevious. In this case look for preceding segment.
-                    segment = segment->prev1(Segment::CHORD_REST_OR_TIME_TICK_TYPE);
+                    segment = segment->prev1(SegmentType::Duration);
                     assert(segment);
                     measure = segment->measure();
                 }
@@ -1404,11 +1594,19 @@ void EngravingItem::setPlacementBasedOnVoiceAssignment(DirectionV styledDirectio
         }
     }
 
+    if (directionIsAuto && centerBetweenStaves) {
+        /* If the preferred side has no staff to center against but the other side has one, place
+         * the item on that side instead. If neither side has one, leave the placement alone: */
+        const bool preferAbove = newPlacement == PlacementV::ABOVE;
+        const bool preferredGap = preferAbove ? gapAbove : gapBelow;
+        const bool otherGap = preferAbove ? gapBelow : gapAbove;
+        if (!preferredGap && otherGap) {
+            newPlacement = preferAbove ? PlacementV::BELOW : PlacementV::ABOVE;
+        }
+    }
+
     if (newPlacement != oldPlacement) {
         setPlacement(newPlacement);
-        if (offsetIsStyled) {
-            resetProperty(Pid::OFFSET);
-        }
     }
 }
 
@@ -1566,13 +1764,8 @@ PropertyValue EngravingItem::propertyDefault(Pid pid) const
     }
     case Pid::SELECTED:
         return false;
-    case Pid::OFFSET: {
-        PropertyValue v = EngravingObject::propertyDefault(pid);
-        if (v.isValid()) {        // if it's a styled property
-            return v;
-        }
+    case Pid::OFFSET:
         return PropertyValue::fromValue(PointF());
-    }
     case Pid::MIN_DISTANCE: {
         PropertyValue v = EngravingObject::propertyDefault(pid);
         if (v.isValid()) {
@@ -1601,8 +1794,8 @@ PropertyValue EngravingItem::propertyDefault(Pid pid) const
             return v;
         }
 
-        if (explicitParent()) {
-            return explicitParent()->propertyDefault(pid);
+        if (ownershipParent()) {
+            return ownershipParent()->propertyDefault(pid);
         }
 
         return PropertyValue();
@@ -1651,7 +1844,7 @@ bool EngravingItem::isPlayable() const
     case ElementType::CHORD:
         return true;
     case ElementType::HARMONY:
-        return explicitParent() && explicitParent()->isSegment();
+        return ownershipParent() && ownershipParent()->isSegment();
     default:
         return false;
     }
@@ -1670,7 +1863,7 @@ EngravingItem* EngravingItem::findAncestor(ElementType t)
 {
     EngravingItem* e = this;
     while (e && e->type() != t) {
-        e = e->parentItem();
+        e = e->layoutParent();
     }
     return e;
 }
@@ -1679,7 +1872,7 @@ const EngravingItem* EngravingItem::findAncestor(ElementType t) const
 {
     const EngravingItem* e = this;
     while (e && e->type() != t) {
-        e = e->parentItem();
+        e = e->layoutParent();
     }
     return e;
 }
@@ -1692,8 +1885,8 @@ Measure* EngravingItem::findMeasure()
 {
     if (isMeasure()) {
         return toMeasure(this);
-    } else if (explicitParent()) {
-        return parentItem()->findMeasure();
+    } else if (EngravingItem* p = layoutParent()) {
+        return p->findMeasure();
     } else {
         return 0;
     }
@@ -1717,8 +1910,8 @@ MeasureBase* EngravingItem::findMeasureBase()
 {
     if (isMeasureBase()) {
         return toMeasureBase(this);
-    } else if (explicitParent()) {
-        return parentItem()->findMeasureBase();
+    } else if (EngravingItem* p = layoutParent()) {
+        return p->findMeasureBase();
     } else {
         return 0;
     }
@@ -1877,7 +2070,7 @@ EngravingItem* EngravingItem::nextElement()
         case ElementType::BAR_LINE:
             return nextSegmentElement();
         default: {
-            return e->parentItem()->nextElement();
+            return e->layoutParent()->nextElement();
         }
         }
     }
@@ -1911,7 +2104,7 @@ EngravingItem* EngravingItem::prevElement()
         case ElementType::BAR_LINE:
             return prevSegmentElement();
         default: {
-            return e->parentItem()->prevElement();
+            return e->layoutParent()->prevElement();
         }
         }
     }
@@ -1961,9 +2154,9 @@ EngravingItem* EngravingItem::nextSegmentElement()
         default:
             break;
         }
-        p = p->parentItem();
+        p = p->layoutParent();
     }
-    return score()->firstElement();
+    return Navigation::firstElement(score());
 }
 
 //------------------------------------------------------------------------------------------
@@ -2009,9 +2202,9 @@ EngravingItem* EngravingItem::prevSegmentElement()
         default:
             break;
         }
-        p = p->parentItem();
+        p = p->layoutParent();
     }
-    return score()->firstElement();
+    return Navigation::firstElement(score());
 }
 
 #ifndef ENGRAVING_NO_ACCESSIBILITY
@@ -2070,8 +2263,8 @@ bool EngravingItem::isUserModified() const
         PropertyValue val = getProperty(pid);
         PropertyValue defaultValue = propertyDefault(pid);
 
-        if (propertyType(pid) == P_TYPE::MILLIMETRE) {
-            if (std::abs(val.value<Millimetre>() - defaultValue.value<Millimetre>()) > 0.0001) {         // we don’t care spatium diffs that small
+        if (propertyType(pid) == P_TYPE::ABSOLUTE) {
+            if (std::abs(val.value<double>() - defaultValue.value<double>()) > 0.0001) {         // we don’t care spatium diffs that small
                 return true;
             }
         } else {
@@ -2094,7 +2287,7 @@ bool EngravingItem::isUserModified() const
 
 void EngravingItem::triggerLayout() const
 {
-    if (explicitParent()) {
+    if (isInScoreTree()) {
         score()->setLayout(tick(), staffIdx(), this);
     }
 }
@@ -2109,14 +2302,14 @@ void EngravingItem::triggerLayout() const
 
 void EngravingItem::triggerLayoutAll() const
 {
-    if (explicitParent()) {
+    if (isInScoreTree()) {
         score()->setLayoutAll(staffIdx(), this);
     }
 }
 
 void EngravingItem::triggerLayoutToEnd() const
 {
-    if (explicitParent()) {
+    if (isInScoreTree()) {
         score()->setLayout(tick(), score()->endTick(), staffIdx(), staffIdx(), this);
     }
 }
@@ -2179,7 +2372,6 @@ RectF EngravingItem::drag(EditData& ed)
     }
 
     setOffset(PointF(x, y));
-    setOffsetChanged(true);
 //      setGenerated(false);
 
     if (isTextBase()) {           // TODO: check for other types
@@ -2194,7 +2386,7 @@ RectF EngravingItem::drag(EditData& ed)
                 p = toPage(e);
                 break;
             }
-            e = e->parentItem();
+            e = e->layoutParent();
         }
         if (p) {
             bool move = false;
@@ -2250,12 +2442,12 @@ void EngravingItem::endDrag(EditData& ed)
 std::vector<LineF> EngravingItem::genericDragAnchorLines() const
 {
     double xp = 0.0;
-    for (EngravingItem* e = parentItem(); e; e = e->parentItem()) {
+    for (EngravingItem* e = layoutParent(); e; e = e->layoutParent()) {
         xp += e->x();
     }
     double yp;
-    if (explicitParent()->isSegment() || explicitParent()->isMeasure()) {
-        Measure* meas = explicitParent()->isSegment() ? toSegment(explicitParent())->measure() : toMeasure(explicitParent());
+    if (ownershipParent()->isSegment() || ownershipParent()->isMeasure()) {
+        Measure* meas = ownershipParent()->isSegment() ? toSegment(ownershipParent())->measure() : toMeasure(ownershipParent());
         System* system = meas->system();
         const staff_idx_t stIdx = effectiveStaffIdx();
         if (stIdx == muse::nidx) {
@@ -2270,7 +2462,7 @@ std::vector<LineF> EngravingItem::genericDragAnchorLines() const
             yp += staff()->staffTypeForElement(this)->yoffset().val() * spatium();
         }
     } else {
-        yp = parentItem()->canvasPos().y();
+        yp = layoutParent()->canvasPos().y();
     }
     PointF p1(xp, yp);
     LineF anchorLine(p1, canvasPos());
@@ -2355,7 +2547,6 @@ void EngravingItem::dragGrip(EditData& ed)
 
     score()->addRefresh(canvasBoundingRect());
     setOffset(offset() + ed.delta);
-    setOffsetChanged(true);
     score()->addRefresh(canvasBoundingRect());
 }
 
@@ -2401,7 +2592,7 @@ void EngravingItem::endEdit(EditData&)
 
 double EngravingItem::styleP(Sid idx) const
 {
-    return style().styleMM(idx);
+    return style().styleAbsolute(idx);
 }
 
 void EngravingItem::setParenthesesMode(const ParenthesesMode& v, bool addToLinked, bool generated)
@@ -2439,7 +2630,6 @@ void EngravingItem::setHasLeftParenthesis(bool v, bool addToLinked, bool generat
     if (v) {
         if (!m_leftParenthesis) {
             Parenthesis* paren = Factory::createParenthesis(this);
-            paren->setParent(this);
             paren->setTrack(track());
             paren->setDirection(DirectionH::LEFT);
             paren->setGenerated(generated);
@@ -2468,7 +2658,6 @@ void EngravingItem::setHasRightParenthesis(bool v, bool addToLinked, bool genera
     if (v) {
         if (!m_rightParenthesis) {
             Parenthesis* paren = Factory::createParenthesis(this);
-            paren->setParent(this);
             paren->setTrack(track());
             paren->setDirection(DirectionH::RIGHT);
             paren->setGenerated(generated);
@@ -2486,7 +2675,7 @@ EngravingItem::BarBeat EngravingItem::barbeat() const
     EngravingItem::BarBeat barBeat = { 0, 0, 0.0F };
     const EngravingItem* parent = this;
     while (parent && !parent->isSegment() && !parent->isMeasure()) {
-        parent = parent->parentItem();
+        parent = parent->layoutParent();
     }
 
     if (!parent) {
@@ -2508,11 +2697,11 @@ EngravingItem::BarBeat EngravingItem::barbeat() const
         ticksB = ticks_beat(timeSigMap->timesig(segment->tick().ticks()).timesig().denominator());
         measure = segment->findMeasure();
         if (measure) {
-            displayedBar = measure->no();
+            displayedBar = measure->measureNumber();
         }
     } else if (parent->isMeasure()) {
         measure = toMeasure(parent);
-        bar = measure->no();
+        bar = measure->measureNumber();
         displayedBar = bar;
         beat = -1;
         ticks = 0;
@@ -2585,7 +2774,7 @@ void EngravingItem::setVisible(bool f)
 #ifndef ENGRAVING_NO_ACCESSIBILITY
 void EngravingItem::initAccessibleIfNeed()
 {
-    if (!configuration()->isAccessibleEnabled()) {
+    if (!contextConfiguration() || !contextConfiguration()->isAccessibleEnabled()) {
         return;
     }
 
@@ -2599,10 +2788,10 @@ void EngravingItem::initAccessibleIfNeed()
 void EngravingItem::doInitAccessible()
 {
     EngravingItemList parents;
-    auto parent = parentItem(false /*not explicit*/);
+    EngravingItem* parent = accessibleParentItem();
     while (parent) {
         parents.push_back(parent);
-        parent = parent->parentItem(false /*not explicit*/);
+        parent = parent->accessibleParentItem();
     }
 
     for (auto it = parents.rbegin(); it != parents.rend(); ++it) {
@@ -2710,9 +2899,11 @@ bool EngravingItem::elementAppliesToTrack(const track_idx_t elementTrack, const 
         return false;
     }
 
-    if (voiceAssignment == VoiceAssignment::ALL_VOICE_IN_INSTRUMENT && (part->startTrack() <= refTrack
-                                                                        && part->endTrack() - 1 >= refTrack)) {
-        return true;
+    if (voiceAssignment == VoiceAssignment::ALL_VOICE_IN_INSTRUMENT) {
+        const TrackRange range = part->trackRange();
+        if (range.startTrack <= refTrack && range.endTrack - 1 >= refTrack) {
+            return true;
+        }
     }
     return false;
 }
@@ -2764,6 +2955,35 @@ void EngravingItem::LayoutData::disconnectItemSnappedAfter()
     }
     m_itemSnappedAfter->mutldata()->m_itemSnappedBefore = nullptr;
     m_itemSnappedAfter = nullptr;
+}
+
+void EngravingItem::LayoutData::scanConnectedItemsInSnappingChain(const System* system,
+                                                                  const std::function<void(EngravingItem*)>& func) const
+{
+    EngravingItem* item = const_cast<EngravingItem*>(m_item);
+    func(item);
+
+    std::vector<EngravingItem*> visited = { item }; // To break out of circular snap chains
+
+    EngravingItem* snappedBefore = m_itemSnappedBefore;
+    while (snappedBefore && snappedBefore->findAncestor(ElementType::SYSTEM) == system) {
+        IF_ASSERT_FAILED(!muse::contains(visited, snappedBefore)) {
+            break;
+        }
+        visited.push_back(snappedBefore);
+        func(snappedBefore);
+        snappedBefore = snappedBefore->ldata()->itemSnappedBefore();
+    }
+
+    EngravingItem* snappedAfter = m_itemSnappedAfter;
+    while (snappedAfter && snappedAfter->findAncestor(ElementType::SYSTEM) == system) {
+        IF_ASSERT_FAILED(!muse::contains(visited, snappedAfter)) {
+            break;
+        }
+        visited.push_back(snappedAfter);
+        func(snappedAfter);
+        snappedAfter = snappedAfter->ldata()->itemSnappedAfter();
+    }
 }
 
 const RectF& EngravingItem::LayoutData::bbox(LD_ACCESS mode) const
@@ -2922,10 +3142,5 @@ PointF EngravingItem::staffOffset() const
     const StaffType* st = staffType();
     const double yOffset = st ? st->yoffset().val() * spatium() : 0.0;
     return PointF(0.0, yOffset);
-}
-
-void EngravingItem::setOffsetChanged(bool val, bool absolute, const PointF& diff)
-{
-    rendering::score::Autoplace::setOffsetChanged(this, mutldata(), val, absolute, diff);
 }
 }

@@ -40,6 +40,8 @@ qt_add_qml_module(instrumentsscene_qml
         internal/layoutpanelutils.h
         internal/parttreeitem.cpp
         internal/parttreeitem.h
+        internal/sharedparttreeitem.cpp
+        internal/sharedparttreeitem.h
         internal/roottreeitem.cpp
         internal/roottreeitem.h
         internal/staffcontroltreeitem.cpp
@@ -63,6 +65,7 @@ qt_add_qml_module(instrumentsscene_qml
         internal/LayoutPanelAddButton.qml
         internal/LayoutPanelItemControl.qml
         internal/LayoutPanelItemDelegate.qml
+        internal/LayoutPanelTree.qml
         internal/StaffSettingsPopup.qml
         internal/SystemObjectsLayerSettingsPopup.qml
         LayoutPanel.qml
@@ -73,6 +76,8 @@ qt_add_qml_module(instrumentsscene_qml
 )
 
 fixup_qml_module_dependencies(instrumentsscene_qml)
+
+target_link_libraries(instrumentsscene_qml PRIVATE muse::uicomponents_qml)
 
 # Necessary for the auto-generated sources
 target_include_directories(instrumentsscene_qml PRIVATE internal)

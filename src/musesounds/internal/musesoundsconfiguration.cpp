@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-CLA-applies
  *
- * MuseScore
+ * MuseScore Studio
  * Music Composition & Notation
  *
  * Copyright (C) 2024 MuseScore Limited and others
@@ -21,7 +21,10 @@
  */
 #include "musesoundsconfiguration.h"
 
+#include <QLocale>
+
 #include "settings.h"
+#include "translation.h"
 #include "log.h"
 
 using namespace mu::musesounds;
@@ -29,8 +32,10 @@ using namespace muse;
 using namespace muse::network;
 
 static const std::string module_name("musesounds");
+static const Settings::Key CHECK_FOR_MUSESOUNDS_UPDATE_KEY(module_name, "musesounds/checkForUpdate");
 static const Settings::Key GET_SOUNDS_TEST_MODE_KEY(module_name, "musesounds/getSoundsTestMode");
 static const Settings::Key LAST_MUSESOUNDS_SHOWN_VERSION_KEY(module_name, "application/lastShownMuseSoundsReleaseVersion");
+static const Settings::Key SHOW_LOADING_FAILED_WARNING_KEY(module_name, "musesounds/showLoadingFailedWarning");
 
 static const Settings::Key MUSESOUNDS_CHECK_FOR_UPDATE_TEST_MODE(module_name, "musesounds/checkForUpdateTestMode");
 
@@ -52,14 +57,17 @@ static QString osCode()
 
 void MuseSoundsConfiguration::init()
 {
+    settings()->setDefaultValue(CHECK_FOR_MUSESOUNDS_UPDATE_KEY, Val(true));
+    settings()->setCanBeManuallyEdited(CHECK_FOR_MUSESOUNDS_UPDATE_KEY, true);
+    settings()->setDescription(CHECK_FOR_MUSESOUNDS_UPDATE_KEY, muse::trc("musesounds", "Show occasional MuseHub promotions"));
     settings()->setDefaultValue(GET_SOUNDS_TEST_MODE_KEY, Val(false));
     settings()->setDefaultValue(MUSESOUNDS_CHECK_FOR_UPDATE_TEST_MODE, Val(false));
+    settings()->setDefaultValue(SHOW_LOADING_FAILED_WARNING_KEY, Val(true));
 }
 
 bool MuseSoundsConfiguration::needCheckForMuseSoundsUpdate() const
 {
-    // The upstream MuseSounds feed distributes MuseHub promotional dialogs.
-    return false;
+    return settings()->value(CHECK_FOR_MUSESOUNDS_UPDATE_KEY).toBool();
 }
 
 RequestHeaders MuseSoundsConfiguration::headers() const
@@ -94,6 +102,12 @@ QUrl MuseSoundsConfiguration::checkForMuseSamplerUpdateUrl() const
     return QUrl("https://customers-api.musehub.com/graphql/v3");
 }
 
+QUrl MuseSoundsConfiguration::museSoundsTroubleshootUrl() const
+{
+    return QUrl(QString("https://support.musehub.com/%1/articles/15070619-musesounds-missing-in-musescore-studio")
+                .arg(QLocale().bcp47Name()));
+}
+
 QString MuseSoundsConfiguration::getMuseSamplerVersionQuery() const
 {
     return QString("{\"query\": \"{ product(id: \\\"8428d876-f808-4524-918b-63ae5ca3c70e\\\", productType: application) { "
@@ -110,6 +124,16 @@ void MuseSoundsConfiguration::setLastShownMuseSoundsReleaseVersion(const std::st
     settings()->setSharedValue(LAST_MUSESOUNDS_SHOWN_VERSION_KEY, Val(version));
 }
 
+bool MuseSoundsConfiguration::showLoadingFailedWarning() const
+{
+    return settings()->value(SHOW_LOADING_FAILED_WARNING_KEY).toBool();
+}
+
+void MuseSoundsConfiguration::setShowLoadingFailedWarning(bool show)
+{
+    settings()->setSharedValue(SHOW_LOADING_FAILED_WARNING_KEY, Val(show));
+}
+
 bool MuseSoundsConfiguration::museSoundsCheckForUpdateTestMode() const
 {
     return settings()->value(MUSESOUNDS_CHECK_FOR_UPDATE_TEST_MODE).toBool();
@@ -118,4 +142,9 @@ bool MuseSoundsConfiguration::museSoundsCheckForUpdateTestMode() const
 bool MuseSoundsConfiguration::getSoundsTestMode() const
 {
     return settings()->value(GET_SOUNDS_TEST_MODE_KEY).toBool();
+}
+
+void MuseSoundsConfiguration::setSoundsTestMode(bool enabled)
+{
+    settings()->setSharedValue(GET_SOUNDS_TEST_MODE_KEY, Val(enabled));
 }

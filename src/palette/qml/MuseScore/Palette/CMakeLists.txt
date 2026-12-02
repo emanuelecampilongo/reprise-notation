@@ -24,24 +24,10 @@ qt_add_qml_module(palette_qml
     URI MuseScore.Palette
     VERSION 1.0
     SOURCES
-        internal/drumsetpanelview.cpp
-        internal/drumsetpanelview.h
         internal/palettepropertiesmodel.cpp
         internal/palettepropertiesmodel.h
         internal/paletterootmodel.cpp
         internal/paletterootmodel.h
-        internal/reprisearticulationcatalogmodel.cpp
-        internal/reprisearticulationcatalogmodel.h
-        internal/reprisecollectionsmodel.cpp
-        internal/reprisecollectionsmodel.h
-        internal/repriseclefhelper.cpp
-        internal/repriseclefhelper.h
-        internal/reprisekeysignaturehelper.cpp
-        internal/reprisekeysignaturehelper.h
-        internal/repriseexpressioncatalogmodel.cpp
-        internal/repriseexpressioncatalogmodel.h
-        internal/reprisetimesignaturehelper.cpp
-        internal/reprisetimesignaturehelper.h
         internal/palettespanelcontextmenumodel.cpp
         internal/palettespanelcontextmenumodel.cpp
         internal/palettespanelcontextmenumodel.h
@@ -49,7 +35,6 @@ qt_add_qml_module(palette_qml
         internal/palettecellpropertiesmodel.h
         internal/palettecellpropertiesmodel.cpp
     QML_FILES
-        DrumsetPanel.qml
         internal/AddPalettesPopup.qml
         internal/CreateCustomPalettePopup.qml
         internal/MoreElementsPopup.qml
@@ -64,18 +49,14 @@ qt_add_qml_module(palette_qml
         PaletteCellPropertiesDialog.qml
         PalettePropertiesDialog.qml
         PalettesPanel.qml
-        RepriseArticulationDialog.qml
-        RepriseClefDialog.qml
-        RepriseKeySignatureDialog.qml
-        RepriseExpressionDialog.qml
-        RepriseTimeSignatureDialog.qml
-        RepriseCollectionsPanel.qml
     IMPORTS
         TARGET muse_ui_qml
         TARGET muse_uicomponents_qml
 )
 
 fixup_qml_module_dependencies(palette_qml)
+
+target_link_libraries(palette_qml PRIVATE muse::uicomponents_qml)
 
 # Necessary for the auto-generated sources
 target_include_directories(palette_qml PRIVATE internal)

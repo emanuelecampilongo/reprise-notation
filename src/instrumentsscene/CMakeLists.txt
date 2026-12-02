@@ -23,17 +23,24 @@ muse_create_module(instrumentsscene)
 target_sources(instrumentsscene PRIVATE
     instrumentsscenemodule.cpp
     instrumentsscenemodule.h
+    instrumentscommands.h
 
     internal/selectinstrumentscenario.cpp
     internal/selectinstrumentscenario.h
-    internal/instrumentsuiactions.cpp
-    internal/instrumentsuiactions.h
     internal/instrumentsactionscontroller.cpp
     internal/instrumentsactionscontroller.h
+    internal/instrumentscommandsregister.cpp
+    internal/instrumentscommandsregister.h
+    internal/instrumentscommandsstate.cpp
+    internal/instrumentscommandsstate.h
 )
 
 target_link_libraries(instrumentsscene PRIVATE engraving)
 
 if (MUE_BUILD_INSTRUMENTSSCENE_QML)
     add_subdirectory(qml/MuseScore/InstrumentsScene)
+endif()
+
+if (MUE_BUILD_INSTRUMENTSSCENE_TESTS)
+    add_subdirectory(tests)
 endif()

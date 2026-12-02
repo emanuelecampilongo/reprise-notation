@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-CLA-applies
  *
- * MuseScore
+ * MuseScore Studio
  * Music Composition & Notation
  *
  * Copyright (C) 2025 MuseScore Limited and others
@@ -29,7 +29,7 @@
 #include "update/updatetypes.h"
 
 namespace mu::musesounds {
-class IMuseSoundsCheckUpdateService : MODULE_CONTEXT_INTERFACE
+class IMuseSoundsCheckUpdateService : MODULE_GLOBAL_INTERFACE
 {
     INTERFACE_ID(IMuseSamplerUpdateService)
 

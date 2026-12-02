@@ -23,6 +23,13 @@
 #include "abstractelementpopupmodel.h"
 
 #include "engraving/dom/property.h"
+#include "engraving/dom/score.h"
+
+#include "notation/inotation.h"
+#include "notation/inotationinteraction.h"
+#include "notation/inotationselection.h"
+#include "notation/inotationundostack.h"
+#include "notation/inotationviewstate.h"
 
 #include "elementpopups/partialtiepopupmodel.h"
 #include "elementpopups/shadownotepopupmodel.h"
@@ -54,6 +61,7 @@ static const QMap<mu::engraving::ElementType, PopupModelType> ELEMENT_POPUP_TYPE
     { mu::engraving::ElementType::TIE_SEGMENT, PopupModelType::TYPE_PARTIAL_TIE },
     { mu::engraving::ElementType::PARTIAL_TIE_SEGMENT, PopupModelType::TYPE_PARTIAL_TIE },
     { mu::engraving::ElementType::SHADOW_NOTE, PopupModelType::TYPE_SHADOW_NOTE },
+    { mu::engraving::ElementType::STAVE_SHARING_CHANGE, PopupModelType::TYPE_STAVE_SHARING_CHANGE },
 };
 
 static const QHash<PopupModelType, mu::engraving::ElementTypeSet> POPUP_DEPENDENT_ELEMENT_TYPES = {
@@ -78,6 +86,7 @@ static const QHash<PopupModelType, mu::engraving::ElementTypeSet> POPUP_DEPENDEN
         mu::engraving::ElementType::TEMPO_TEXT,
         mu::engraving::ElementType::PLAY_COUNT_TEXT } },
     { PopupModelType::TYPE_PARTIAL_TIE, { mu::engraving::ElementType::PARTIAL_TIE_SEGMENT, mu::engraving::ElementType::TIE_SEGMENT } },
+    { PopupModelType::TYPE_STAVE_SHARING_CHANGE, { mu::engraving::ElementType::STAVE_SHARING_CHANGE } },
 };
 
 AbstractElementPopupModel::AbstractElementPopupModel(PopupModelType modelType, QObject* parent)
@@ -138,12 +147,12 @@ PopupModelType AbstractElementPopupModel::modelTypeFromElement(const engraving::
 
 muse::PointF AbstractElementPopupModel::fromLogical(muse::PointF point) const
 {
-    return currentNotation()->viewState() ? currentNotation()->viewState()->matrix().map(point) : muse::PointF();
+    return currentNotation() ? currentNotation()->viewState()->matrix().map(point) : muse::PointF();
 }
 
 muse::RectF AbstractElementPopupModel::fromLogical(muse::RectF rect) const
 {
-    return currentNotation()->viewState() ? currentNotation()->viewState()->matrix().map(rect) : muse::RectF();
+    return currentNotation() ? currentNotation()->viewState()->matrix().map(rect) : muse::RectF();
 }
 
 INotationUndoStackPtr AbstractElementPopupModel::undoStack() const
@@ -189,15 +198,15 @@ void AbstractElementPopupModel::updateNotation()
         return;
     }
 
-    currentNotation()->notationChanged().notify();
+    currentNotation()->notationChanged().send(muse::RectF());
 }
 
 INotationPtr AbstractElementPopupModel::currentNotation() const
 {
-    return globalContext()->currentNotation();
+    return projectSession()->currentNotation();
 }
 
-void AbstractElementPopupModel::changeItemProperty(mu::engraving::Pid id, const PropertyValue& value)
+void AbstractElementPopupModel::changeItemProperty(mu::engraving::Pid id, const engraving::PropertyValue& value)
 {
     IF_ASSERT_FAILED(m_item) {
         return;
@@ -214,7 +223,8 @@ void AbstractElementPopupModel::changeItemProperty(mu::engraving::Pid id, const 
     updateNotation();
 }
 
-void AbstractElementPopupModel::changeItemProperty(mu::engraving::Pid id, const PropertyValue& value, mu::engraving::PropertyFlags flags)
+void AbstractElementPopupModel::changeItemProperty(mu::engraving::Pid id, const engraving::PropertyValue& value,
+                                                   mu::engraving::PropertyFlags flags)
 {
     IF_ASSERT_FAILED(m_item) {
         return;
@@ -228,7 +238,7 @@ void AbstractElementPopupModel::changeItemProperty(mu::engraving::Pid id, const 
 
 INotationInteractionPtr AbstractElementPopupModel::interaction() const
 {
-    INotationPtr notation = globalContext()->currentNotation();
+    INotationPtr notation = projectSession()->currentNotation();
     return notation ? notation->interaction() : nullptr;
 }
 
@@ -254,7 +264,7 @@ void AbstractElementPopupModel::init()
 
     m_item = selection->element();
 
-    undoStack->changesChannel().onReceive(this, [this] (const ScoreChanges& changes) {
+    undoStack->changesChannel().onReceive(this, [this] (const engraving::ScoreChanges& changes) {
         if (ignoreTextEditingChanges() && changes.isTextEditing) {
             return;
         }

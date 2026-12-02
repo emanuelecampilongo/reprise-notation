@@ -37,6 +37,7 @@ namespace mu::engraving {
 struct ChordDescription;
 class ParsedChord;
 class Score;
+class Transaction;
 
 enum class HarmonyType : unsigned char {
     STANDARD,
@@ -214,11 +215,12 @@ class Harmony final : public TextBase
     DECLARE_CLASSOF(ElementType::HARMONY)
 
 public:
-    Harmony(Segment* parent = 0);
+    Harmony(DummyParentOr<Segment, FretDiagram> parent);
     Harmony(const Harmony&);
     ~Harmony();
 
     Harmony* clone() const override { return new Harmony(*this); }
+    void setOwnershipParent(DummyParentOr<Segment, FretDiagram> parent) { EngravingItem::setOwnershipParent(parent); }
 
     int id() const; // WILL BE DEPRECATED AFTER RelaizedHarmony IS UPDATED
 
@@ -283,7 +285,7 @@ public:
     String screenReaderInfo() const override;
 
     bool acceptDrop(EditData&) const override;
-    EngravingItem* drop(EditData&) override;
+    EngravingItem* drop(Transaction& tx, EditData&) override;
 
     void undoChangeProperty(Pid id, const PropertyValue& v, PropertyFlags ps) override;
     using EngravingObject::undoChangeProperty;

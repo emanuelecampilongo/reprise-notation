@@ -26,15 +26,14 @@
 
 #include "palettecell.h"
 
+#include "modularity/ioc.h"
+#include "../ipaletteconfiguration.h"
+#include "interactive/iinteractive.h"
 #include "engraving/rendering/isinglerenderer.h"
+#include "engraving/ipalettescoreprovider.h"
 #include "engraving/dom/engravingitem.h"
 
 #include "types/translatablestring.h"
-#include "actions/actiontypes.h"
-
-#include "modularity/ioc.h"
-#include "../ipaletteconfiguration.h"
-#include "iinteractive.h"
 
 namespace mu::engraving {
 enum class ActionIconType : signed char;
@@ -51,9 +50,9 @@ class Palette : public QObject, public muse::Contextable
     Q_GADGET
 
     muse::GlobalInject<IPaletteConfiguration> configuration;
-    muse::ContextInject<muse::ui::IUiActionsRegister> actionsRegister = { this };
-    muse::ContextInject<engraving::rendering::ISingleRenderer> engravingRender = { this };
+    muse::GlobalInject<engraving::rendering::ISingleRenderer> engravingRender;
     muse::ContextInject<muse::IInteractive> interactive = { this };
+    muse::ContextInject<engraving::IPaletteScoreProvider> paletteScoreProvider = { this };
 
 public:
     enum class Type {
@@ -114,13 +113,13 @@ public:
                                  const QPointF& offset = QPointF(), const QString& tag = "");
     PaletteCellPtr insertElement(size_t idx, engraving::ElementPtr element, const muse::TranslatableString& name, qreal mag = 1.0,
                                  const QPointF& offset = QPointF(), const QString& tag = "");
-    PaletteCellPtr insertActionIcon(size_t idx, engraving::ActionIconType type, muse::actions::ActionCode code, double mag = 1.0);
+    PaletteCellPtr insertActionIcon(size_t idx, engraving::ActionIconType type, double mag = 1.0);
     // TODO: Remove QString overload
     PaletteCellPtr appendElement(engraving::ElementPtr element, const QString& name, qreal mag = 1.0,
                                  const QPointF& offset = QPointF(), const QString& tag = "");
     PaletteCellPtr appendElement(engraving::ElementPtr element, const muse::TranslatableString& name, qreal mag = 1.0,
                                  const QPointF& offset = QPointF(), const QString& tag = "");
-    PaletteCellPtr appendActionIcon(engraving::ActionIconType type, muse::actions::ActionCode code, double mag = 1.0);
+    PaletteCellPtr appendActionIcon(engraving::ActionIconType type, double mag = 1.0);
 
     bool insertCell(size_t idx, PaletteCellPtr cell);
     bool insertCells(size_t idx, std::vector<PaletteCellPtr> cells);

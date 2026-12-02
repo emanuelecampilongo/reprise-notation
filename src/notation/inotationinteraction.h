@@ -19,19 +19,28 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #pragma once
 
 #include <functional>
 
 #include "async/notification.h"
 
+#include "inotation_fwd.h"
 #include "notationtypes.h"
-#include "inotationnoteinput.h"
-#include "inotationselection.h"
-#include "inotationselectionfilter.h"
+#include "types/noteinputtypes.h"
 
 class QKeyEvent;
 class QInputMethodEvent;
+
+namespace mu::engraving {
+class EngravingItem;
+class ShadowNote;
+class Staff;
+
+enum class HDuration : signed char;
+enum class Voicing : signed char;
+}
 
 namespace mu::notation {
 class INotationInteraction
@@ -44,25 +53,26 @@ public:
 
     // Shadow note
     virtual mu::engraving::ShadowNote* shadowNote() const = 0;
-    enum class ShadowNoteStyle { NoteInput, PitchOnly };
-    virtual void showShadowNoteForPosition(const muse::PointF& pos, ShadowNoteStyle style = ShadowNoteStyle::NoteInput) = 0;
+    virtual void showShadowNoteForPosition(const muse::PointF& pos) = 0;
     virtual void showShadowNoteForMidiPitch(const uint8_t pitch) = 0;
     virtual void hideShadowNote() = 0;
     virtual muse::RectF shadowNoteRect() const = 0;
+    virtual muse::RectF previewMeasureRect() const = 0;
     virtual muse::async::Channel</*visible*/ bool> shadowNoteChanged() const = 0;
 
     // Visibility
     virtual void toggleVisible() = 0;
+    virtual void setSelectionVisible(bool visible) = 0;
 
     // Hit
     virtual EngravingItem* hitElement(const muse::PointF& pos, float width) const = 0;
     virtual std::vector<EngravingItem*> hitElements(const muse::PointF& pos, float width) const = 0;
-    virtual Staff* hitStaff(const muse::PointF& pos) const = 0;
+    virtual engraving::Staff* hitStaff(const muse::PointF& pos) const = 0;
 
     struct HitElementContext
     {
-        notation::EngravingItem* element = nullptr;
-        notation::Staff* staff = nullptr;
+        engraving::EngravingItem* element = nullptr;
+        engraving::Staff* staff = nullptr;
 
         bool operator ==(const HitElementContext& other) const
         {
@@ -74,19 +84,22 @@ public:
     virtual void setHitElementContext(const HitElementContext& context) = 0;
 
     // Select
-    virtual void moveChordNoteSelection(MoveDirection d) = 0;
-    virtual void select(const std::vector<EngravingItem*>& elements, SelectType type = SelectType::REPLACE,
-                        engraving::staff_idx_t staffIndex = 0) = 0;
-    virtual void selectAndStartEditIfNeeded(EngravingItem* element) = 0;
-    virtual void selectAll() = 0;
-    virtual void selectSection() = 0;
-    virtual void selectFirstElement(bool frame = true) = 0;
-    virtual void selectLastElement() = 0;
     virtual INotationSelectionPtr selection() const = 0;
-    virtual void clearSelection() = 0;
     virtual muse::async::Notification selectionChanged() const = 0;
-    virtual void selectTopOrBottomOfChord(MoveDirection d) = 0;
+    virtual muse::Ret select(const std::vector<EngravingItem*>& items, SelectType type = SelectType::REPLACE, staff_idx_t staffIdx = 0) = 0;
+    virtual muse::Ret select(SelectionTarget target) = 0;
+    virtual muse::Ret addToSelection(SelectionTarget target) = 0;
+    virtual void showLocation() = 0;
+    virtual void clearSelection() = 0;
+
+    virtual void selectAndStartEditIfNeeded(EngravingItem* element) = 0;
     virtual void findAndSelectChordRest(const Fraction& tick) = 0;
+
+    // Change selection
+    virtual bool moveSelectionAvailable(MoveSelectionType type) const = 0;
+    virtual void moveSelectionDeprecated(MoveDirection d, MoveSelectionType type) = 0;
+
+    virtual void moveLyrics(MoveDirection d) = 0;
 
     virtual EngravingItem* contextItem() const = 0;
 
@@ -119,7 +132,7 @@ public:
     virtual bool dropSingle(const muse::PointF& pos, Qt::KeyboardModifiers modifiers) = 0;
     virtual bool dropRange(const QByteArray& data, const muse::PointF& pos, bool deleteSourceMaterial) = 0;
     virtual void setDropTarget(EngravingItem* item, bool notify = true) = 0;
-    virtual void setDropRect(const muse::RectF& rect) = 0;
+    virtual void setDropRects(const std::vector<muse::RectF>& rects) = 0;
     virtual void endDrop() = 0;
     virtual muse::async::Notification dropChanged() const = 0;
 
@@ -127,17 +140,6 @@ public:
     virtual void undo() = 0;
     virtual void redo() = 0;
     virtual void undoRedoToIndex(size_t idx) = 0;
-
-    // Change selection
-    virtual bool moveSelectionAvailable(MoveSelectionType type) const = 0;
-    virtual void moveSelection(MoveDirection d, MoveSelectionType type) = 0;
-
-    virtual void moveLyrics(MoveDirection d) = 0;
-    virtual void expandSelection(ExpandSelectionMode mode) = 0;
-    virtual void addToSelection(MoveDirection d, MoveSelectionType type) = 0;
-    virtual void selectTopStaff() = 0;
-    virtual void selectEmptyTrailingMeasure() = 0;
-    virtual void moveSegmentSelection(MoveDirection d) = 0;
 
     // Move/nudge elements
     virtual void movePitch(MoveDirection d, PitchMode mode) = 0;
@@ -162,15 +164,13 @@ public:
     virtual muse::async::Notification textEditingChanged() const = 0;
     virtual muse::async::Channel<TextBase*> textEditingEnded() const = 0;
 
-    // Display
-    virtual muse::async::Channel<ScoreConfigType> scoreConfigChanged() const = 0;
-
     // Grip edit
     virtual bool isGripEditStarted() const = 0;
     virtual bool isHitGrip(const muse::PointF& pos) const = 0;
     virtual void startEditGrip(const muse::PointF& pos) = 0;
     virtual void startEditGrip(EngravingItem* element, mu::engraving::Grip grip) = 0;
     virtual void endEditGrip() = 0;
+    virtual bool isStartEndGripSelected() const = 0;
 
     virtual bool isEditingElement() const = 0;
     virtual muse::async::Notification isEditingElementChanged() const = 0;
@@ -198,8 +198,8 @@ public:
     virtual void deleteSelection() = 0;
     virtual void flipSelection() = 0;
     virtual void flipSelectionHorizontally() = 0;
-    virtual void addTieToSelection() = 0;
-    virtual void addTiedNoteToChord() = 0;
+    virtual void mirrorNotes() = 0;
+    virtual void toggleTieForSelection() = 0;
     virtual void addLaissezVibToSelection() = 0;
     virtual void addSlurToSelection() = 0;
     virtual void addHammerOnPullOffToSelection() = 0;
@@ -211,13 +211,15 @@ public:
     virtual void addBracketsToSelection(BracketsType type) = 0;
     virtual void toggleAccidentalForSelection(AccidentalType type) = 0;
     virtual void toggleArticulationForSelection(SymbolId articulationSymbolId) = 0;
-    virtual void toggleDotsForSelection(Pad dots) = 0;
+    virtual void toggleDotsForSelection(int dots) = 0;
     virtual void addGraceNotesToSelectedNotes(GraceNoteType type) = 0;
     virtual bool canAddTupletToSelectedChordRests() const = 0;
     virtual void addTupletToSelectedChordRests(const TupletOptions& options) = 0;
     virtual void addBeamToSelectedChordRests(BeamMode mode) = 0;
+    virtual void beamSelectedRange() = 0;
 
     virtual void increaseDecreaseDuration(int steps, bool stepByDots) = 0;
+    virtual void increaseDecreaseSelectedDynamicsValues(int delta) = 0;
 
     virtual void autoFlipHairpinsType(engraving::Dynamic* selDyn) = 0;
 
@@ -230,6 +232,11 @@ public:
     virtual void toggleScoreLock() = 0;
     virtual void makeIntoSystem() = 0;
     virtual void applySystemLock() = 0;
+    virtual void moveSystemToPrevPage() = 0;
+    virtual void moveSystemToNextPage() = 0;
+    virtual void togglePageLock() = 0;
+    virtual void makeIntoPage() = 0;
+    virtual void applyPageLock() = 0;
 
     virtual void addRemoveSystemLocks(AddRemoveSystemLockType intervalType, int interval = 0) = 0;
     virtual bool transpose(const TransposeOptions& options) = 0;
@@ -257,7 +264,7 @@ public:
     virtual void explodeSelectedStaff() = 0;
     virtual void implodeSelectedStaff() = 0;
 
-    virtual void realizeSelectedChordSymbols(bool literal, Voicing voicing, HarmonyDurationType durationType) = 0;
+    virtual void realizeSelectedChordSymbols(bool literal, engraving::Voicing voicing, engraving::HDuration durationType) = 0;
     virtual void extendToNextNote() = 0;
     virtual void removeSelectedMeasures() = 0;
     virtual void removeSelectedRange() = 0;
@@ -278,9 +285,11 @@ public:
     virtual void resetBeamMode() = 0;
     virtual void resetShapesAndPosition() = 0;
     virtual void resetToDefaultLayout() = 0;
+    virtual void freezeSelectionPosition() = 0;
 
     virtual ScoreConfig scoreConfig() const = 0;
     virtual void setScoreConfig(const ScoreConfig& config) = 0;
+    virtual muse::async::Channel<ScoreConfigType> scoreConfigChanged() const = 0;
 
     virtual void addMelisma() = 0;
     virtual void addLyricsVerse() = 0;
@@ -320,7 +329,6 @@ public:
     virtual void transposeSemitone(int) = 0;
     virtual void transposeDiatonicAlterations(mu::engraving::TransposeDirection) = 0;
     virtual void toggleAutoplace(bool all) = 0;
-    virtual void getLocation() = 0;
     virtual void execute(void (mu::engraving::Score::*)(), const muse::TranslatableString& actionName) = 0;
 
     struct ShowItemRequest {

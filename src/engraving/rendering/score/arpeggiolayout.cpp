@@ -27,6 +27,7 @@
 #include "dom/part.h"
 #include "dom/score.h"
 #include "dom/segment.h"
+#include "dom/staff.h"
 
 #include "tlayout.h"
 
@@ -84,7 +85,7 @@ double ArpeggioLayout::insetBottom(const Arpeggio* item, const Chord* c)
 
 double ArpeggioLayout::insetWidth(const Arpeggio* item)
 {
-    double lineWidth = item->style().styleMM(item->isChordBracket() ? Sid::chordBracketLineWidth : Sid::arpeggioLineWidth);
+    double lineWidth = item->style().styleAbsolute(item->isChordBracket() ? Sid::chordBracketLineWidth : Sid::arpeggioLineWidth);
     switch (item->arpeggioType()) {
     case ArpeggioType::NORMAL:
     {
@@ -128,9 +129,8 @@ void ArpeggioLayout::clearAccidentals(Arpeggio* item, LayoutContext& ctx)
     const Chord* endChord = endEl && endEl->isChord() ? toChord(endEl) : item->chord();
 
     const Part* part = item->part();
-    const track_idx_t partStartTrack = part->startTrack();
-    const track_idx_t partEndTrack = part->endTrack();
-    const PaddingTable& paddingTable = item->score()->paddingTable();
+    const TrackRange trackRange = part->trackRange();
+    const PaddingTable& paddingTable = item->score()->paddingTables().horizontalPaddingTable();
 
     double arpeggioAccidentalDistance = paddingTable.at(ElementType::ARPEGGIO).at(ElementType::ACCIDENTAL) * item->mag();
     double arpeggioLedgerDistance = paddingTable.at(ElementType::ARPEGGIO).at(ElementType::LEDGER_LINE) * item->mag();
@@ -139,7 +139,7 @@ void ArpeggioLayout::clearAccidentals(Arpeggio* item, LayoutContext& ctx)
     double arpX = arpShape.right();
     double largestOverlap = 0.0;
 
-    for (track_idx_t track = partStartTrack; track < partEndTrack; ++track) {
+    for (track_idx_t track = trackRange.startTrack; track < trackRange.endTrack; ++track) {
         EngravingItem* e = seg->element(track);
         if (!e || !e->isChord()) {
             continue;
@@ -198,7 +198,7 @@ void ArpeggioLayout::clearAccidentals(Arpeggio* item, LayoutContext& ctx)
             continue;
         }
 
-        double chordX = -chordShape.left();
+        double chordX = chordShape.left();
         double diff = chordX - arpX;
 
         if (!muse::RealIsNull(diff)) {
@@ -249,7 +249,7 @@ double ArpeggioLayout::insetDistance(const Arpeggio* item, const LayoutContext& 
 
     const Segment* seg = item->chord()->segment();
     Chord* endChord = item->chord();
-    const PaddingTable& paddingTable = item->score()->paddingTable();
+    const PaddingTable& paddingTable = item->score()->paddingTables().horizontalPaddingTable();
     if (EngravingItem* e = seg->element(item->endTrack())) {
         endChord = e->isChord() ? toChord(e) : endChord;
     }
@@ -291,7 +291,7 @@ double ArpeggioLayout::insetDistance(const Arpeggio* item, const LayoutContext& 
     }
 
     double maximumInset = (paddingTable.at(ElementType::ARPEGGIO).at(ElementType::ACCIDENTAL)
-                           - ctx.conf().styleMM(Sid::arpeggioAccidentalDistanceMin)) * mag_;
+                           - ctx.conf().styleAbsolute(Sid::arpeggioAccidentalDistanceMin)) * mag_;
 
     RectF bbox = item->symBbox(furthestAccidental->symId());
     double center = furthestAccidental->note()->pos().y() * mag_;
@@ -326,7 +326,7 @@ double ArpeggioLayout::calcTop(const Arpeggio* item, const LayoutConfiguration& 
     double top = -item->userLen1();
     switch (item->arpeggioType()) {
     case ArpeggioType::BRACKET: {
-        double lineWidth = conf.styleMM(item->isChordBracket() ? Sid::chordBracketLineWidth : Sid::arpeggioLineWidth);
+        double lineWidth = conf.styleAbsolute(item->isChordBracket() ? Sid::chordBracketLineWidth : Sid::arpeggioLineWidth);
         return top - lineWidth / 2.0;
     }
     case ArpeggioType::NORMAL:
@@ -360,7 +360,7 @@ double ArpeggioLayout::calcBottom(const Arpeggio* item, double arpeggioHeight, c
 
     switch (item->arpeggioType()) {
     case ArpeggioType::BRACKET: {
-        double lineWidth = conf.styleMM(item->isChordBracket() ? Sid::chordBracketLineWidth : Sid::arpeggioLineWidth);
+        double lineWidth = conf.styleAbsolute(item->isChordBracket() ? Sid::chordBracketLineWidth : Sid::arpeggioLineWidth);
         return bottom - top + lineWidth;
     }
     case ArpeggioType::NORMAL:

@@ -22,6 +22,9 @@
  
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls.Basic as Basic
+
+import Muse.Ui
 
 import MuseScore.Playback
 import Muse.UiComponents
@@ -50,7 +53,8 @@ RowLayout {
 
     spacing: 12
 
-    ProgressBar {
+    Basic.ProgressBar {
+        id: progress
         Layout.alignment: Qt.AlignVCenter
         Layout.preferredWidth: 160
         Layout.preferredHeight: 14
@@ -58,6 +62,24 @@ RowLayout {
         from: 0
         to: model.totalProgress
         value: model.currentProgress
+        padding: 2
+
+        background: Rectangle {
+            color: ui.theme.accentColor
+            radius: 3
+            border.color: "#66000000"
+        }
+
+        contentItem: Item {
+            clip: true
+            Rectangle {
+                x: progress.mirrored ? parent.width - width : 0
+                width: parent.width * progress.position
+                height: parent.height
+                radius: 2
+                color: "white"
+            }
+        }
     }
 
     StyledTextLabel {
@@ -65,6 +87,9 @@ RowLayout {
         Layout.fillWidth: true
 
         text: model.progressTitle
+        color: "white"
+        style: Text.Outline
+        styleColor: "#a6000000"
         verticalAlignment: Text.AlignVCenter
         horizontalAlignment: Text.AlignLeft
     }

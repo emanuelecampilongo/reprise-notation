@@ -34,8 +34,16 @@
 
 #include "muse_framework_config.h"
 #include "app_config.h"
+#include "reprise_product_version.h"
 
 #include "log.h"
+
+// C++20 check
+// #include <concepts>
+// #include <type_traits>
+// consteval int square(int n) { return n * n; }
+// static_assert(square(5) == 25);
+// ========================
 
 #ifndef MUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT
 static void crashCallback(int signum)
@@ -114,11 +122,14 @@ int main(int argc, char** argv)
 
     QGuiApplication::styleHints()->setMousePressAndHoldInterval(250);
 
-    QCoreApplication::setApplicationName("RepriseNotation");
-    QGuiApplication::setApplicationDisplayName("Reprise Notation");
+#ifdef MUSE_APP_UNSTABLE
+    QCoreApplication::setApplicationName(MUSE_APP_NAME_MACHINE_READABLE MUSE_APP_VERSION_MAJOR "Development");
+#else
+    QCoreApplication::setApplicationName(MUSE_APP_NAME_MACHINE_READABLE MUSE_APP_VERSION_MAJOR);
+#endif
+    QGuiApplication::setApplicationDisplayName(MUSE_APP_NAME_HUMAN_READABLE);
     QCoreApplication::setOrganizationName("Reprise Notation");
-    QCoreApplication::setOrganizationDomain("emanuelecampilongo.com");
-    QCoreApplication::setApplicationVersion(MUSE_APP_VERSION);
+    QCoreApplication::setApplicationVersion(QStringLiteral(REPRISE_PRODUCT_VERSION));
 
 #if !defined(Q_OS_WIN) && !defined(Q_OS_DARWIN) && !defined(Q_OS_WASM)
     // Any OS that uses Freedesktop.org Desktop Entry Specification (e.g. Linux, BSD)
@@ -160,39 +171,53 @@ int main(int argc, char** argv)
     fixSslBackend();
 
     commandLineParser.processBuiltinArgs(*qapp);
-    CmdOptions opt = commandLineParser.options();
+    std::shared_ptr<MuseScoreCmdOptions> opt = commandLineParser.options();
 
 #else
     QCoreApplication* qapp = new QApplication(argc, argv);
 
     fixSslBackend();
 
-    CmdOptions opt;
-    opt.runMode = IApplication::RunMode::GuiApp;
+    std::shared_ptr<MuseScoreCmdOptions> opt = std::make_shared<MuseScoreCmdOptions>();
+    opt->runMode = IApplication::RunMode::GuiApp;
 #endif
 
-    // The Windows .rc embeds the icon in the executable, but an explicit
-    // Qt window icon is also required for taskbar/dialog windows. Keep
-    // the existing application name to preserve user settings.
-#ifdef Q_OS_WIN
     if (qobject_cast<QApplication*>(qapp)) {
-        QGuiApplication::setWindowIcon(QIcon(QStringLiteral(":/resources/appIcon.png")));
+        QApplication::setWindowIcon(QIcon(QStringLiteral(":/resources/appIcon.png")));
     }
+
+    // ====================================================
+    // Setup application
+    // ====================================================
+
+    //! NOTE: We immediately launch the application's event loop
+    // to be able to show a splash screen (on Linux, splash screen won't show without event loop).
+    // All subsequent initialization steps will be executed as events in the event loop.
+
+    std::shared_ptr<muse::IApplication> app;
+    QMetaObject::invokeMethod(qapp, [qapp, &app, &opt]() {
+        AppFactory f;
+        app = f.newApp(opt);
+        IF_ASSERT_FAILED(app) {
+            return;
+        }
+        app->showSplash();
+        QMetaObject::invokeMethod(qapp, [qapp, &app]() {
+            app->setup();
+            QMetaObject::invokeMethod(qapp, [&app]() {
+                app->setupNewContext();
+
+#ifndef QT_NO_SSL
+                LOGI() << QString("SSL Info: supported: %1, build: %2, runtime: %3, active backend: %4, available backends: %5")
+                    .arg(QSslSocket::supportsSsl())
+                    .arg(QSslSocket::sslLibraryBuildVersionString())
+                    .arg(QSslSocket::sslLibraryVersionString())
+                    .arg(QSslSocket::activeBackend())
+                    .arg(QSslSocket::availableBackends().join(", "));
 #endif
-
-    AppFactory f;
-    std::shared_ptr<muse::IApplication> app = f.newApp(opt);
-
-    app->setup();
-
-    app->setupNewContext();
-
-    LOGI() << QString("SSL Info: supported: %1, build: %2, runtime: %3, active backend: %4, available backends: %5")
-        .arg(QSslSocket::supportsSsl())
-        .arg(QSslSocket::sslLibraryBuildVersionString())
-        .arg(QSslSocket::sslLibraryVersionString())
-        .arg(QSslSocket::activeBackend())
-        .arg(QSslSocket::availableBackends().join(", "));
+            }, Qt::QueuedConnection);
+        }, Qt::QueuedConnection);
+    }, Qt::QueuedConnection);
 
     // ====================================================
     // Run main loop
@@ -203,7 +228,9 @@ int main(int argc, char** argv)
     // Quit
     // ====================================================
 
-    app->finish();
+    if (app) {
+        app->finish();
+    }
 
     delete qapp;
 

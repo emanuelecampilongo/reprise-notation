@@ -49,12 +49,12 @@ enum class P_TYPE : unsigned char {
     STRING,
 
     // Geometry
-    POINT,              // point units, value saved as mm or spatium depending on EngravingItem->sizeIsSpatiumDependent()
+    POINT,              // point units, value saved as absolute or spatium depending on EngravingItem->sizeIsSpatiumDependent()
     SIZE,
     DRAW_PATH,
     SCALE,
     SPATIUM,
-    MILLIMETRE,
+    ABSOLUTE,
     PAIR_REAL,
 
     // Draw
@@ -75,6 +75,7 @@ enum class P_TYPE : unsigned char {
     DIRECTION_V,
     DIRECTION_H,
     ORIENTATION,
+    SHARED_LABEL_ORIENTATION,
     BEAM_MODE,
     ACCIDENTAL_ROLE,
     TIE_PLACEMENT,
@@ -109,6 +110,8 @@ enum class P_TYPE : unsigned char {
     LINE_TYPE,
     HOOK_TYPE,
     KEY_MODE,
+    KEY,
+    JIANPU_NUMBERING,
     TEXT_STYLE,
     PLAYTECH_TYPE,
     TEMPOCHANGE_TYPE,
@@ -117,6 +120,7 @@ enum class P_TYPE : unsigned char {
     LYRICS_DASH_SYSTEM_START_TYPE,
     PARTIAL_SPANNER_DIRECTION,
     MARKER_TYPE,
+    ACTION_TYPE,
 
     LH_TAPPING_SYMBOL,
     RH_TAPPING_SYMBOL,
@@ -129,6 +133,10 @@ enum class P_TYPE : unsigned char {
 
     MEASURE_NUMBER_PLACEMENT,
     CAPO_TRANSPOSE_MODE,
+
+    INSTRUMENT_NAMES_ALIGN,
+    INSTRUMENT_NAMES_FORMAT,
+    INSTRUMENT_LABEL_VISIBILITY,
 
     // Other
     GROUPS,
@@ -185,9 +193,6 @@ public:
     PropertyValue(const Spatium& v)
         : m_type(P_TYPE::SPATIUM), m_data(make_data<Spatium>(v)) {}
 
-    PropertyValue(const Millimetre& v)
-        : m_type(P_TYPE::MILLIMETRE), m_data(make_data<Millimetre>(v)) {}
-
     // Draw
     PropertyValue(SymId v)
         : m_type(P_TYPE::SYMID), m_data(make_data<SymId>(v)) {}
@@ -225,6 +230,9 @@ public:
 
     PropertyValue(Orientation v)
         : m_type(P_TYPE::ORIENTATION), m_data(make_data<Orientation>(v)) {}
+
+    PropertyValue(SharedLabelOrientation v)
+        : m_type(P_TYPE::SHARED_LABEL_ORIENTATION), m_data(make_data<SharedLabelOrientation>(v)) {}
 
     PropertyValue(BeamMode v)
         : m_type(P_TYPE::BEAM_MODE), m_data(make_data<BeamMode>(v)) {}
@@ -307,6 +315,12 @@ public:
     PropertyValue(KeyMode v)
         : m_type(P_TYPE::KEY_MODE), m_data(make_data<KeyMode>(v)) {}
 
+    PropertyValue(Key v)
+        : m_type(P_TYPE::KEY), m_data(make_data<Key>(v)) {}
+
+    PropertyValue(JianpuNumbering v)
+        : m_type(P_TYPE::JIANPU_NUMBERING), m_data(make_data<JianpuNumbering>(v)) {}
+
     PropertyValue(TextStyleType v)
         : m_type(P_TYPE::TEXT_STYLE), m_data(make_data<TextStyleType>(v)) {}
 
@@ -321,6 +335,9 @@ public:
 
     PropertyValue(const NoteLineEndPlacement& v)
         : m_type(P_TYPE::NOTELINE_PLACEMENT_TYPE), m_data(make_data<NoteLineEndPlacement>(v)) {}
+
+    PropertyValue(ActionIconType v)
+        : m_type(P_TYPE::ACTION_TYPE), m_data(make_data<ActionIconType>(v)) {}
 
     // Other
     PropertyValue(const GroupNodes& v)
@@ -364,6 +381,16 @@ public:
 
     PropertyValue(const CapoParams::TransposeMode& v)
         : m_type(P_TYPE::CAPO_TRANSPOSE_MODE), m_data(make_data<CapoParams::TransposeMode>(v)) {}
+
+    PropertyValue(const InstrumentNamesAlign& v)
+        : m_type(P_TYPE::INSTRUMENT_NAMES_ALIGN), m_data(make_data<InstrumentNamesAlign>(v)) {}
+
+    PropertyValue(const InstrumentNamesFormat& v)
+        : m_type(P_TYPE::INSTRUMENT_NAMES_FORMAT), m_data(make_data<InstrumentNamesFormat>(v)) {}
+
+    PropertyValue(InstrumentLabelVisibility v)
+        : m_type(P_TYPE::INSTRUMENT_LABEL_VISIBILITY), m_data(make_data<InstrumentLabelVisibility>(v)) {}
+
     bool isValid() const;
 
     P_TYPE type() const;
@@ -432,19 +459,10 @@ public:
                 }
             }
 
-            //! HACK Temporary hack for real to Millimetre
-            if constexpr (std::is_same<T, Millimetre>::value) {
-                if (P_TYPE::REAL == m_type) {
-                    Arg<double>* mrv = get<double>();
-                    assert(mrv);
-                    return mrv ? Millimetre(mrv->v) : Millimetre();
-                }
-            }
-
             //! HACK Temporary hack for Spatium to real
             if constexpr (std::is_same<T, double>::value) {
-                if (P_TYPE::MILLIMETRE == m_type) {
-                    return value<Millimetre>().val();
+                if (P_TYPE::ABSOLUTE == m_type) {
+                    return value<double>();
                 }
             }
 

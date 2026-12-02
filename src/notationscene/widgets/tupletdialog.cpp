@@ -19,33 +19,47 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "tupletdialog.h"
 
-#include "engraving/dom/tuplet.h"
+#include "notation/inotation.h"
+#include "notation/inotationstyle.h"
+#include "notationcommands.h"
 
 #include "ui/view/widgetstatestore.h"
 
 using namespace mu::notation;
+using namespace mu::engraving;
 using namespace muse::ui;
-using namespace muse::actions;
+using namespace muse;
+using namespace muse::rcommand;
 
 //---------------------------------------------------------
 //   TupletDialog
 //---------------------------------------------------------
 
 TupletDialog::TupletDialog(QWidget* parent)
-    : QDialog(parent), muse::Contextable(muse::iocCtxForQWidget(this))
+    : muse::ui::WidgetDialog(parent)
 {
     setObjectName("TupletDialog");
     setupUi(this);
     setWindowFlags(this->windowFlags() & ~Qt::WindowContextHelpButtonHint);
+}
 
+void TupletDialog::componentComplete()
+{
     connect(buttonBox, &QDialogButtonBox::clicked, this, &TupletDialog::bboxClicked);
 
     defaultToStyleSettings();
 
+    const TupletSelectedDuration selectedDurationAsPreference = configuration()->tupletCommandsSelectedDurationAs();
+    subdivision->setChecked(selectedDurationAsPreference == TupletSelectedDuration::SUBDIVISION);
+    tupletLength->setChecked(selectedDurationAsPreference == TupletSelectedDuration::TUPLET_LENGTH);
+
     numberGroupBox->setAccessibleName(formatGroupBox->title() + " " + numberGroupBox->title());
     bracketGroupBox->setAccessibleName(formatGroupBox->title() + " " + bracketGroupBox->title());
+    subdivision->setAccessibleName(useSelectedDurationAsLabel->text() + " " + subdivision->text());
+    tupletLength->setAccessibleName(useSelectedDurationAsLabel->text() + " " + tupletLength->text());
 
     //! NOTE: It is necessary for the correct start of navigation in the dialog
     setFocus();
@@ -95,6 +109,15 @@ TupletBracketType TupletDialog::bracketType() const
     return TupletBracketType::AUTO_BRACKET;
 }
 
+TupletSelectedDuration TupletDialog::selectedDurationAs() const
+{
+    if (tupletLength->isChecked()) {
+        return TupletSelectedDuration::TUPLET_LENGTH;
+    }
+
+    return TupletSelectedDuration::SUBDIVISION;
+}
+
 void TupletDialog::showEvent(QShowEvent* event)
 {
     WidgetStateStore::restoreGeometry(this);
@@ -114,18 +137,19 @@ INotationStylePtr TupletDialog::style() const
 
 INotationPtr TupletDialog::notation() const
 {
-    return globalContext()->currentNotation();
+    return projectSession()->currentNotation();
 }
 
 void TupletDialog::apply()
 {
-    TupletOptions options;
-    options.ratio = Fraction(actualNotes->value(), normalNotes->value());
-    options.numberType = numberType();
-    options.bracketType = bracketType();
+    rcommand::Params params = {
+        { "ratio", Val(Fraction(actualNotes->value(), normalNotes->value()).toString().toStdString()) },
+        EnumContract<TupletNumberType>::param(numberType()),
+        EnumContract<TupletBracketType>::param(bracketType()),
+        EnumContract<TupletSelectedDuration>::param(selectedDurationAs()),
+    };
 
-    ActionData data_ = ActionData::make_arg1<TupletOptions>(options);
-    dispatcher()->dispatch("custom-tuplet", data_);
+    dispatcher()->dispatch(ADD_TUPLET_COMMAND, params);
 }
 
 void TupletDialog::bboxClicked(QAbstractButton* button)

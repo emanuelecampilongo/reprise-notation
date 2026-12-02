@@ -22,6 +22,7 @@
 #include <cfloat>
 
 #include "horizontalspacing.h"
+#include "chordbracketlayout.h"
 #include "parenthesislayout.h"
 
 #include "dom/barline.h"
@@ -31,6 +32,7 @@
 #include "dom/engravingitem.h"
 #include "dom/glissando.h"
 #include "dom/lyrics.h"
+#include "dom/measure.h"
 #include "dom/note.h"
 #include "dom/rest.h"
 #include "dom/score.h"
@@ -288,13 +290,14 @@ std::vector<HorizontalSpacing::SegmentPosition> HorizontalSpacing::spaceSegments
             spaceAgainstPreviousSegments(curSeg, placedSegments, ctx);
         }
 
-        double leadingSpace = curSeg->extraLeadingSpace().toMM(ctx.spatium);
+        double leadingSpace = curSeg->extraLeadingSpace().toAbsolute(ctx.spatium);
         placedSegments.back().xPosInSystemCoords += leadingSpace;
 
         if (curSeg->isChordRestType()) {
             bool isFirstCROfSystem = curSeg->rtick().isZero() && curSeg->measure()->isFirstInSystem();
             if (isFirstCROfSystem) {
-                double xMinSystemHeaderDist = ctx.system->leftMargin() + curSeg->style().styleMM(Sid::systemHeaderMinStartOfSystemDistance);
+                double xMinSystemHeaderDist = ctx.system->leftMargin() + curSeg->style().styleAbsolute(
+                    Sid::systemHeaderMinStartOfSystemDistance);
                 placedSegments.back().xPosInSystemCoords = std::max(placedSegments.back().xPosInSystemCoords, xMinSystemHeaderDist);
                 ctx.xCur = std::max(ctx.xCur, xMinSystemHeaderDist);
             }
@@ -303,7 +306,7 @@ std::vector<HorizontalSpacing::SegmentPosition> HorizontalSpacing::spaceSegments
 
             Segment* nextSeg = i < segList.size() - 1 ? segList[i + 1] : nullptr;
             if (nextSeg) {
-                double nextSegLeadingSpace = nextSeg->extraLeadingSpace().toMM(ctx.spatium);
+                double nextSegLeadingSpace = nextSeg->extraLeadingSpace().toAbsolute(ctx.spatium);
                 if (!muse::RealIsNull(nextSegLeadingSpace)) {
                     nextSegLeadingSpace = std::max(nextSegLeadingSpace, -chordRestSegWidth);
                     curSeg->addWidthOffset(nextSegLeadingSpace);
@@ -373,7 +376,7 @@ void HorizontalSpacing::spaceAgainstPreviousSegments(Segment* segment, std::vect
                                             && prevSeg->tick() == segment->tick();
 
         if (timeSigAboveBarlineCase) {
-            x = xPrevSeg + prevSeg->minRight() - 0.5 * prevSeg->style().styleMM(Sid::barWidth); // align to the preceding barline
+            x = xPrevSeg + prevSeg->minRight() - 0.5 * prevSeg->style().styleAbsolute(Sid::barWidth); // align to the preceding barline
         } else if (timeSigAboveKeySigCase) {
             x = xPrevSeg + segment->minLeft(); // align to the preceding keySig
         } else if (timeSigAboveRepeatKeySigCase) {
@@ -488,10 +491,11 @@ void HorizontalSpacing::checkLyricsAgainstRightMargin(std::vector<SegmentPositio
     const MStyle& style = ctx.system->style();
     const bool lyricsDashForce = style.styleB(Sid::lyricsDashForce);
     const bool lyricsMelismaForce = style.styleB(Sid::lyricsMelismaForce);
-    const double minSpaceForDash = lyricsDashForce ? style.styleMM(Sid::lyricsDashPad) + style.styleMM(Sid::lyricsDashMinLength)
-                                   + style.styleMM(Sid::lineEndToBarlineDistance) + segPositions.back().segment->minRight() : 0.0;
-    const double minSpaceForMelisma = lyricsMelismaForce ? style.styleMM(Sid::lyricsMelismaPad) + style.styleMM(Sid::lyricsMelismaMinLength)
-                                      + style.styleMM(Sid::lineEndToBarlineDistance) + segPositions.back().segment->minRight() : 0.0;
+    const double minSpaceForDash = lyricsDashForce ? style.styleAbsolute(Sid::lyricsDashPad) + style.styleAbsolute(Sid::lyricsDashMinLength)
+                                   + style.styleAbsolute(Sid::lineEndToBarlineDistance) + segPositions.back().segment->minRight() : 0.0;
+    const double minSpaceForMelisma = lyricsMelismaForce ? style.styleAbsolute(Sid::lyricsMelismaPad) + style.styleAbsolute(
+        Sid::lyricsMelismaMinLength)
+                                      + style.styleAbsolute(Sid::lineEndToBarlineDistance) + segPositions.back().segment->minRight() : 0.0;
 
     int chordRestSegmentsCount = 0;
 
@@ -541,8 +545,8 @@ void HorizontalSpacing::checkLyricsAgainstRightMargin(std::vector<SegmentPositio
 
 double HorizontalSpacing::spaceLyricsAgainstBarlines(Segment* firstSeg, Segment* secondSeg, const HorizontalSpacingContext& ctx)
 {
-    if (!(firstSeg->isType(SegmentType::ChordRest) && secondSeg->isType(SegmentType::BarLineType))
-        && !(firstSeg->isType(SegmentType::BarLineType) && secondSeg->isType(SegmentType::ChordRest))) {
+    if (!(firstSeg->isType(SegmentType::ChordRest) && secondSeg->isType(SegmentType::BarLineTypes))
+        && !(firstSeg->isType(SegmentType::BarLineTypes) && secondSeg->isType(SegmentType::ChordRest))) {
         return 0.0;
     }
 
@@ -586,7 +590,7 @@ double HorizontalSpacing::spaceLyricsAgainstBarlines(Segment* firstSeg, Segment*
                 staff_idx_t lyricsStaffIdx = lyrics->staffIdx();
                 if ((lyricsStaffIdx == staffIdx && lyrics->placeBelow()) || (lyricsStaffIdx == nextStaff && lyrics->placeAbove())) {
                     Shape lyricsShape = lyrics->shape().translate(lyrics->pos());
-                    double minDist = crSegIsBefore ? lyricsShape.right() + barlineShape.left() : lyricsShape.left() + barlineShape.right();
+                    double minDist = crSegIsBefore ? lyricsShape.right() - barlineShape.left() : barlineShape.right() - lyricsShape.left();
                     const double padding = 0.3 * lyrics->fontMetrics().xHeight();
                     minDist += padding;
                     w = std::max(w, minDist);
@@ -737,8 +741,8 @@ double HorizontalSpacing::chordRestSegmentNaturalWidth(Segment* segment, Horizon
     double segTotalStretch = durationStretch * userStretch;
     segment->setStretch(segTotalStretch);
 
-    static constexpr double DEFAULT_QUARTER_NOTE_SPACE = 3.5; // In units of spatium
-    double defaultQuarterNoteSpace = measure->spatium() * DEFAULT_QUARTER_NOTE_SPACE;
+    static constexpr Spatium DEFAULT_QUARTER_NOTE_SPACE = 3.5_sp;
+    double defaultQuarterNoteSpace = DEFAULT_QUARTER_NOTE_SPACE.toAbsolute(measure->spatium());
 
     double naturalWidth = defaultQuarterNoteSpace * segTotalStretch * ctx.stretchReduction / ctx.spacingDensity;
 
@@ -838,10 +842,10 @@ void HorizontalSpacing::applyCrossBeamSpacingCorrection(Segment* thisSeg, Segmen
     CrossBeamSpacing crossBeamSpacing = computeCrossBeamSpacing(thisSeg, nextSeg);
 
     const Score* score = thisSeg->score();
-    const PaddingTable& paddingTable = score->paddingTable();
+    const PaddingTable& paddingTable = score->paddingTables().horizontalPaddingTable();
     const MStyle& style = score->style();
 
-    double displacement = score->noteHeadWidth() - style.styleMM(Sid::stemWidth);
+    double displacement = score->noteHeadWidth() - style.styleAbsolute(Sid::stemWidth);
 
     if (crossBeamSpacing.upDown && crossBeamSpacing.canBeAdjusted) {
         thisSeg->addWidthOffset(displacement);
@@ -853,7 +857,8 @@ void HorizontalSpacing::applyCrossBeamSpacingCorrection(Segment* thisSeg, Segmen
 
     if (crossBeamSpacing.upDown) {
         if (crossBeamSpacing.hasOpposingBeamlets) {
-            double minBeamletClearance = style.styleMM(Sid::beamMinLen) * 2.0 + paddingTable.at(ElementType::BEAM).at(ElementType::BEAM);
+            double minBeamletClearance = style.styleAbsolute(Sid::beamMinLen) * 2.0 + paddingTable.at(ElementType::BEAM).at(
+                ElementType::BEAM);
             width = std::max(width, displacement + minBeamletClearance);
         } else {
             width = std::max(width, 2 * displacement);
@@ -862,10 +867,10 @@ void HorizontalSpacing::applyCrossBeamSpacingCorrection(Segment* thisSeg, Segmen
 
     if (crossBeamSpacing.preventCrossStaffKerning) {
         double padding = crossBeamSpacing.ensureMinStemDistance ? paddingTable.at(ElementType::STEM).at(ElementType::STEM)
-                         : style.styleMM(Sid::minNoteDistance);
+                         : style.styleAbsolute(Sid::minNoteDistance);
         width = std::max(width, score->noteHeadWidth() + padding);
     } else if (crossBeamSpacing.ensureMinStemDistance) {
-        width = std::max(width, score->paddingTable().at(ElementType::STEM).at(ElementType::STEM));
+        width = std::max(width, paddingTable.at(ElementType::STEM).at(ElementType::STEM));
     }
 }
 
@@ -873,6 +878,7 @@ double HorizontalSpacing::minStemDistOnNonAdjacentCross(const Segment* thisSeg, 
 {
     // Extreme edge-case of chords that are a) adjacent in a cross-staff beam but b) on non-adjacent segments
     // (which causes them to escape the previous cross-staff spacing checks) c) stemmed up->down (see #27786)
+    const PaddingTable& paddingTable = thisSeg->score()->paddingTables().horizontalPaddingTable();
     double dist = -DBL_MAX;
     for (EngravingItem* item : nextSeg->elist()) {
         if (!item || !item->isChord()) {
@@ -902,7 +908,7 @@ double HorizontalSpacing::minStemDistOnNonAdjacentCross(const Segment* thisSeg, 
         }
 
         double minStemDist = prevChordOnBeam->x() + prevChordOnBeam->stem()->x() - (chord->x() + chord->stem()->x());
-        minStemDist += chord->score()->paddingTable().at(ElementType::STEM).at(ElementType::STEM);
+        minStemDist += paddingTable.at(ElementType::STEM).at(ElementType::STEM);
 
         dist = std::max(dist, minStemDist);
     }
@@ -1012,7 +1018,7 @@ HorizontalSpacing::CrossBeamSpacing HorizontalSpacing::computeCrossBeamSpacing(S
 double HorizontalSpacing::computeMinMeasureWidth(Measure* m)
 {
     const MStyle& style = m->style();
-    double minWidth = style.styleMM(Sid::minMeasureWidth);
+    double minWidth = style.styleAbsolute(Sid::minMeasureWidth);
     double maxSysWidth = m->system()->width() - m->system()->leftMargin();
 
     if (maxSysWidth <= 0) {
@@ -1034,9 +1040,9 @@ double HorizontalSpacing::computeMinMeasureWidth(Measure* m)
 
     double startPosition = firstCRSegment->x() - firstCRSegment->minLeft();
     if (firstCRSegment->hasAccidentals()) {
-        startPosition -= style.styleMM(Sid::barAccidentalDistance);
+        startPosition -= style.styleAbsolute(Sid::barAccidentalDistance);
     } else {
-        startPosition -= style.styleMM(Sid::barNoteDistance);
+        startPosition -= style.styleAbsolute(Sid::barNoteDistance);
     }
 
     minWidth += startPosition;
@@ -1139,7 +1145,7 @@ void HorizontalSpacing::setPositionsAndWidths(const std::vector<SegmentPosition>
         Measure* nextSegMeasure = nextSeg->measure();
 
         bool leadingNonCRException = ((nextSeg->isKeySigType() || nextSeg->isTimeSigType()
-                                       || nextSeg->isClefType()) && !curSeg->isType(SegmentType::BarLineType));
+                                       || nextSeg->isClefType()) && !curSeg->isType(SegmentType::BarLineTypes));
         bool computeWidthByDifferenceFromNext = curSegMeasure == nextSegMeasure || nextSeg->isStartRepeatBarLineType()
                                                 || leadingNonCRException;
 
@@ -1165,11 +1171,11 @@ void HorizontalSpacing::setPositionsAndWidths(const std::vector<SegmentPosition>
                 double xDiff = segmentPositions[i - 1].xPosInSystemCoords - curX;
                 double minSpaceForPrevSeg = xDiff + prevSeg->minRight();
                 if (prevSeg->trailer()) {
-                    minSpaceForPrevSeg += prevSeg->style().styleMM(Sid::systemTrailerRightMargin);
+                    minSpaceForPrevSeg += prevSeg->style().styleAbsolute(Sid::systemTrailerRightMargin);
                 }
                 nextSegWidth = std::max(nextSegWidth, minSpaceForPrevSeg);
             } else if (nextSeg->trailer()) {
-                nextSegWidth = nextSeg->minRight() + nextSeg->style().styleMM(Sid::systemTrailerRightMargin);
+                nextSegWidth = nextSeg->minRight() + nextSeg->style().styleAbsolute(Sid::systemTrailerRightMargin);
             } else {
                 nextSegWidth = nextSeg->minRight();
             }
@@ -1192,19 +1198,19 @@ double HorizontalSpacing::getFirstSegmentXPos(Segment* segment, HorizontalSpacin
     {
         Shape leftBarrier(RectF(0.0, -0.5 * DBL_MAX, 0.0, DBL_MAX));
         x = minLeft(segment, leftBarrier);
-        x += style.styleMM(segment->hasAccidentals() ? Sid::barAccidentalDistance : Sid::barNoteDistance);
-        x = std::max(x, style.styleMM(Sid::systemHeaderMinStartOfSystemDistance).val());
+        x += style.styleAbsolute(segment->hasAccidentals() ? Sid::barAccidentalDistance : Sid::barNoteDistance);
+        x = std::max(x, style.styleAbsolute(Sid::systemHeaderMinStartOfSystemDistance));
         break;
     }
     case SegmentType::Clef:
     case SegmentType::HeaderClef:
-        x = style.styleMM(Sid::clefLeftMargin);
+        x = style.styleAbsolute(Sid::clefLeftMargin);
         break;
     case SegmentType::KeySig:
-        x = style.styleMM(Sid::keysigLeftMargin);
+        x = style.styleAbsolute(Sid::keysigLeftMargin);
         break;
     case SegmentType::TimeSig:
-        x = style.styleMM(Sid::timesigLeftMargin);
+        x = style.styleAbsolute(Sid::timesigLeftMargin);
         break;
     default:
         x = 0.0;
@@ -1293,17 +1299,17 @@ double HorizontalSpacing::shapeSpatium(const Shape& s)
 
 double HorizontalSpacing::minHorizontalDistance(const Segment* f, const Segment* ns, double squeezeFactor)
 {
-    if (f->segmentType() & SegmentType::BarLineType) {
+    if (f->segmentType() & SegmentType::BarLineTypes) {
         if (ns->isStartRepeatBarLineType()) {
             if (f->isBeginBarLineType()) {
                 return 0.0;
             }
             double prevBarlineWidth = f->minRight();
-            double thickBarlineWidth = f->style().styleMM(Sid::endBarWidth);
+            double thickBarlineWidth = f->style().styleAbsolute(Sid::endBarWidth);
             return std::max(prevBarlineWidth - thickBarlineWidth, 0.0);
         }
         if (ns->isMMRestSegment()) {
-            return f->minRight() + f->style().styleMM(Sid::barNoteDistance);
+            return f->minRight() + f->style().styleAbsolute(Sid::barNoteDistance);
         }
     }
 
@@ -1312,7 +1318,7 @@ double HorizontalSpacing::minHorizontalDistance(const Segment* f, const Segment*
         if (possibleKeySig && possibleKeySig->isKeySigType() && !ignoreSegmentForSpacing(possibleKeySig)) {
             return 0.0;
         }
-        return f->minRight() + ns->minLeft() + f->style().styleMM(Sid::headerToLineStartDistance);
+        return f->minRight() + ns->minLeft() + f->style().styleAbsolute(Sid::headerToLineStartDistance);
     }
 
     bool systemHeaderGap = needsHeaderSpacingExceptions(f, ns);
@@ -1334,6 +1340,13 @@ double HorizontalSpacing::minHorizontalDistance(const Segment* f, const Segment*
             d = std::max(d, f->staffShape(staffIdx).right());
         }
 
+        // Multi-staff ChordBrackets are stored on their owner chords
+        // and are therefore not fully represented in every visually spanned staff Shape.
+        // Add the missing bracket collisions before combining the per-staff minimum distances.
+        if (f->isChordRestType() || ns->isChordRestType()) {
+            ChordBracketLayout::updateHorizontalSpacing(f, ns, staffIdx, squeezeFactor, d);
+        }
+
         if (f->isChordRestType() && ns->isChordRestType()) {
             checkCollisionsWithCrossStaffStems(f, ns, staffIdx, d);
         }
@@ -1346,15 +1359,15 @@ double HorizontalSpacing::minHorizontalDistance(const Segment* f, const Segment*
     double absoluteMinHeaderDist = 1.5 * f->spatium() * squeezeFactor;
     if (systemHeaderGap) {
         if (f->isTimeSigType()) {
-            double timeSigHeaderDist = squeezeFactor * f->style().styleMM(Sid::systemHeaderTimeSigDistance);
+            double timeSigHeaderDist = squeezeFactor * f->style().styleAbsolute(Sid::systemHeaderTimeSigDistance);
             w = std::max(w, f->minRight() + timeSigHeaderDist);
         } else {
-            double headerDist = squeezeFactor * f->style().styleMM(Sid::systemHeaderDistance);
+            double headerDist = squeezeFactor * f->style().styleAbsolute(Sid::systemHeaderDistance);
             w = std::max(w, f->minRight() + headerDist);
         }
         if (ns && ns->isStartRepeatBarLineType()) {
             // Align the thin barline of the start repeat to the header
-            w -= f->style().styleMM(Sid::endBarWidth) + f->style().styleMM(Sid::endBarDistance);
+            w -= f->style().styleAbsolute(Sid::endBarWidth) + f->style().styleAbsolute(Sid::endBarDistance);
         }
         double diff = w - f->minRight() - ns->minLeft();
         if (diff < absoluteMinHeaderDist) {
@@ -1364,20 +1377,21 @@ double HorizontalSpacing::minHorizontalDistance(const Segment* f, const Segment*
 
     // Multimeasure rest exceptions that need special handling
     if (f->measure() && f->measure()->isMMRest()) {
+        const PaddingTable& paddingTable = f->score()->paddingTables().horizontalPaddingTable();
         if (ns->isChordRestType()) {
             double minDist = f->minRight();
             if (f->isClefType()) {
-                minDist += f->score()->paddingTable().at(ElementType::CLEF).at(ElementType::REST);
+                minDist += paddingTable.at(ElementType::CLEF).at(ElementType::REST);
             } else if (f->isKeySigType()) {
-                minDist += f->score()->paddingTable().at(ElementType::KEYSIG).at(ElementType::REST);
+                minDist += paddingTable.at(ElementType::KEYSIG).at(ElementType::REST);
             } else if (f->isTimeSigType()) {
-                minDist += f->score()->paddingTable().at(ElementType::TIMESIG).at(ElementType::REST);
+                minDist += paddingTable.at(ElementType::TIMESIG).at(ElementType::REST);
             }
             w = std::max(w, minDist);
         } else if (f->isChordRestType()) {
-            double minWidth = f->style().styleMM(Sid::minMMRestWidth).val();
+            double minWidth = f->style().styleAbsolute(Sid::minMMRestWidth);
             if (!f->style().styleB(Sid::oldStyleMultiMeasureRests)) {
-                minWidth += f->style().styleMM(Sid::multiMeasureRestMargin).val();
+                minWidth += f->style().styleAbsolute(Sid::multiMeasureRestMargin);
             }
             w = std::max(w, minWidth);
         }
@@ -1440,7 +1454,7 @@ double HorizontalSpacing::computePadding(const EngravingItem* item1, const Engra
     if (item1->isParenthesis() || item2->isParenthesis()) {
         return ParenthesisLayout::computeParenthesisPadding(item1, item2);
     }
-    const PaddingTable& paddingTable = item1->score()->paddingTable();
+    const PaddingTable& paddingTable = item1->score()->paddingTables().horizontalPaddingTable();
     ElementType type1 = item1->type();
     ElementType type2 = item2->type();
 
@@ -1485,7 +1499,7 @@ void HorizontalSpacing::computeNotePadding(const Note* note, const EngravingItem
     if (sameVoiceNoteOrStem || areAdjacentByDuration) {
         bool intersection = note->shape().translate(note->pos()).intersects(item2->shape().translate(item2->pos()));
         if (intersection) {
-            padding = std::max(padding, static_cast<double>(style.styleMM(Sid::minNoteDistance)));
+            padding = std::max(padding, static_cast<double>(style.styleAbsolute(Sid::minNoteDistance)));
         }
     }
 
@@ -1497,13 +1511,13 @@ void HorizontalSpacing::computeNotePadding(const Note* note, const EngravingItem
 
     if (note->isGrace() && item2->isNote() && toNote(item2)->isGrace()) {
         // Grace-to-grace
-        padding = std::max(padding, static_cast<double>(style.styleMM(Sid::graceToGraceNoteDist)));
+        padding = std::max(padding, static_cast<double>(style.styleAbsolute(Sid::graceToGraceNoteDist)));
     } else if (note->isGrace() && (item2->isRest() || (item2->isNote() && !toNote(item2)->isGrace()))) {
         // Grace-to-main
-        padding = std::max(padding, static_cast<double>(style.styleMM(Sid::graceToMainNoteDist)));
+        padding = std::max(padding, static_cast<double>(style.styleAbsolute(Sid::graceToMainNoteDist)));
     } else if (!note->isGrace() && item2->isNote() && toNote(item2)->isGrace()) {
         // Main-to-grace
-        padding = std::max(padding, static_cast<double>(style.styleMM(Sid::graceToMainNoteDist)));
+        padding = std::max(padding, static_cast<double>(style.styleAbsolute(Sid::graceToMainNoteDist)));
     }
 
     if (!note->fretString().empty() && item2->isNote()) { // This is a TAB fret mark
@@ -1532,18 +1546,18 @@ void HorizontalSpacing::computeNotePadding(const Note* note, const EngravingItem
 
             double minEndPointsDistance = 0.0;
             if (laPoint1.line()->isTie()) {
-                minEndPointsDistance = style.styleMM(Sid::minTieLength);
+                minEndPointsDistance = style.styleAbsolute(Sid::minTieLength);
             } else if (laPoint1.line()->isGlissando()) {
                 bool straight = toGlissando(laPoint1.line())->glissandoType() == GlissandoType::STRAIGHT;
                 double minGlissandoLength = straight
-                                            ? style.styleMM(Sid::minStraightGlissandoLength)
-                                            : style.styleMM(Sid::minWigglyGlissandoLength);
+                                            ? style.styleAbsolute(Sid::minStraightGlissandoLength)
+                                            : style.styleAbsolute(Sid::minWigglyGlissandoLength);
                 minEndPointsDistance = minGlissandoLength;
             } else if (laPoint1.line()->isGuitarBend()) {
                 double minBendLength = 2 * note->spatium(); // TODO: style
                 minEndPointsDistance = minBendLength;
             } else if (laPoint1.line()->isNoteLine()) {
-                minEndPointsDistance = style.styleMM(Sid::minStraightGlissandoLength);
+                minEndPointsDistance = style.styleAbsolute(Sid::minStraightGlissandoLength);
             }
 
             double lapPadding = (laPoint1.pos().x() - note->width()) + minEndPointsDistance - laPoint2.pos().x();
@@ -1586,7 +1600,8 @@ void HorizontalSpacing::computeLyricsPadding(const Lyrics* lyrics1, const Engrav
 
     bool leaveSpaceForMelisma = lyrics1->separator() && lyrics1->separator()->isEndMelisma() && style.styleB(Sid::lyricsMelismaForce);
     if (leaveSpaceForMelisma) {
-        double spaceForMelisma = style.styleMM(Sid::lyricsMelismaMinLength).val() + 2 * style.styleMM(Sid::lyricsMelismaPad).val();
+        double spaceForMelisma = style.styleAbsolute(Sid::lyricsMelismaMinLength) + 2
+                                 * style.styleAbsolute(Sid::lyricsMelismaPad);
         padding = std::max(padding, spaceForMelisma);
         return;
     }
@@ -1596,7 +1611,7 @@ void HorizontalSpacing::computeLyricsPadding(const Lyrics* lyrics1, const Engrav
         bool leaveSpaceForDash = (syllabicType == LyricsSyllabic::BEGIN || syllabicType == LyricsSyllabic::MIDDLE)
                                  && style.styleB(Sid::lyricsDashForce);
         if (leaveSpaceForDash) {
-            double spaceForDash = style.styleMM(Sid::lyricsDashMinLength).val() + 2 * style.styleMM(Sid::lyricsDashPad).val();
+            double spaceForDash = style.styleAbsolute(Sid::lyricsDashMinLength) + 2 * style.styleAbsolute(Sid::lyricsDashPad);
             padding = std::max(padding, spaceForDash);
         }
     }
@@ -1605,9 +1620,10 @@ void HorizontalSpacing::computeLyricsPadding(const Lyrics* lyrics1, const Engrav
 void HorizontalSpacing::computeChordBracketPadding(const EngravingItem* item1, const ChordBracket* chordBracket, double& padding)
 {
     const Chord* chord = chordBracket->chord();
-    if (chord && chord == item1->findAncestor(ElementType::CHORD)) {
-        // Padding a right-handed chord bracket to its own chord: use the same padding values as the left-handed case
-        padding = item1->score()->paddingTable().at(ElementType::CHORD_BRACKET).at(item1->type());
+    const Chord* itemChord = toChord(item1->findAncestor(ElementType::CHORD));
+    if (chord && itemChord && chord->segment() == itemChord->segment() && chord->part() == itemChord->part()) {
+        // Padding a right-handed chord bracket to chords in the same Segment and part: use the same padding values as the left-handed case
+        padding = item1->score()->paddingTables().horizontalPaddingTable().at(ElementType::CHORD_BRACKET).at(item1->type());
     }
 }
 
@@ -1731,7 +1747,7 @@ KerningType HorizontalSpacing::computeNoteKerningType(const Note* note, const En
         return KerningType::KERN_UNTIL_RIGHT_EDGE;
     }
 
-    EngravingItem* nextParent = item2->parentItem(true);
+    EngravingObject* nextParent = item2->ownershipParent();
     if (nextParent && nextParent->isNote() && toNote(nextParent)->isTrillCueNote()) {
         return KerningType::NON_KERNING;
     }
@@ -1766,16 +1782,16 @@ KerningType HorizontalSpacing::computeNoteKerningType(const Note* note, const En
 
 KerningType HorizontalSpacing::computeStemSlashKerningType(const StemSlash* stemSlash, const EngravingItem* item2)
 {
-    if (!stemSlash->chord() || !stemSlash->chord()->beam() || !item2->parentItem()) {
+    if (!stemSlash->chord() || !stemSlash->chord()->beam() || !item2->ownershipParent()) {
         return KerningType::KERNING;
     }
 
-    EngravingItem* nextParent = item2->parentItem();
+    EngravingObject* nextParent = item2->ownershipParent();
     Chord* nextChord = nullptr;
     if (nextParent->isChord()) {
         nextChord = toChord(nextParent);
     } else if (nextParent->isNote()) {
-        nextChord = toChord(nextParent->parentItem());
+        nextChord = toChord(nextParent->ownershipParent());
     }
     if (!nextChord) {
         return KerningType::KERNING;
@@ -1842,9 +1858,9 @@ void HorizontalSpacing::computeHangingLineWidth(const Segment* firstSeg, const S
             continue;
         }
 
-        const double headerLineMargin = systemHeaderGap ? otherSeg->style().styleMM(Sid::headerToLineStartDistance)
-                                        : otherSeg->style().styleMM(Sid::repeatBarlineDotSeparation);
-        const double endSystemMargin = style.styleMM(Sid::lineEndToBarlineDistance);
+        const double headerLineMargin = systemHeaderGap ? otherSeg->style().styleAbsolute(Sid::headerToLineStartDistance)
+                                        : otherSeg->style().styleAbsolute(Sid::repeatBarlineDotSeparation);
+        const double endSystemMargin = style.styleAbsolute(Sid::lineEndToBarlineDistance);
 
         for (const Note* note : toChord(cr)->notes()) {
             const bool lineBack = note->spannerBack().size()
@@ -1872,10 +1888,10 @@ void HorizontalSpacing::computeHangingLineWidth(const Segment* firstSeg, const S
                 double minLength = 0.0;
                 if (attachedLine->isGlissando()) {
                     bool straight = toGlissando(attachedLine)->glissandoType() == GlissandoType::STRAIGHT;
-                    minLength = straight ? style.styleMM(Sid::minStraightGlissandoLength)
-                                : style.styleMM(Sid::minWigglyGlissandoLength);
+                    minLength = straight ? style.styleAbsolute(Sid::minStraightGlissandoLength)
+                                : style.styleAbsolute(Sid::minWigglyGlissandoLength);
                 } else if (attachedLine->isNoteLine()) {
-                    minLength = style.styleMM(Sid::minStraightGlissandoLength);
+                    minLength = style.styleAbsolute(Sid::minStraightGlissandoLength);
                 }
 
                 const double notePosX = note->pos().x() + toChord(cr)->pos().x();
@@ -1908,8 +1924,9 @@ void HorizontalSpacing::computeHangingLineWidth(const Segment* firstSeg, const S
     for (double& tieLength : tieLengths) {
         // Adjust for new width
         tieLength += width - oldWidth;
-        const double minLength = muse::RealIsEqual(tieLength, maxLength) ? style.styleMM(Sid::minHangingTieLength) : style.styleMM(
-            Sid::minTieLength);
+        const double minLength
+            = muse::RealIsEqual(tieLength, maxLength) ? style.styleAbsolute(Sid::minHangingTieLength) : style.styleAbsolute(
+                  Sid::minTieLength);
 
         if (tieLength < minLength) {
             width += minLength - tieLength;

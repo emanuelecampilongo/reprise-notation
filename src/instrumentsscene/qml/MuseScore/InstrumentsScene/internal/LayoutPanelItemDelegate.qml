@@ -26,7 +26,6 @@ import QtQuick
 
 import Muse.Ui
 import Muse.UiComponents
-import Muse.UiComponents.LegacyTreeView
 
 import MuseScore.InstrumentsScene
 
@@ -34,11 +33,14 @@ FocusableControl {
     id: root
 
     required property AbstractLayoutPanelTreeItem item
-    required property LegacyTreeView treeView
+    required property TreeView treeView
     required property var modelIndex
+    required property int row
     required property int depth
     required property bool isExpanded
-    property string filterKey
+    property bool isDragged: false
+
+    property bool isEnabled: item && item.isEnabled
 
     readonly property int type: item ? item.type : LayoutPanelItemType.UNDEFINED
     readonly property bool isSelected: item && item.isSelected
@@ -46,6 +48,7 @@ FocusableControl {
     readonly property bool isExpandable: item && item.isExpandable
     readonly property bool settingsAvailable: item && item.settingsAvailable
     readonly property bool settingsEnabled: item && item.settingsEnabled
+    readonly property bool isPressed: root.mouseArea.pressed || root.isDragged
 
     property int sideMargin: 0
 
@@ -57,41 +60,16 @@ FocusableControl {
 
     signal changeVisibilityOfSelectedRowsRequested(bool visible)
     signal changeVisibilityRequested(var modelIndex, bool visible)
+    signal changeEnabledOfSelectedRowsRequested(bool enable)
+    signal changeEnabledRequested(var modelIndex, bool enable)
 
-    signal dragStarted()
-    signal dropped()
+    signal expandRequested(bool expand)
 
-    QtObject {
-        id: prv
-
-        property bool dragged: root.mouseArea.drag.active && root.mouseArea.pressed
-
-        onDraggedChanged: {
-            if (dragged) {
-                root.dragStarted()
-                if (root.isExpanded) {
-                    root.treeView.collapse(root.modelIndex)
-                }
-            } else {
-                root.dropped()
-            }
-        }
-    }
-
-    anchors.verticalCenter: parent ? parent.verticalCenter : undefined
-    anchors.horizontalCenter: parent ? parent.horizontalCenter : undefined
-
-    height: parent ? parent.height : implicitHeight
-    width: parent ? parent.width : implicitWidth
+    signal mousePressed()
+    signal mouseReleased()
 
     implicitHeight: 38
     implicitWidth: 248
-
-    Drag.keys: [ root.filterKey ]
-    Drag.active: prv.dragged && root.isSelectable
-    Drag.source: root
-    Drag.hotSpot.x: width / 2
-    Drag.hotSpot.y: height / 2
 
     navigation.name: "LayoutPanelItemDelegate"
     navigation.column: 0
@@ -101,17 +79,16 @@ FocusableControl {
 
     onNavigationTriggered: { root.clicked(null) }
 
-    mouseArea.preventStealing: true
     mouseArea.propagateComposedEvents: true
 
     mouseArea.hoverEnabled: root.visible
 
     mouseArea.onClicked: function(mouse) { root.clicked(mouse) }
     mouseArea.onDoubleClicked: function(mouse) { root.doubleClicked(mouse) }
+    mouseArea.onPressed: { root.mousePressed() }
+    mouseArea.onReleased: { root.mouseReleased() }
+    mouseArea.onCanceled: { root.mouseReleased() }
     mouseArea.enabled: root.isSelectable
-
-    mouseArea.drag.target: root
-    mouseArea.drag.axis: Drag.YAxis
 
     Keys.onShortcutOverride: function(event) {
         switch (event.key) {
@@ -209,7 +186,7 @@ FocusableControl {
         navigationRow: root.navigation.row
 
         title: root.item ? root.item.title : ""
-        isRootControl: Boolean(root.item) && root.type === LayoutPanelItemType.PART
+        isRootControl: Boolean(root.item) && (root.type === LayoutPanelItemType.PART || root.type === LayoutPanelItemType.SHARED_PART)
 
         useVisibilityButton: root.type !== LayoutPanelItemType.SYSTEM_OBJECTS_LAYER
         isVisible: Boolean(root.item) && root.item.isVisible
@@ -223,15 +200,13 @@ FocusableControl {
 
         showDashIcon: root.type === LayoutPanelItemType.SYSTEM_OBJECTS_LAYER
 
+        isEnabled: root.isEnabled
+
         isExpandable: root.isExpandable
         isExpanded: root.isExpanded
         expandableDepth: root.depth
         onExpandButtonClicked: function(expand) {
-            if (expand) {
-                root.treeView.expand(root.modelIndex)
-            } else {
-                root.treeView.collapse(root.modelIndex)
-            }
+            root.expandRequested(expand)
         }
 
         FlatButton {
@@ -279,6 +254,20 @@ FocusableControl {
                 NumberAnimation { duration: 150 }
             }
         }
+
+        ToggleButton {
+            id: sharedPartToggle
+            visible: root.type === LayoutPanelItemType.SHARED_PART
+            enabled: root.treeView.model.isStaveSharingEnabled
+            checked: root.item && root.item.isEnabled
+            onToggled: function() {
+                if (root.isSelected) {
+                    root.changeEnabledOfSelectedRowsRequested(!checked)
+                } else {
+                    root.changeEnabledRequested(root.modelIndex, !checked)
+                }
+            }
+        }
     }
 
     onVisibleChanged: {
@@ -299,7 +288,7 @@ FocusableControl {
     background.states: [
         State {
             name: "HOVERED"
-            when: root.mouseArea.containsMouse && !root.mouseArea.pressed && !root.isSelected && !prv.dragged
+            when: root.mouseArea.containsMouse && !root.isPressed && !root.isSelected
 
             PropertyChanges {
                 target: root.background
@@ -310,7 +299,7 @@ FocusableControl {
 
         State {
             name: "PRESSED"
-            when: root.mouseArea.pressed && !root.isSelected && !prv.dragged
+            when: root.mouseArea.pressed && !root.isSelected && !root.isDragged
 
             PropertyChanges {
                 target: root.background
@@ -321,7 +310,7 @@ FocusableControl {
 
         State {
             name: "SELECTED"
-            when: root.isSelected && !root.mouseArea.containsMouse && !root.mouseArea.pressed
+            when: root.isSelected && !root.mouseArea.containsMouse && !root.isPressed
 
             PropertyChanges {
                 target: root.background
@@ -332,7 +321,7 @@ FocusableControl {
 
         State {
             name: "SELECTED_HOVERED"
-            when: root.isSelected && root.mouseArea.containsMouse && !root.mouseArea.pressed
+            when: root.isSelected && root.mouseArea.containsMouse && !root.isPressed
 
             PropertyChanges {
                 target: root.background
@@ -343,7 +332,7 @@ FocusableControl {
 
         State {
             name: "SELECTED_PRESSED"
-            when: root.isSelected && root.mouseArea.pressed
+            when: root.isSelected && root.isPressed
 
             PropertyChanges {
                 target: root.background
@@ -380,25 +369,12 @@ FocusableControl {
 
     states: [
         State {
-            when: prv.dragged
+            when: root.isDragged
             name: "DRAGGED"
-
-            ParentChange {
-                target: root
-                parent: root.treeView.contentItem
-            }
 
             PropertyChanges {
                 target: shadow
                 visible: true
-            }
-
-            AnchorChanges {
-                target: root
-                anchors {
-                    verticalCenter: undefined
-                    horizontalCenter: undefined
-                }
             }
         }
     ]

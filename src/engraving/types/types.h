@@ -37,7 +37,7 @@
 
 // IWYU pragma: begin_exports
 #include "bps.h"
-#include "dimension.h"
+#include "spatium.h"
 #include "fraction.h"
 #include "groupnode.h"
 #include "pitchvalue.h"
@@ -69,6 +69,7 @@ enum class ElementType : unsigned char {
     INVALID = 0,
     BRACKET_ITEM,
     PART,
+    SHARED_PART,
     STAFF,
     SCORE,
     TEXT,
@@ -122,6 +123,7 @@ enum class ElementType : unsigned char {
     TEMPO_TEXT,
     STAFF_TEXT,
     SYSTEM_TEXT,
+    STAVE_SHARING_LABEL,
     SOUND_FLAG,
     PLAY_COUNT_TEXT,
     PLAYTECH_ANNOTATION,
@@ -186,6 +188,7 @@ enum class ElementType : unsigned char {
     TAB_DURATION_SYMBOL,
     FSYMBOL,
     PAGE,
+    PAGE_LOCK_INDICATOR,
     TEXTLINE_BASE,
     BRACKET,
     SEGMENT,
@@ -215,6 +218,10 @@ enum class ElementType : unsigned char {
     TAPPING_HALF_SLUR,
     TAPPING_HALF_SLUR_SEGMENT,
     TAPPING_TEXT,
+    JIANPU_OCTAVE_DOT,
+    JIANPU_DURATION_LINE,
+
+    STAVE_SHARING_CHANGE,
 
     ROOT_ITEM,
     DUMMY,
@@ -223,6 +230,137 @@ enum class ElementType : unsigned char {
 };
 
 constexpr size_t TOT_ELEMENT_TYPES = static_cast<size_t>(ElementType::MAXTYPE);
+
+// Items must be added here to enable autoplace
+// Add new types to the appropriate group below as needed
+constexpr bool autoplaceAppliesToType(ElementType type)
+{
+    switch (type) {
+    // Ties, slurs and lines with their segments
+    case ElementType::SLUR:
+    case ElementType::SLUR_SEGMENT:
+    case ElementType::TIE:
+    case ElementType::TIE_SEGMENT:
+    case ElementType::LAISSEZ_VIB:
+    case ElementType::LAISSEZ_VIB_SEGMENT:
+    case ElementType::PARTIAL_TIE:
+    case ElementType::PARTIAL_TIE_SEGMENT:
+    case ElementType::VOLTA:
+    case ElementType::VOLTA_SEGMENT:
+    case ElementType::HAIRPIN:
+    case ElementType::HAIRPIN_SEGMENT:
+    case ElementType::OTTAVA:
+    case ElementType::OTTAVA_SEGMENT:
+    case ElementType::TRILL:
+    case ElementType::TRILL_SEGMENT:
+    case ElementType::LET_RING:
+    case ElementType::LET_RING_SEGMENT:
+    case ElementType::GRADUAL_TEMPO_CHANGE:
+    case ElementType::GRADUAL_TEMPO_CHANGE_SEGMENT:
+    case ElementType::VIBRATO:
+    case ElementType::VIBRATO_SEGMENT:
+    case ElementType::PALM_MUTE:
+    case ElementType::PALM_MUTE_SEGMENT:
+    case ElementType::WHAMMY_BAR:
+    case ElementType::WHAMMY_BAR_SEGMENT:
+    case ElementType::RASGUEADO:
+    case ElementType::RASGUEADO_SEGMENT:
+    case ElementType::HARMONIC_MARK:
+    case ElementType::HARMONIC_MARK_SEGMENT:
+    case ElementType::PICK_SCRAPE:
+    case ElementType::PICK_SCRAPE_SEGMENT:
+    case ElementType::TEXTLINE:
+    case ElementType::TEXTLINE_SEGMENT:
+    case ElementType::PEDAL:
+    case ElementType::PEDAL_SEGMENT:
+    case ElementType::LYRICSLINE:
+    case ElementType::LYRICSLINE_SEGMENT:
+    case ElementType::PARTIAL_LYRICSLINE:
+    case ElementType::PARTIAL_LYRICSLINE_SEGMENT:
+    case ElementType::GLISSANDO:
+    case ElementType::GLISSANDO_SEGMENT:
+    case ElementType::NOTELINE:
+    case ElementType::NOTELINE_SEGMENT:
+    case ElementType::GUITAR_BEND:
+    case ElementType::GUITAR_BEND_SEGMENT:
+    case ElementType::GUITAR_BEND_HOLD:
+    case ElementType::GUITAR_BEND_HOLD_SEGMENT:
+    case ElementType::HAMMER_ON_PULL_OFF:
+    case ElementType::HAMMER_ON_PULL_OFF_SEGMENT:
+    case ElementType::TAPPING:
+    case ElementType::TAPPING_HALF_SLUR:
+    case ElementType::TAPPING_HALF_SLUR_SEGMENT:
+
+    // Measure/system attachments
+    case ElementType::MEASURE_NUMBER:
+    case ElementType::MMREST_RANGE:
+
+    // Note/measure/segment-attached texts and symbols
+    case ElementType::TIMESIG:
+    case ElementType::REST:
+    case ElementType::MMREST:
+    case ElementType::ARTICULATION:
+    case ElementType::ORNAMENT:
+    case ElementType::FERMATA:
+    case ElementType::DYNAMIC:
+    case ElementType::EXPRESSION:
+    case ElementType::LYRICS:
+    case ElementType::FIGURED_BASS:
+    case ElementType::MARKER:
+    case ElementType::JUMP:
+    case ElementType::FINGERING:
+    case ElementType::TUPLET:
+    case ElementType::TEMPO_TEXT:
+    case ElementType::STAFF_TEXT:
+    case ElementType::SYSTEM_TEXT:
+    case ElementType::STAVE_SHARING_LABEL:
+    case ElementType::PLAY_COUNT_TEXT:
+    case ElementType::PLAYTECH_ANNOTATION:
+    case ElementType::CAPO:
+    case ElementType::STRING_TUNINGS:
+    case ElementType::TRIPLET_FEEL:
+    case ElementType::REHEARSAL_MARK:
+    case ElementType::INSTRUMENT_CHANGE:
+    case ElementType::FRET_DIAGRAM:
+    case ElementType::HARMONY:
+    case ElementType::HARP_DIAGRAM:
+    case ElementType::STICKING:
+    case ElementType::STAVE_SHARING_CHANGE:
+        return true;
+    default:
+        return false;
+    }
+}
+
+const static std::unordered_set<ElementType> TEXTBASE_TYPES {
+    ElementType::TEXT,
+    ElementType::LYRICS,
+    ElementType::DYNAMIC,
+    ElementType::EXPRESSION,
+    ElementType::FINGERING,
+    ElementType::HARMONY,
+    ElementType::MARKER,
+    ElementType::JUMP,
+    ElementType::STAFF_TEXT,
+    ElementType::STAVE_SHARING_LABEL,
+    ElementType::SYSTEM_TEXT,
+    ElementType::TRIPLET_FEEL,
+    ElementType::PLAY_COUNT_TEXT,
+    ElementType::PLAYTECH_ANNOTATION,
+    ElementType::CAPO,
+    ElementType::STRING_TUNINGS,
+    ElementType::REHEARSAL_MARK,
+    ElementType::INSTRUMENT_CHANGE,
+    ElementType::FIGURED_BASS,
+    ElementType::TEMPO_TEXT,
+    ElementType::INSTRUMENT_NAME,
+    ElementType::MEASURE_NUMBER,
+    ElementType::MMREST_RANGE,
+    ElementType::STICKING,
+    ElementType::HARP_DIAGRAM,
+    ElementType::GUITAR_BEND_TEXT,
+    ElementType::HAMMER_ON_PULL_OFF_TEXT,
+};
 
 using ElementTypeSet = std::unordered_set<ElementType>;
 
@@ -276,6 +414,21 @@ enum class AlignH : unsigned char {
     RIGHT,
     HCENTER,
     JUSTIFY
+};
+
+enum class InstrumentNamesAlign : unsigned char {
+    // Represents possible INSTRUMENT_STAFF alignment combinations
+    RIGHT_RIGHT,
+    CENTER_RIGHT,
+    CENTER_CENTER,
+    LEFT_RIGHT,
+};
+
+enum class InstrumentNamesFormat : unsigned char {
+    NAME_IN_TRANSP_NUM,
+    NAME_NUM_IN_TRANSP,
+    TRANSP_NAME_NUM,
+    CUSTOM,
 };
 
 struct Align {
@@ -333,6 +486,12 @@ enum class DirectionH : unsigned char {
 enum class Orientation : signed char {
     VERTICAL,
     HORIZONTAL
+};
+
+enum class SharedLabelOrientation : signed char {
+    HORIZONTAL,
+    VERTICAL,
+    VOICE,
 };
 
 enum class AutoOnOff : unsigned char {
@@ -706,7 +865,8 @@ enum class IntervalType : unsigned char {
 enum class InstrumentLabelVisibility : unsigned char {
     LONG,
     SHORT,
-    HIDE
+    HIDE,
+    AUTO
 };
 
 struct OrnamentInterval
@@ -823,6 +983,7 @@ enum class TextStyleType : unsigned char {
     INSTRUMENT_LONG,
     INSTRUMENT_SHORT,
     INSTRUMENT_CHANGE,
+    GROUP_BRACKET,
     HEADER,
     FOOTER,
     COPYRIGHT,
@@ -845,6 +1006,7 @@ enum class TextStyleType : unsigned char {
 
     // Staff oriented styles
     STAFF,
+    STAVE_SHARING,
     EXPRESSION,
     DYNAMICS,
     HAIRPIN,
@@ -870,6 +1032,7 @@ enum class TextStyleType : unsigned char {
     FRET_DIAGRAM_FRET_NUMBER,
     HARP_PEDAL_DIAGRAM,
     HARP_PEDAL_TEXT_DIAGRAM,
+    JIANPU_NUMBER,
 
     // Line-oriented styles
     TEXTLINE,
@@ -1025,6 +1188,12 @@ enum class CourtesyBarlineMode : char {
     DOUBLE_BEFORE_COURTESY = 2,
 };
 
+// How the tonic ("1") of a Jianpu staff is determined
+enum class JianpuNumbering : char {
+    FOLLOW_SCORE_KEY = 0,     // tonic follows the actual key signature
+    CUSTOM           = 1      // tonic and mode are selected independently
+};
+
 enum class FermataType : signed char {
     Undefined = -1,
     VeryShort,
@@ -1099,8 +1268,8 @@ struct InstrumentTrackId {
 // Tremolo subtypes:
 enum class TremoloType : signed char {
     INVALID_TREMOLO = -1,
-    R8 = 0, R16, R32, R64, BUZZ_ROLL,    // one note tremolo (repeat)
-    C8, C16, C32, C64       // two note tremolo (change)
+    R8 = 0, R16, R32, R64, R128, R256, BUZZ_ROLL,     // one note tremolo (repeat)
+    C8, C16, C32, C64, C128, C256                     // two note tremolo (change)
 };
 
 inline bool isTremoloTwoChord(TremoloType type)
@@ -1118,7 +1287,7 @@ enum class TremoloChordType : unsigned char {
 };
 
 enum class BracketType : signed char {
-    NORMAL, BRACE, SQUARE, LINE, NO_BRACKET = -1
+    NORMAL, BRACE, SQUARE, LINE, GROUP, NO_BRACKET = -1
 };
 
 using InstrumentTrackIdList = std::vector<InstrumentTrackId>;
@@ -1163,9 +1332,26 @@ enum class MarkerType : unsigned char {
 };
 
 enum class StaffGroup : unsigned char {
-    STANDARD, PERCUSSION, TAB
+    STANDARD, PERCUSSION, TAB, JIANPU
 };
-constexpr int STAFF_GROUP_MAX = int(StaffGroup::TAB) + 1; // out of enum to avoid compiler complains about not handled switch cases
+constexpr int STAFF_GROUP_MAX = int(StaffGroup::JIANPU) + 1; // out of enum to avoid compiler complains about not handled switch cases
+
+// keep in sync with the _presets initialization in StaffType::initStaffTypes() and _defaultPreset for legacy scores
+enum class StaffTypes : signed char {
+    STANDARD,
+    PERC_1LINE, PERC_2LINE, PERC_3LINE, PERC_5LINE,
+    TAB_6SIMPLE, TAB_6COMMON, TAB_6FULL,
+    TAB_4SIMPLE, TAB_4COMMON, TAB_4FULL,
+    TAB_5SIMPLE, TAB_5COMMON, TAB_5FULL,
+    TAB_UKULELE, TAB_BALALAJKA, TAB_DULCIMER,
+    TAB_ITALIAN, TAB_FRENCH,
+    TAB_7COMMON, TAB_8COMMON, TAB_9COMMON, TAB_10COMMON,
+    TAB_7SIMPLE, TAB_8SIMPLE, TAB_9SIMPLE, TAB_10SIMPLE,
+    JIANPU,
+    STAFF_TYPES,
+    PERC_DEFAULT = StaffTypes::PERC_5LINE,
+    TAB_DEFAULT = StaffTypes::TAB_6COMMON,
+};
 
 enum class TrillType : unsigned char {
     TRILL_LINE, UPPRALL_LINE, DOWNPRALL_LINE, PRALLPRALL_LINE,
@@ -1201,6 +1387,11 @@ enum class LyricsDashSystemStart : unsigned char {
     STANDARD,
     UNDER_HEADER,
     UNDER_FIRST_NOTE
+};
+
+enum class LyricsStackingOrder : unsigned char {
+    LYRICS_AFTER_PEDALS,    // < v5.0
+    LYRICS_BEFORE_DYNAMICS  // >= v5.0
 };
 
 enum class NoteLineEndPlacement : unsigned char {
@@ -1348,6 +1539,76 @@ enum class LayoutFlag : unsigned char {
 };
 
 typedef muse::Flags<LayoutFlag> LayoutFlags;
+
+enum class LoopBoundaryType : signed char {
+    Unknown = -1,
+    LoopIn = 0,
+    LoopOut = 1
+};
+
+enum class ActionIconType : signed char {
+    UNDEFINED = -1,
+
+    ACCIACCATURA,
+    APPOGGIATURA,
+    GRACE4,
+    GRACE16,
+    GRACE32,
+    GRACE8_AFTER,
+    GRACE16_AFTER,
+    GRACE32_AFTER,
+
+    BEAM_AUTO,
+    BEAM_NONE,
+    BEAM_BREAK_LEFT,
+    BEAM_BREAK_INNER_8TH,
+    BEAM_BREAK_INNER_16TH,
+    BEAM_JOIN,
+
+    BEAM_FEATHERED_DECELERATE,
+    BEAM_FEATHERED_ACCELERATE,
+
+    VFRAME,
+    HFRAME,
+    TFRAME,
+    FFRAME,
+    STAFF_TYPE_CHANGE,
+    MEASURE,
+
+    PARENTHESES,
+    BRACKETS,
+
+    STANDARD_BEND,
+    PRE_BEND,
+    GRACE_NOTE_BEND,
+    SLIGHT_BEND,
+
+    DIVE,
+    PRE_DIVE,
+    DIP,
+    SCOOP,
+
+    NOTE_ANCHORED_LINE,
+
+    SYSTEM_LOCK,
+    PAGE_LOCK,
+
+    STAVE_SHARING_CHANGE,
+    RESET_STAVE_SHARING_CHANGE
+};
+
+enum class TupletNumberType : unsigned char {
+    SHOW_NUMBER, SHOW_RELATION, NO_TEXT
+};
+
+enum class TupletBracketType : unsigned char {
+    AUTO_BRACKET, SHOW_BRACKET, SHOW_NO_BRACKET
+};
+
+// what a tuplet command uses the selected duration as
+enum class TupletSelectedDuration : unsigned char {
+    SUBDIVISION, TUPLET_LENGTH
+};
 } // mu::engraving
 
 template<>

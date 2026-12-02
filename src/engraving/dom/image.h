@@ -22,14 +22,20 @@
 
 #pragma once
 
+#include "modularity/ioc.h"
+
+#include "draw/types/pixmap.h"
+
 #include "bsymbol.h"
 
-#include "modularity/ioc.h"
-#include "draw/iimageprovider.h"
-
 namespace muse::draw {
+class IImageProvider;
 class Pixmap;
 class SvgRenderer;
+}
+
+namespace muse::io {
+struct path_t;
 }
 
 namespace mu::engraving {
@@ -43,7 +49,7 @@ enum class ImageType : char {
 //   @@ Image
 //---------------------------------------------------------
 
-class Image final : public BSymbol, public muse::Contextable
+class Image final : public BSymbol
 {
     OBJECT_ALLOCATOR(engraving, Image)
     DECLARE_CLASSOF(ElementType::IMAGE)
@@ -51,7 +57,7 @@ class Image final : public BSymbol, public muse::Contextable
     muse::GlobalInject<muse::draw::IImageProvider> imageProvider;
 
 public:
-    Image(EngravingItem* parent);
+    Image(DummyParentOr<EngravingItem> parent);
     Image(const Image&);
     ~Image();
 
@@ -119,7 +125,7 @@ private:
     ImageStoreItem* m_storeItem = nullptr;
     std::string m_storePath; // the path of the img in the ImageStore
     mutable muse::draw::Pixmap m_buffer; // cached rendering
-    SizeF m_size;                   // in mm or spatium units
+    SizeF m_size;                   // in absolute or spatium units
     bool m_lockAspectRatio = false;
     bool m_autoScale = false;           // fill parent frame
     bool m_sizeIsSpatium = false;

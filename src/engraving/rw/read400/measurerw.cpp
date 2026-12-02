@@ -48,6 +48,7 @@
 #include "../dom/staff.h"
 #include "../dom/stafflines.h"
 #include "../dom/stafftext.h"
+#include "../dom/system.h"
 #include "../dom/systemdivider.h"
 #include "../dom/timesig.h"
 #include "../dom/tuplet.h"
@@ -76,28 +77,27 @@ void MeasureRead::readMeasure(Measure* measure, XmlReader& e, ReadContext& ctx, 
     int nextTrack = staffIdx * VOICES;
     ctx.setTrack(nextTrack);
 
-    for (int n = int(measure->m_mstaves.size()); n <= staffIdx; ++n) {
+    for (int n = int(measure->mstaves().size()); n <= staffIdx; ++n) {
         Staff* staff = ctx.staff(n);
         MStaff* s = new MStaff;
         s->setLines(Factory::createStaffLines(measure));
-        s->lines()->setParent(measure);
         s->lines()->setTrack(n * VOICES);
         s->lines()->setVisible(!staff->isLinesInvisible(measure->tick()));
-        measure->m_mstaves.push_back(s);
+        measure->mstaves().push_back(s);
     }
 
     bool irregular = false;
     if (e.hasAttribute("len")) {
         bool ok = true;
-        measure->m_len = Fraction::fromString(e.attribute("len"), &ok);
-        if (!ok || measure->m_len < Fraction(1, 128)) {
+        measure->setTicks(Fraction::fromString(e.attribute("len"), &ok));
+        if (!ok || measure->ticks() < Fraction(1, 128)) {
             e.raiseError(muse::mtrc("engraving", "MSCX error at byte offset %1: invalid measure length: %2")
                          .arg(e.byteOffset()).arg(e.attribute("len")));
             return;
         }
         irregular = true;
-        ctx.compatTimeSigMap()->add(measure->tick().ticks(), SigEvent(measure->m_len, measure->m_timesig));
-        ctx.compatTimeSigMap()->add(measure->endTick().ticks(), SigEvent(measure->m_timesig));
+        ctx.compatTimeSigMap()->add(measure->tick().ticks(), SigEvent(measure->ticks(), measure->timesig()));
+        ctx.compatTimeSigMap()->add(measure->endTick().ticks(), SigEvent(measure->timesig()));
     }
 
     while (e.readNextStartElement()) {
@@ -127,51 +127,51 @@ void MeasureRead::readMeasure(Measure* measure, XmlReader& e, ReadContext& ctx, 
                 measure->setUserStretch(val);
             }
         } else if (tag == "noOffset") {
-            measure->setNoOffset(e.readInt());
+            measure->setMeasureNumberOffset(e.readInt());
         } else if (tag == "measureNumberMode") {
             measure->setMeasureNumberMode(MeasureNumberMode(e.readInt()));
         } else if (tag == "irregular") {
-            measure->setIrregular(e.readBool());
+            measure->setExcludeFromNumbering(e.readBool());
         } else if (tag == "breakMultiMeasureRest") {
-            measure->m_breakMultiMeasureRest = e.readBool();
+            measure->setBreakMultiMeasureRest(e.readBool());
         } else if (tag == "startRepeat") {
             measure->setRepeatStart(true);
             e.readNext();
         } else if (tag == "endRepeat") {
-            measure->m_repeatCount = e.readInt();
+            measure->setRepeatCount(e.readInt());
             measure->setRepeatEnd(true);
         } else if (tag == "vspacer" || tag == "vspacerDown") {
-            if (!measure->m_mstaves[staffIdx]->vspacerDown()) {
+            if (!measure->mstaves()[staffIdx]->vspacerDown()) {
                 Spacer* spacer = Factory::createSpacer(measure);
                 spacer->setSpacerType(SpacerType::DOWN);
                 spacer->setTrack(staffIdx * VOICES);
                 measure->add(spacer);
             }
-            measure->m_mstaves[staffIdx]->vspacerDown()->setGap(Spatium(e.readDouble()));
+            measure->mstaves()[staffIdx]->vspacerDown()->setGap(Spatium(e.readDouble()));
         } else if (tag == "vspacerFixed") {
-            if (!measure->m_mstaves[staffIdx]->vspacerDown()) {
+            if (!measure->mstaves()[staffIdx]->vspacerDown()) {
                 Spacer* spacer = Factory::createSpacer(measure);
                 spacer->setSpacerType(SpacerType::FIXED);
                 spacer->setTrack(staffIdx * VOICES);
                 measure->add(spacer);
             }
-            measure->m_mstaves[staffIdx]->vspacerDown()->setGap(Spatium(e.readDouble()));
+            measure->mstaves()[staffIdx]->vspacerDown()->setGap(Spatium(e.readDouble()));
         } else if (tag == "vspacerUp") {
-            if (!measure->m_mstaves[staffIdx]->vspacerUp()) {
+            if (!measure->mstaves()[staffIdx]->vspacerUp()) {
                 Spacer* spacer = Factory::createSpacer(measure);
                 spacer->setSpacerType(SpacerType::UP);
                 spacer->setTrack(staffIdx * VOICES);
                 measure->add(spacer);
             }
-            measure->m_mstaves[staffIdx]->vspacerUp()->setGap(Spatium(e.readDouble()));
+            measure->mstaves()[staffIdx]->vspacerUp()->setGap(Spatium(e.readDouble()));
         } else if (tag == "visible") {
-            measure->m_mstaves[staffIdx]->setVisible(e.readInt());
+            measure->mstaves()[staffIdx]->setVisible(e.readInt());
         } else if ((tag == "slashStyle") || (tag == "stemless")) {
-            measure->m_mstaves[staffIdx]->setStemless(e.readInt());
+            measure->mstaves()[staffIdx]->setStemless(e.readInt());
         } else if (tag == "measureRepeatCount") {
             measure->setMeasureRepeatCount(e.readInt(), staffIdx);
         } else if (tag == "SystemDivider") {
-            SystemDivider* sd = new SystemDivider(ctx.dummy()->system());
+            SystemDivider* sd = new SystemDivider(ctx.dummy());
             TRead::read(sd, e, ctx);
             //! TODO Looks like a bug.
             //! The SystemDivider parent must be System
@@ -179,7 +179,7 @@ void MeasureRead::readMeasure(Measure* measure, XmlReader& e, ReadContext& ctx, 
             //! but when we add it to Measure, the parent will be rewritten.
             measure->add(sd);
         } else if (tag == "multiMeasureRest") {
-            measure->m_mmRestCount = e.readInt();
+            measure->setMMRestCount(e.readInt());
             // set tick to previous measure
             measure->setTick(ctx.lastMeasure()->tick());
             ctx.setTick(ctx.lastMeasure()->tick());
@@ -230,7 +230,7 @@ void MeasureRead::readVoice(Measure* measure, XmlReader& e, ReadContext& ctx, in
             LOGD() << "read midi tick";
             ctx.setTick(Fraction::fromTicks(ctx.fileDivision(e.readInt())));
         } else if (tag == "BarLine") {
-            BarLine* barLine = Factory::createBarLine(ctx.dummy()->segment());
+            BarLine* barLine = Factory::createBarLine(ctx.dummy());
             barLine->setTrack(ctx.track());
             TRead::read(barLine, e, ctx);
             //
@@ -263,7 +263,7 @@ void MeasureRead::readVoice(Measure* measure, XmlReader& e, ReadContext& ctx, in
                 fermata = nullptr;
             }
         } else if (tag == "Chord") {
-            Chord* chord = Factory::createChord(ctx.dummy()->segment());
+            Chord* chord = Factory::createChord(ctx.dummy());
             chord->setTrack(ctx.track());
             TRead::read(chord, e, ctx);
             if (startingBeam) {
@@ -297,7 +297,6 @@ void MeasureRead::readVoice(Measure* measure, XmlReader& e, ReadContext& ctx, in
                 segment = measure->getSegment(SegmentType::ChordRest, ctx.tick());
                 MMRest* mmr = Factory::createMMRest(segment);
                 mmr->setTrack(ctx.track());
-                mmr->setParent(segment);
                 TRead::read(mmr, e, ctx);
                 segment->add(mmr);
                 ctx.incTick(mmr->actualTicks());
@@ -352,9 +351,10 @@ void MeasureRead::readVoice(Measure* measure, XmlReader& e, ReadContext& ctx, in
             segment->add(mr);
             ctx.incTick(measure->ticks());
         } else if (tag == "Clef") {
-            Clef* clef = Factory::createClef(ctx.dummy()->segment());
+            Clef* clef = Factory::createClef(ctx.dummy());
             clef->setTrack(ctx.track());
-            TRead::read(clef, e, ctx);
+            bool isHeader = false;
+            TRead::read(clef, e, ctx, &isHeader);
             clef->setGenerated(false);
 
             bool header = false;
@@ -371,7 +371,7 @@ void MeasureRead::readVoice(Measure* measure, XmlReader& e, ReadContext& ctx, in
                     header = true;
                 } else {
                     header = true;
-                    for (Segment* s = measure->m_segments.first(); s && s->rtick().isZero(); s = s->next()) {
+                    for (Segment* s = measure->first(); s && s->rtick().isZero(); s = s->next()) {
                         if (s->isKeySigType() || s->isTimeSigType()) {
                             // hack: there may be other segment types which should
                             // generate a clef at current position
@@ -381,7 +381,7 @@ void MeasureRead::readVoice(Measure* measure, XmlReader& e, ReadContext& ctx, in
                     }
                 }
             } else {
-                header = clef->isHeader();
+                header = isHeader;
             }
 
             // Clef segments are sorted on layout now.  Previously, clef barline position could be out of sync with segment placement.
@@ -392,9 +392,8 @@ void MeasureRead::readVoice(Measure* measure, XmlReader& e, ReadContext& ctx, in
 
             segment = measure->getSegment(header ? SegmentType::HeaderClef : SegmentType::Clef, ctx.tick());
             segment->add(clef);
-            clef->setIsHeader(header);
         } else if (tag == "TimeSig") {
-            TimeSig* ts = Factory::createTimeSig(ctx.dummy()->segment());
+            TimeSig* ts = Factory::createTimeSig(ctx.dummy());
             ts->setTrack(ctx.track());
             TRead::read(ts, e, ctx);
             // if time sig not at beginning of measure => courtesy time sig
@@ -410,14 +409,14 @@ void MeasureRead::readVoice(Measure* measure, XmlReader& e, ReadContext& ctx, in
                 segment->add(ts);
 
                 timeStretch = ts->stretch().reduced();
-                measure->m_timesig = ts->sig() / timeStretch;
+                measure->setTimesig(ts->sig() / timeStretch);
 
                 if (!irregular) {
-                    measure->m_len = measure->m_timesig;
+                    measure->setTicks(measure->timesig());
                 }
             }
         } else if (tag == "KeySig") {
-            KeySig* ks = Factory::createKeySig(ctx.dummy()->segment());
+            KeySig* ks = Factory::createKeySig(ctx.dummy());
             ks->setTrack(ctx.track());
             TRead::read(ks, e, ctx);
             Fraction curTick = ctx.tick();
@@ -569,7 +568,7 @@ void MeasureRead::readVoice(Measure* measure, XmlReader& e, ReadContext& ctx, in
                 }
             }
         } else if (tag == "Fermata") {
-            fermata = Factory::createFermata(ctx.dummy()->segment());
+            fermata = Factory::createFermata(ctx.dummy());
             fermata->setTrack(ctx.track());
             fermata->setPlacement(fermata->track() & 1 ? PlacementV::BELOW : PlacementV::ABOVE);
             TRead::read(fermata, e, ctx);
@@ -590,7 +589,6 @@ void MeasureRead::readVoice(Measure* measure, XmlReader& e, ReadContext& ctx, in
             tuplet = Factory::createTuplet(measure);
             tuplet->setTrack(ctx.track());
             tuplet->setTick(ctx.tick());
-            tuplet->setParent(measure);
             TRead::read(tuplet, e, ctx);
             if (oldTuplet) {
                 oldTuplet->add(tuplet);
@@ -613,10 +611,9 @@ void MeasureRead::readVoice(Measure* measure, XmlReader& e, ReadContext& ctx, in
             }
             e.readNext();
         } else if (tag == "Beam") {
-            Beam* beam = Factory::createBeam(ctx.dummy()->system());
+            Beam* beam = Factory::createBeam(ctx.score());
             beam->setTrack(ctx.track());
             TRead::read(beam, e, ctx);
-            beam->resetExplicitParent();
             if (startingBeam) {
                 LOGD("The read beam was not used");
                 delete startingBeam;
@@ -628,7 +625,6 @@ void MeasureRead::readVoice(Measure* measure, XmlReader& e, ReadContext& ctx, in
             segment = measure->getSegment(SegmentType::Ambitus, ctx.tick());
             Ambitus* range = Factory::createAmbitus(segment);
             TRead::read(range, e, ctx);
-            range->setParent(segment);                // a parent segment is needed for setTrack() to work
             range->setTrack(trackZeroVoice(ctx.track()));
             segment->add(range);
         } else {

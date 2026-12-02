@@ -19,20 +19,29 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "notationpagemodel.h"
 
-#include <QtGlobal>
-
-#include "internal/applicationuiactions.h"
-#include "dockwindow/idockwindow.h"
-
 #include "async/async.h"
-
 #include "log.h"
 
+#include "engraving/dom/part.h"
+#include "engraving/dom/score.h"
+#include "engraving/dom/staff.h"
+
+#include "notation/inotation.h"
+#include "notation/inotationelements.h" // IWYU pragma: keep
+#include "notation/inotationinteraction.h"
+#include "notation/inotationnoteinput.h"
+#include "notation/inotationselection.h"
+
+#include "dockwindow/idockwindow.h"
+#include "dockwindow_v2/dockcommands.h"
+
+using namespace muse;
 using namespace mu::appshell;
 using namespace mu::notation;
-using namespace muse::actions;
+using namespace mu::engraving;
 
 NotationPageModel::NotationPageModel(QObject* parent)
     : QObject(parent), muse::Contextable(muse::iocCtxForQmlObject(this))
@@ -41,46 +50,12 @@ NotationPageModel::NotationPageModel(QObject* parent)
 
 bool NotationPageModel::isNavigatorVisible() const
 {
-    return configuration()->isNotationNavigatorVisible();
+    return appShellState()->isNotationNavigatorVisible();
 }
 
 bool NotationPageModel::isBraillePanelVisible() const
 {
     return brailleConfiguration()->braillePanelEnabled();
-}
-
-void NotationPageModel::toggleRepriseCatalog()
-{
-    if (!globalContext()->currentNotation()) {
-        return;
-    }
-
-    dispatcher()->dispatch("masterpalette");
-}
-
-void NotationPageModel::toggleRepriseSimpleEntry()
-{
-    if (globalContext()->currentNotation()) {
-        dispatcher()->dispatch("note-input-by-note-name");
-    }
-}
-
-void NotationPageModel::openRepriseMeasureProperties()
-{
-    if (!globalContext()->currentNotation()) {
-        return;
-    }
-
-    dispatcher()->dispatch("measure-properties");
-}
-
-void NotationPageModel::openRepriseStaff()
-{
-    if (!globalContext()->currentNotation() || !globalContext()->currentMasterNotation()) {
-        return;
-    }
-
-    dispatcher()->dispatch("instruments");
 }
 
 void NotationPageModel::init()
@@ -91,20 +66,12 @@ void NotationPageModel::init()
         return;
     }
 
-    for (const ActionCode& actionCode : ApplicationUiActions::toggleDockActions().keys()) {
-        DockName dockName = ApplicationUiActions::toggleDockActions()[actionCode];
-        dispatcher()->reg(this, actionCode, [=]() { toggleDock(dockName); });
-    }
-
-    dispatcher()->reg(this, "reprise-toggle-collections", [this]() {
-        if (globalContext()->currentNotation()) {
-            emit repriseCollectionsRequested();
-        }
+    commandsController()->dockToggleRequested().onReceive(this, [this](const DockName& dockName) {
+        toggleDock(dockName);
     });
 
-    globalContext()->currentNotationChanged().onNotify(this, [this]() {
+    projectSession()->currentNotationChanged().onNotify(this, [this]() {
         onNotationChanged();
-        scheduleUpdateDrumsetPanelVisibility();
         scheduleUpdatePercussionPanelVisibility();
     });
 
@@ -112,7 +79,7 @@ void NotationPageModel::init()
         scheduleUpdateExtensionsToolBarVisibility();
     });
 
-    extensionsProvider()->manifestChanged().onReceive(this, [this](const muse::extensions::Manifest&) {
+    extensionsProvider()->enabledChanged().onReceive(this, [this](const muse::Uri&) {
         scheduleUpdateExtensionsToolBarVisibility();
     });
 
@@ -122,20 +89,19 @@ void NotationPageModel::init()
 
     onNotationChanged();
 
-    scheduleUpdateDrumsetPanelVisibility();
     scheduleUpdatePercussionPanelVisibility();
     scheduleUpdateExtensionsToolBarVisibility();
-
-    notationSceneConfiguration()->useNewPercussionPanelChanged().onNotify(this, [this]() {
-        scheduleUpdateDrumsetPanelVisibility();
-        scheduleUpdatePercussionPanelVisibility();
-    });
 
     notationSceneConfiguration()->percussionPanelAutoShowModeChanged().onNotify(this, [this]() {
         scheduleUpdatePercussionPanelVisibility();
     });
 
     m_inited = true;
+
+    const auto provider = muse::modularity::ioc(iocContext())->resolve<INotationToolPanelProvider>("appshell");
+    if (provider) {
+        provider->visibilityChanged().onNotify(this, [this]() { emit contributedToolPanelVisibleChanged(); });
+    }
 }
 
 QString NotationPageModel::notationToolBarName() const
@@ -163,6 +129,12 @@ QString NotationPageModel::extensionsToolBarName() const
     return EXTENSIONS_TOOLBAR_NAME;
 }
 
+void NotationPageModel::openContributedSidePanel(const QString& name)
+{
+    commandDispatcher()->dispatch(dock::DOCK_SET_OPEN_COMMAND,
+                                  { { "dock_name", muse::Val(name) }, { "open", muse::Val(true) } });
+}
+
 QString NotationPageModel::palettesPanelName() const
 {
     return PALETTES_PANEL_NAME;
@@ -173,9 +145,9 @@ QString NotationPageModel::layoutPanelName() const
     return LAYOUT_PANEL_NAME;
 }
 
-QString NotationPageModel::inspectorPanelName() const
+QString NotationPageModel::propertiesPanelName() const
 {
-    return INSPECTOR_PANEL_NAME;
+    return PROPERTIES_PANEL_NAME;
 }
 
 QString NotationPageModel::selectionFiltersPanelName() const
@@ -203,11 +175,6 @@ QString NotationPageModel::timelinePanelName() const
     return TIMELINE_PANEL_NAME;
 }
 
-QString NotationPageModel::drumsetPanelName() const
-{
-    return DRUMSET_PANEL_NAME;
-}
-
 QString NotationPageModel::percussionPanelName() const
 {
     return PERCUSSION_PANEL_NAME;
@@ -220,20 +187,18 @@ QString NotationPageModel::statusBarName() const
 
 void NotationPageModel::onNotationChanged()
 {
-    INotationPtr notation = globalContext()->currentNotation();
+    INotationPtr notation = projectSession()->currentNotation();
     if (!notation) {
         return;
     }
 
     INotationNoteInputPtr noteInput = notation->interaction()->noteInput();
     noteInput->stateChanged().onNotify(this, [this]() {
-        scheduleUpdateDrumsetPanelVisibility();
         scheduleUpdatePercussionPanelVisibility();
     }, Asyncable::Mode::SetReplace /* FIXME */);
 
     INotationInteractionPtr notationInteraction = notation->interaction();
     notationInteraction->selectionChanged().onNotify(this, [this]() {
-        scheduleUpdateDrumsetPanelVisibility();
         scheduleUpdatePercussionPanelVisibility();
     }, Asyncable::Mode::SetReplace /* FIXME */);
 }
@@ -241,7 +206,7 @@ void NotationPageModel::onNotationChanged()
 void NotationPageModel::toggleDock(const QString& name)
 {
     if (name == NOTATION_NAVIGATOR_PANEL_NAME) {
-        configuration()->setIsNotationNavigatorVisible(!isNavigatorVisible());
+        appShellState()->setIsNotationNavigatorVisible(!isNavigatorVisible());
         emit isNavigatorVisibleChanged();
         return;
     }
@@ -252,57 +217,7 @@ void NotationPageModel::toggleDock(const QString& name)
         return;
     }
 
-    dispatcher()->dispatch("dock-toggle", ActionData::make_arg1<QString>(name));
-}
-
-void NotationPageModel::scheduleUpdateDrumsetPanelVisibility()
-{
-    if (m_updateDrumsetPanelVisibilityScheduled) {
-        return;
-    }
-
-    m_updateDrumsetPanelVisibilityScheduled = true;
-
-    //! NOTE: ensure we don't update it multiple times in succession
-    muse::async::Async::call(this, [this]() {
-        doUpdateDrumsetPanelVisibility();
-        m_updateDrumsetPanelVisibilityScheduled = false;
-    });
-}
-
-void NotationPageModel::doUpdateDrumsetPanelVisibility()
-{
-    TRACEFUNC;
-
-    const muse::dock::IDockWindow* window = dockWindowProvider()->window();
-    if (!window) {
-        return;
-    }
-
-    auto setDrumsetPanelOpen = [this, window](bool open) {
-        if (open == window->isDockOpen(DRUMSET_PANEL_NAME)) {
-            return;
-        }
-
-        dispatcher()->dispatch("dock-set-open", ActionData::make_arg2<QString, bool>(DRUMSET_PANEL_NAME, open));
-    };
-
-    // This should never be open when the new percussion panel is in use...
-    if (notationSceneConfiguration()->useNewPercussionPanel()) {
-        setDrumsetPanelOpen(false);
-        return;
-    }
-
-    const INotationPtr notation = globalContext()->currentNotation();
-    if (!notation) {
-        setDrumsetPanelOpen(false);
-        return;
-    }
-
-    const INotationNoteInputPtr noteInput = notation->interaction()->noteInput();
-    const bool shouldOpen = noteInput->isNoteInputMode() && noteInput->state().drumset() != nullptr;
-
-    setDrumsetPanelOpen(shouldOpen);
+    commandDispatcher()->dispatch(dock::DOCK_TOGGLE_COMMAND, { { "dock_name", muse::Val(name) } });
 }
 
 void NotationPageModel::scheduleUpdatePercussionPanelVisibility()
@@ -336,17 +251,12 @@ void NotationPageModel::doUpdatePercussionPanelVisibility()
             return;
         }
 
-        dispatcher()->dispatch("dock-set-open", ActionData::make_arg2<QString, bool>(PERCUSSION_PANEL_NAME, open));
+        commandDispatcher()->dispatch(dock::DOCK_SET_OPEN_COMMAND,
+                                      { { "dock_name", muse::Val(PERCUSSION_PANEL_NAME) }, { "open", muse::Val(open) } });
     };
 
-    // This should never be open when the old drumset panel is in use...
-    if (!notationSceneConfiguration()->useNewPercussionPanel()) {
-        setPercussionPanelOpen(false);
-        return;
-    }
-
     const PercussionPanelAutoShowMode autoShowMode = notationSceneConfiguration()->percussionPanelAutoShowMode();
-    const INotationPtr notation = globalContext()->currentNotation();
+    const INotationPtr notation = projectSession()->currentNotation();
     if (!notation || !notation->elements() || autoShowMode == PercussionPanelAutoShowMode::NEVER) {
         return;
     }
@@ -360,7 +270,16 @@ void NotationPageModel::doUpdatePercussionPanelVisibility()
         return;
     }
 
-    const mu::engraving::Score* score = notation->elements()->msScore();
+    const Score* score = notation->elements()->msScore();
+    if (score) {
+        const InputState& inputState = score->inputState();
+        const Staff* staff = inputState.staff();
+        if (inputState.noteEntryMode() && staff && staff->isDrumStaff(inputState.tick())) {
+            setPercussionPanelOpen(true);
+            return;
+        }
+    }
+
     const INotationSelectionPtr selection = notation->interaction()->selection();
     if (!score || !selection || selection->isNone()) {
         if (autoClose) {
@@ -429,7 +348,8 @@ void NotationPageModel::doUpdateExtensionsToolBarVisibility()
             return;
         }
 
-        dispatcher()->dispatch("dock-set-open", ActionData::make_arg2<QString, bool>(EXTENSIONS_TOOLBAR_NAME, open));
+        commandDispatcher()->dispatch(dock::DOCK_SET_OPEN_COMMAND,
+                                      { { "dock_name", muse::Val(EXTENSIONS_TOOLBAR_NAME) }, { "open", muse::Val(open) } });
     };
 
     muse::extensions::ManifestList enabledExtensions = extensionsProvider()->manifestList(muse::extensions::Filter::Enabled);

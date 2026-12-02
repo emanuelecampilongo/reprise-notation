@@ -30,6 +30,10 @@
 #include "engraving/dom/score.h"
 #include "engraving/dom/timesig.h"
 
+#include "notation/inotation.h"
+#include "notation/inotationinteraction.h"
+#include "notation/inotationundostack.h" // IWYU pragma: keep
+
 #include "ui/view/musicalsymbolcodes.h"
 #include "ui/view/widgetstatestore.h"
 
@@ -45,10 +49,20 @@ using namespace mu::engraving;
 //---------------------------------------------------------
 
 TimeSignaturePropertiesDialog::TimeSignaturePropertiesDialog(QWidget* parent)
-    : QDialog(parent), muse::Contextable(muse::iocCtxForQWidget(this))
+    : muse::ui::WidgetDialog(parent)
 {
     setObjectName(TIME_SIGNATURE_PROPERTIES_DIALOG_NAME);
     setupUi(this);
+}
+
+TimeSignaturePropertiesDialog::~TimeSignaturePropertiesDialog()
+{
+    delete m_editedTimeSig;
+}
+
+void TimeSignaturePropertiesDialog::classBegin()
+{
+    groups->classBegin();
 
     QString musicalFontFamily = QString::fromStdString(uiConfiguration()->musicalFontFamily());
     int musicalFontSize = uiConfiguration()->musicalFontSize();
@@ -123,7 +137,7 @@ TimeSignaturePropertiesDialog::TimeSignaturePropertiesDialog(QWidget* parent)
         SymId::mensuralProlation11, // tempus imperf., prol. imperfecta, dimin. 5
     };
 
-    IEngravingFontPtr symbolFont = gpaletteScore->engravingFont();
+    IEngravingFontPtr symbolFont = paletteScoreProvider()->paletteScore()->engravingFont();
 
     otherCombo->clear();
     otherCombo->setStyleSheet(QString("QComboBox { font-family: \"%1 Text\"; font-size: %2px; max-height: 30px } ")
@@ -155,11 +169,6 @@ TimeSignaturePropertiesDialog::TimeSignaturePropertiesDialog(QWidget* parent)
         g = Groups::endings(m_editedTimeSig->sig()); // initialize with default
     }
     groups->setSig(m_editedTimeSig->sig(), g, m_editedTimeSig->numeratorString(), m_editedTimeSig->denominatorString());
-}
-
-TimeSignaturePropertiesDialog::~TimeSignaturePropertiesDialog()
-{
-    delete m_editedTimeSig;
 }
 
 void TimeSignaturePropertiesDialog::showEvent(QShowEvent* event)
@@ -234,12 +243,12 @@ void TimeSignaturePropertiesDialog::accept()
 
     m_originTimeSig->triggerLayoutAll();
     notation->undoStack()->commitChanges();
-    notation->notationChanged().notify();
+    notation->notationChanged().send(muse::RectF());
 
     QDialog::accept();
 }
 
 INotationPtr TimeSignaturePropertiesDialog::notation() const
 {
-    return globalContext()->currentNotation();
+    return projectSession()->currentNotation();
 }

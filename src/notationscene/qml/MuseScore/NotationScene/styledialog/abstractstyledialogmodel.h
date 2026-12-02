@@ -30,13 +30,13 @@
 
 #include "async/asyncable.h"
 
-#include "notation/notationtypes.h"
 #include "notation/inotationstyle.h"
+#include "notation/types/propertystyletypes.h"
 
 #include "styleitem.h"
 
 #include "modularity/ioc.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 
 namespace mu::notation {
 class AbstractStyleDialogModel : public QObject, public muse::Contextable, public muse::async::Asyncable
@@ -45,9 +45,9 @@ class AbstractStyleDialogModel : public QObject, public muse::Contextable, publi
     QML_ELEMENT;
     QML_UNCREATABLE("Not creatable as it is an abstract base class")
 
-    muse::ContextInject<context::IGlobalContext> context = { this };
-
 protected:
+    muse::ContextInject<project::IProjectSession> context = { this };
+
     explicit AbstractStyleDialogModel(QObject* parent, std::set<StyleId> ids);
     StyleItem* styleItem(StyleId id) const;
 

@@ -22,27 +22,29 @@
 
 #pragma once
 
-#include <QDialog>
+#include "ui/view/widgetdialog.h"
 
 #include "ui_measureproperties.h"
-#include "engraving/dom/sig.h"
 #include "modularity/ioc.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 #include "notation/inotation.h"
 
 namespace mu::engraving {
+class Fraction;
 class Measure;
 }
 
 namespace mu::notation {
-class MeasurePropertiesDialog : public QDialog, private Ui::MeasurePropertiesBase, public muse::Contextable
+class MeasurePropertiesDialog : public muse::ui::WidgetDialog, private Ui::MeasurePropertiesBase
 {
     Q_OBJECT
 
-    muse::ContextInject<mu::context::IGlobalContext> context = { this };
+    muse::ContextInject<mu::project::IProjectSession> context = { this };
 
 public:
     MeasurePropertiesDialog(QWidget* parent = nullptr);
+
+    void componentComplete() override;
 
 private slots:
     void bboxClicked(QAbstractButton* button);
@@ -56,7 +58,6 @@ private:
 
     void apply();
     mu::engraving::Fraction len() const;
-    bool isIrregular() const;
     int repeatCount() const;
     bool visible(int staffIdx);
     bool stemless(int staffIdx);

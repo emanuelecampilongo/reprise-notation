@@ -31,11 +31,12 @@
 #include "engravingitem.h"
 
 namespace mu::engraving {
+class Box;
 class LayoutBreak;
 class Measure;
 class Score;
 class System;
-class SystemLock;
+class RangeLock;
 
 //---------------------------------------------------------
 //   Repeat
@@ -79,10 +80,22 @@ public:
 
     ~MeasureBase();
 
-    System* system() const { return toSystem(explicitParent()); }
+    //! The system this measure is currently laid out on; null if not placed.
+    System* system() const { return m_system; }
+    void setSystem(System* s) { m_system = s; }
+    EngravingItem* layoutParent() const override;
+
+    //! A measure or frame is owned by its score, or by the frame it is nested in.
+    //! A system merely places it; see setSystem(). These overloads hide
+    //! EngravingItem::setOwnershipParent, so that no other parent can be set by accident.
+    void setOwnershipParent(Score* score);
+    void setOwnershipParent(Box* box);
+
     System* prevNonVBoxSystem() const;
     System* nextNonVBoxSystem() const;
-    void setParent(System* s) { EngravingItem::setParent((EngravingObject*)(s)); }
+    Page* page() const;
+    Page* prevPage() const;
+    Page* nextPage() const;
 
     virtual void scanElements(std::function<void(EngravingItem*)> func) override;
 
@@ -119,6 +132,9 @@ public:
 
     virtual void moveTicks(const Fraction& diff) { setTick(tick() + diff); }
 
+    bool acceptDrop(EditData&) const override;
+    EngravingItem* drop(Transaction& tx, EditData&) override;
+
     void add(EngravingItem*) override;
     void remove(EngravingItem*) override;
 
@@ -134,29 +150,8 @@ public:
 
     double pause() const;
 
-    PropertyValue getProperty(Pid) const override;
-    bool setProperty(Pid, const PropertyValue&) override;
-    PropertyValue propertyDefault(Pid) const override;
-
     void clearElements();
     ElementList takeElements();
-
-    int no() const { return m_no; }
-    void setNo(int n) { m_no = n; }
-    int noOffset() const { return m_noOffset; }
-    void setNoOffset(int n) { m_noOffset = n; }
-
-    bool repeatEnd() const { return flag(ElementFlag::REPEAT_END); }
-    void setRepeatEnd(bool v) { setFlag(ElementFlag::REPEAT_END, v); }
-
-    bool repeatStart() const { return flag(ElementFlag::REPEAT_START); }
-    void setRepeatStart(bool v) { setFlag(ElementFlag::REPEAT_START, v); }
-
-    bool repeatJump() const { return flag(ElementFlag::REPEAT_JUMP); }
-    void setRepeatJump(bool v) { setFlag(ElementFlag::REPEAT_JUMP, v); }
-
-    bool irregular() const { return flag(ElementFlag::IRREGULAR); }
-    void setIrregular(bool v) { setFlag(ElementFlag::IRREGULAR, v); }
 
     bool lineBreak() const { return flag(ElementFlag::LINE_BREAK); }
     void setLineBreak(bool v) { setFlag(ElementFlag::LINE_BREAK, v); }
@@ -170,18 +165,6 @@ public:
     bool noBreak() const { return flag(ElementFlag::NO_BREAK); }
     void setNoBreak(bool v) { setFlag(ElementFlag::NO_BREAK, v); }
 
-    bool hasCourtesyKeySig() const { return flag(ElementFlag::COURTESY_KEYSIG); }
-    void setHasCourtesyKeySig(bool v) { setFlag(ElementFlag::COURTESY_KEYSIG, v); }
-
-    bool hasCourtesyTimeSig() const { return flag(ElementFlag::COURTESY_TIMESIG); }
-    void setHasCourtesyTimeSig(bool v) const { setFlag(ElementFlag::COURTESY_TIMESIG, v); }
-
-    bool hasCourtesyClef() const { return flag(ElementFlag::COURTESY_CLEF); }
-    void setHasCourtesyClef(bool v) const { setFlag(ElementFlag::COURTESY_CLEF, v); }
-
-    bool endOfMeasureChange() const { return flag(ElementFlag::END_OF_MEASURE_CHANGE); }
-    void setEndOfMeasureChange(bool val) const { setFlag(ElementFlag::END_OF_MEASURE_CHANGE, val); }
-
     virtual void computeMinWidth() { }
 
     int index() const;
@@ -193,12 +176,16 @@ public:
     bool isAfter(const MeasureBase* other) const { return !isBeforeOrEqual(other); }
     bool isAfterOrEqual(const MeasureBase* other) const { return !isBefore(other); }
 
-    const SystemLock* systemLock() const;
+    const RangeLock* systemLock() const;
     bool isStartOfSystemLock() const;
     bool isEndOfSystemLock() const;
 
+    const RangeLock* pageLock() const;
+    bool isStartOfPageLock() const;
+    bool isEndOfPageLock() const;
+
 protected:
-    MeasureBase(const ElementType& type, System* system = 0);
+    MeasureBase(const ElementType& type, Score* parent);
     MeasureBase(const MeasureBase&);
 
     Fraction m_len  { Fraction(0, 1) };    // actual length of measure
@@ -209,9 +196,9 @@ private:
     MeasureBase* m_next = nullptr;
     MeasureBase* m_prev = nullptr;
 
+    System* m_system = nullptr;   // current layout placement; not owned, not copied
+
     Fraction m_tick = Fraction(0, 1);
-    int m_no = 0;                         // Measure number, counting from zero
-    int m_noOffset = 0;                   // Offset to measure number
 };
 
 //---------------------------------------------------------
@@ -238,6 +225,7 @@ public:
     void updateTickIndex();
 
     Measure* measureByTick(int tick) const;
+    MeasureBase* firstMeasureBaseAtTick(int tick) const;
     std::vector<MeasureBase*> measureBasesAtTick(int tick) const;
 
 private:

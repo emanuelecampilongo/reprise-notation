@@ -220,9 +220,9 @@ bool PaletteCell::read(XmlReader& e, bool pasteMode)
         } else if (s == "visible") {
             visible = e.readBool();
         } else if (s == "Tremolo") {
-            compat::TremoloCompat tc;
-            tc.parent = gpaletteScore->dummy()->chord();
-            rw::RWRegister::reader(gpaletteScore->mscVersion())->readTremoloCompat(&tc, e);
+            Score* paletteScore = paletteScoreProvider()->paletteScore();
+            compat::TremoloCompat tc { paletteScore->dummy() };
+            rw::RWRegister::reader(paletteScore->mscVersion())->readTremoloCompat(&tc, e);
             if (tc.single) {
                 element.reset(tc.single);
             } else if (tc.two) {
@@ -235,11 +235,11 @@ bool PaletteCell::read(XmlReader& e, bool pasteMode)
                 element->styleChanged();
             }
         } else {
-            element.reset(Factory::createItemByName(s, gpaletteScore->dummy()));
+            element.reset(Factory::createItemByName(s, paletteScoreProvider()->paletteScore()->dummy()));
             if (!element) {
                 e.unknown();
             } else {
-                rw::RWRegister::reader(gpaletteScore->mscVersion())->readItem(element.get(), e);
+                rw::RWRegister::reader(paletteScoreProvider()->paletteScore()->mscVersion())->readItem(element.get(), e);
             }
         }
     }
@@ -247,18 +247,8 @@ bool PaletteCell::read(XmlReader& e, bool pasteMode)
     setElementTranslated(translateElement);
 
     if (element) {
-        PaletteCompat::migrateOldPaletteCellIfNeeded(this, gpaletteScore);
+        PaletteCompat::migrateOldPaletteCellIfNeeded(this, paletteScoreProvider()->paletteScore());
         element->styleChanged();
-
-        if (element->isActionIcon()) {
-            ActionIcon* icon = toActionIcon(element.get());
-            const muse::ui::UiAction& action = actionsRegister()->action(icon->actionCode());
-            if (action.isValid()) {
-                icon->setAction(icon->actionCode(), static_cast<char16_t>(action.iconCode));
-            } else {
-                add = false;
-            }
-        }
     }
 
     return add && element;
@@ -309,9 +299,9 @@ void PaletteCell::write(XmlWriter& xml, bool pasteMode) const
     }
 
     if (untranslatedElement) {
-        rw::RWRegister::writer(untranslatedElement->iocContext())->writeItem(untranslatedElement.get(), xml);
+        rw::RWRegister::writer()->writeItem(untranslatedElement.get(), xml);
     } else {
-        rw::RWRegister::writer(element->iocContext())->writeItem(element.get(), xml);
+        rw::RWRegister::writer()->writeItem(element.get(), xml);
     }
     xml.endElement();
 }
@@ -325,7 +315,10 @@ PaletteCellPtr PaletteCell::fromElementMimeData(const QByteArray& data, const mu
 {
     PointF dragOffset;
     Fraction duration(1, 4);
-    ElementPtr element(EngravingItem::readMimeData(gpaletteScore, ByteArray::fromQByteArrayNoCopy(data), &dragOffset, &duration));
+    muse::ContextInject<engraving::IPaletteScoreProvider> paletteScoreProvider = { iocCtx };
+    ElementPtr element(EngravingItem::readMimeData(paletteScoreProvider()->paletteScore(),
+                                                   muse::ByteArray::fromQByteArrayNoCopy(data),
+                                                   &dragOffset, &duration));
 
     if (!element) {
         return nullptr;
@@ -333,15 +326,6 @@ PaletteCellPtr PaletteCell::fromElementMimeData(const QByteArray& data, const mu
 
     if (!element->isSymbol()) { // not sure this check is necessary, it was so in the old palette
         element->setTrack(0);
-    }
-
-    if (element->isActionIcon()) {
-        muse::Inject<muse::ui::IUiActionsRegister> aregister = { iocCtx };
-        ActionIcon* icon = toActionIcon(element.get());
-        const muse::ui::UiAction& action = aregister()->action(icon->actionCode());
-        if (action.isValid()) {
-            icon->setAction(icon->actionCode(), static_cast<char16_t>(action.iconCode));
-        }
     }
 
     const String name = (element->isFretDiagram()) ? toFretDiagram(element.get())->harmonyPlainText() : element->translatedTypeUserName();

@@ -1,0 +1,18 @@
+{
+    "uri": "extension://reprise/product",
+    "type": "form",
+    "title": "Reprise Notation Plugin",
+    "description": "Preferenze RepriseNotation e contributi opzionali",
+    "category": "Reprise Notation Plugin",
+    "apiversion": 2,
+    "ui_context": "Any",
+    "modal": true,
+    "actions": [
+        {
+            "code": "about",
+            "title": "Informazioni",
+            "show_on_appmenu": true,
+            "path": "About.qml"
+        }
+    ]
+}

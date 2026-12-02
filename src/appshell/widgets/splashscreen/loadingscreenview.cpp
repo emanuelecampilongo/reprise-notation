@@ -26,9 +26,10 @@
 #include <QPainter>
 #include <QScreen>
 #include <QSvgRenderer>
+#include <QFontDatabase>
 
 #include "translation.h"
-#include "muse_framework_config.h"
+#include "reprise_product_version.h"
 
 using namespace mu::appshell;
 
@@ -40,7 +41,7 @@ static const QColor versionNumberColor("#685B50");
 static constexpr QRectF versionNumberRect(545, 327, 206, 28);
 
 LoadingScreenView::LoadingScreenView(QWidget* parent)
-    : QWidget(parent), muse::Contextable(muse::iocCtxForQWidget(this)),
+    : QWidget(parent),
     m_backgroundRenderer(new QSvgRenderer(imagePath, this))
 {
     setAttribute(Qt::WA_TranslucentBackground);
@@ -65,12 +66,10 @@ void LoadingScreenView::draw(QPainter* painter)
     // Draw background
     m_backgroundRenderer->render(painter);
 
-    // Draw Reprise's public version independently from the inherited MuseScore
-    // engine version, which remains necessary for binary compatibility.
-    QFont font(QString::fromStdString(uiConfiguration()->fontFamily()));
+    QFont font = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
     font.setPixelSize(14);
     painter->setFont(font);
     painter->setPen(versionNumberColor);
     painter->drawText(versionNumberRect, Qt::AlignRight | Qt::AlignVCenter,
-                      muse::qtrc("appshell", "Version %1").arg(QStringLiteral(REPRISE_APP_VERSION)));
+                      muse::qtrc("appshell", "Version %1").arg(QStringLiteral(REPRISE_PRODUCT_VERSION)));
 }

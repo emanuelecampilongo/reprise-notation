@@ -36,7 +36,7 @@ static const ElementStyle expressionStyle {
     { Sid::snapToDynamics, Pid::SNAP_TO_DYNAMICS },
 };
 
-Expression::Expression(Segment* parent)
+Expression::Expression(DummyParentOr<Segment> parent)
     : TextBase(ElementType::EXPRESSION, parent, TextStyleType::EXPRESSION, ElementFlag::MOVABLE | ElementFlag::ON_STAFF)
 {
     initElementStyle(&expressionStyle);
@@ -97,23 +97,23 @@ bool Expression::acceptDrop(EditData& ed) const
     return ed.dropElement->isDynamic() || TextBase::acceptDrop(ed);
 }
 
-EngravingItem* Expression::drop(EditData& ed)
+EngravingItem* Expression::drop(Transaction& tx, EditData& ed)
 {
     EngravingItem* item = ed.dropElement;
     if (item->isDynamic()) {
         Dynamic* snappedDyn = snappedDynamic();
         if (snappedDyn) {
-            return snappedDyn->drop(ed);
+            return snappedDyn->drop(tx, ed);
         }
 
         item->setTrack(track());
-        item->setParent(segment());
+        item->setOwnershipParent(segment());
         score()->undoAddElement(item);
         item->undoChangeProperty(Pid::PLACEMENT, placement(), PropertyFlags::UNSTYLED);
         return item;
     }
 
-    return TextBase::drop(ed);
+    return TextBase::drop(tx, ed);
 }
 
 PropertyValue Expression::getProperty(Pid propertyId) const
@@ -155,10 +155,9 @@ void Expression::mapPropertiesFromOldExpressions(StaffText* staffText)
         setPlacement(staffText->placement());
         setPropertyFlags(Pid::PLACEMENT, PropertyFlags::UNSTYLED);
     }
-    if (staffText->offset() != propertyDefault(Pid::OFFSET).value<PointF>()) {
+    if (!staffText->offset().isNull()) {
         setOffset(staffText->offset());
         setSnapToDynamics(false);
-        setPropertyFlags(Pid::OFFSET, PropertyFlags::UNSTYLED);
         setPropertyFlags(Pid::SNAP_TO_DYNAMICS, PropertyFlags::UNSTYLED);
     }
     if (staffText->frameType() != FrameType::NO_FRAME) {
@@ -182,7 +181,7 @@ void Expression::reset()
     undoResetProperty(Pid::CENTER_BETWEEN_STAVES);
     TextBase::reset();
     Dynamic* snappedDyn = snappedDynamic();
-    if (snappedDyn && snappedDyn->getProperty(Pid::OFFSET) != snappedDyn->propertyDefault(Pid::OFFSET)) {
+    if (snappedDyn && !snappedDyn->offset().isNull()) {
         snappedDyn->reset();
     }
 }

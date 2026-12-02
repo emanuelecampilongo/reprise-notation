@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-CLA-applies
  *
- * MuseScore
+ * MuseScore Studio
  * Music Composition & Notation
  *
  * Copyright (C) 2025 MuseScore Limited and others
@@ -19,6 +19,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #pragma once
 
 #include <QAbstractListModel>
@@ -27,8 +28,10 @@
 
 #include "async/asyncable.h"
 
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 #include "modularity/ioc.h"
+
+#include "types/propertyvalue.h"
 
 namespace mu::engraving {
 class EngravingStyleModel : public QAbstractListModel, public muse::async::Asyncable, public muse::Contextable
@@ -36,7 +39,7 @@ class EngravingStyleModel : public QAbstractListModel, public muse::async::Async
     Q_OBJECT
     QML_ELEMENT;
 
-    muse::ContextInject<context::IGlobalContext> context = { this };
+    muse::ContextInject<project::IProjectSession> context = { this };
 
 public:
     explicit EngravingStyleModel(QObject* parent = nullptr);

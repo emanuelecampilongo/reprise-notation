@@ -85,10 +85,9 @@ class OttavaSegment final : public TextLineBaseSegment
     DECLARE_CLASSOF(ElementType::OTTAVA_SEGMENT)
 
     void undoChangeProperty(Pid id, const PropertyValue&, PropertyFlags ps) override;
-    Sid getPropertyStyle(Pid) const override;
 
 public:
-    OttavaSegment(Ottava* sp, System* parent);
+    OttavaSegment(Ottava* sp);
 
     OttavaSegment* clone() const override { return new OttavaSegment(*this); }
     Ottava* ottava() const { return (Ottava*)spanner(); }
@@ -112,10 +111,13 @@ class Ottava final : public TextLineBase
     DECLARE_CLASSOF(ElementType::OTTAVA)
 
 public:
-    Ottava(EngravingItem* parent);
+    Ottava(DummyParent* parent);
     Ottava(const Ottava&);
 
     Ottava* clone() const override { return new Ottava(*this); }
+    void setOwnershipParent(EngravingObject*) = delete;
+
+    Anchor anchor() const override { return Anchor::SEGMENT; }
 
     void setOttavaType(OttavaType val);
     OttavaType ottavaType() const { return m_ottavaType; }
@@ -128,7 +130,7 @@ public:
 
     void setPlacement(PlacementV);
 
-    LineSegment* createLineSegment(System* parent) override;
+    LineSegment* createLineSegment() override;
     int pitchShift() const;
 
     PropertyValue getProperty(Pid propertyId) const override;
@@ -142,6 +144,7 @@ public:
     bool allowTimeAnchor() const override { return false; }
 
 protected:
+    Sid defaultPosSid() const override;
     void doComputeEndElement() override;
 
 private:

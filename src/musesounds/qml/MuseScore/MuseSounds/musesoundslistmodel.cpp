@@ -83,9 +83,9 @@ void MuseSoundsListModel::load()
 
     m_filteredCatalogs.clear();
 
-    setSoundsCatalogs(repository()->soundsCatalogueList());
-    repository()->soundsCatalogueListChanged().onNotify(this, [this](){
-        setSoundsCatalogs(repository()->soundsCatalogueList());
+    setSoundsCatalogs(repository()->soundsCatalogs());
+    repository()->soundsCatalogsChanged().onNotify(this, [this](){
+        setSoundsCatalogs(repository()->soundsCatalogs());
     });
 }
 
@@ -113,12 +113,12 @@ QVariant MuseSoundsListModel::data(const QModelIndex& index, int role) const
         return QVariant();
     }
 
-    const SoundCatalogueInfo& soundCategoryInfo = m_filteredCatalogs.at(index.row());
+    const SoundCatalogInfo& soundCategoryInfo = m_filteredCatalogs.at(index.row());
 
     switch (role) {
-    case rCatalogueTitle:
+    case rCatalogTitle:
         return soundCategoryInfo.title.toQString();
-    case rCatalogueSoundLibraries:
+    case rCatalogSoundLibraries:
         return soundInfoListToVariantList(soundCategoryInfo.soundLibraries);
     }
 
@@ -133,8 +133,8 @@ int MuseSoundsListModel::rowCount(const QModelIndex&) const
 QHash<int, QByteArray> MuseSoundsListModel::roleNames() const
 {
     return {
-        { rCatalogueTitle, "catalogueTitle" },
-        { rCatalogueSoundLibraries, "catalogueSoundsLibraries" }
+        { rCatalogTitle, "catalogTitle" },
+        { rCatalogSoundLibraries, "catalogSoundsLibraries" }
     };
 }
 
@@ -148,7 +148,7 @@ bool MuseSoundsListModel::noResultsFound() const
     return !m_searchText.isEmpty() && m_filteredCatalogs.empty();
 }
 
-void MuseSoundsListModel::setSoundsCatalogs(const SoundCatalogueInfoList& soundsCatalogs)
+void MuseSoundsListModel::setSoundsCatalogs(const SoundCatalogInfoList& soundsCatalogs)
 {
     m_soundsCatalogs = soundsCatalogs;
     applyFilter();
@@ -158,14 +158,14 @@ void MuseSoundsListModel::applyFilter(bool narrowing)
 {
     TRACEFUNC;
 
-    SoundCatalogueInfoList newFiltered;
+    SoundCatalogInfoList newFiltered;
     if (m_searchText.isEmpty()) {
         newFiltered = m_soundsCatalogs;
     } else {
         // Narrowing: scan only the already-filtered (smaller) set
-        const SoundCatalogueInfoList& source = narrowing ? m_filteredCatalogs : m_soundsCatalogs;
+        const SoundCatalogInfoList& source = narrowing ? m_filteredCatalogs : m_soundsCatalogs;
         std::unordered_set<QString> matchedCodes;
-        for (const SoundCatalogueInfo& catalogue : source) {
+        for (const SoundCatalogInfo& catalogue : source) {
             SoundLibraryInfoList libs = filteredLibraries(catalogue.soundLibraries, m_searchText, matchedCodes);
             if (!libs.empty()) {
                 newFiltered.push_back({ catalogue.title, std::move(libs) });

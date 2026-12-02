@@ -19,6 +19,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "abstractaudiowriter.h"
 
 #include <QCoreApplication>
@@ -27,8 +28,9 @@
 #include <QThread>
 
 #include "global/containers.h"
-
 #include "log.h"
+
+#include "notation/inotation.h"
 
 using namespace muse;
 using namespace muse::audio;
@@ -79,6 +81,7 @@ Ret AbstractAudioWriter::writeList(const INotationPtrList&, io::IODevice&, const
 
 void AbstractAudioWriter::abort()
 {
+    muse::ContextInject<muse::audio::IPlayback> playback = { m_iocContext };
     playback()->abortSavingAllSoundTracks();
     m_writeRet = make_ret(Ret::Code::Cancel);
     m_isCompleted = true;
@@ -90,21 +93,24 @@ muse::Progress* AbstractAudioWriter::progress()
 }
 
 Ret AbstractAudioWriter::doWriteAndWait(INotationPtr notation,
-                                        io::IODevice& destinationDevice,
+                                        io::IODevice& dstDevice,
                                         const SoundTrackFormat& format,
                                         const Options& options)
 {
-    //!Note Temporary workaround, since QIODevice is the alias for QIODevice, which falls with SIGSEGV
-    //!     on any call from background thread. Once we have our own implementation of QIODevice
-    //!     we can pass QIODevice directly into IPlayback::IAudioOutput::saveSoundTrack
+    //! NOTE Temporary fix for the context injection
+    m_iocContext = notation->iocContext();
 
-    QString path = QString::fromStdString(destinationDevice.meta("file_path"));
-    IF_ASSERT_FAILED(!path.isEmpty()) {
-        return make_ret(Ret::Code::InternalError);
-    }
+    muse::ContextInject<playback::IPlaybackController> playbackController = { m_iocContext };
 
     //! NOTE Waiting for the audio system to start if it is not already running
     while (!startAudioController()->isAudioStarted()) {
+        application()->processEvents();
+        QThread::yieldCurrentThread();
+    }
+
+    //! NOTE Playback (tracks and duration) loads asynchronously; rendering before it is
+    //! ready yields 0 tracks and 0 duration ("No audio to export"). Wait for it first.
+    while (!playbackController()->isPlaybackInited()) {
         application()->processEvents();
         QThread::yieldCurrentThread();
     }
@@ -119,15 +125,15 @@ Ret AbstractAudioWriter::doWriteAndWait(INotationPtr notation,
 
     double leadingSilenceSec = muse::value(options, OptionKey::LEADING_SILENCE_SEC, Val(0.0)).toDouble();
     actualFormat.leadingSilenceDuration = std::isfinite(leadingSilenceSec)
-                                          ? static_cast<msecs_t>(leadingSilenceSec * 1000000.0) : 0;
+                                          ? static_cast<msecs_t>(leadingSilenceSec) : msecs_t(0);
 
     double trailingSilenceSec = muse::value(options, OptionKey::TRAILING_SILENCE_SEC, Val(0.0)).toDouble();
     actualFormat.trailingSilenceDuration = std::isfinite(trailingSilenceSec)
-                                           ? static_cast<msecs_t>(trailingSilenceSec * 1000000.0) : 0;
+                                           ? static_cast<msecs_t>(trailingSilenceSec) : msecs_t(0);
 
-    doWrite(path, actualFormat);
+    doWrite(dstDevice, actualFormat);
 
-    bool waitForCompletion = muse::value(options, OptionKey::WAIT_FOR_COMPLETION, Val(true)).toBool();
+    const bool waitForCompletion = muse::value(options, OptionKey::WAIT_FOR_COMPLETION, Val(true)).toBool();
     if (waitForCompletion) {
         while (!m_isCompleted) {
             application()->processEvents();
@@ -138,13 +144,19 @@ Ret AbstractAudioWriter::doWriteAndWait(INotationPtr notation,
     return m_writeRet;
 }
 
-void AbstractAudioWriter::doWrite(const QString& path, const SoundTrackFormat& format)
+void AbstractAudioWriter::doWrite(io::IODevice& dstDevice, const SoundTrackFormat& format)
 {
+    muse::ContextInject<muse::audio::IPlayback> playbackInj = { m_iocContext };
+
     const std::string processingOnlineSoundsMsg = trc("iex_audio", "Processing online sounds…");
 
-    auto restoreState = [this]() {
+    muse::ContextInject<project::IProjectSession> projectSession = { m_iocContext };
+    m_notationForRestore = projectSession()->currentNotation();
+
+    auto restorePlaybackState = [this]() {
+        muse::ContextInject<playback::IPlaybackController> playbackController = { m_iocContext };
         playbackController()->setIsExportingAudio(false);
-        playbackController()->setNotation(globalContext()->currentNotation());
+        playbackController()->setNotation(m_notationForRestore);
     };
 
     auto sendProgress = [this, processingOnlineSoundsMsg](int64_t current, int64_t total, SaveSoundTrackStage stage) {
@@ -159,41 +171,33 @@ void AbstractAudioWriter::doWrite(const QString& path, const SoundTrackFormat& f
         }
     };
 
-    playback()->sequenceIdList()
-    .onResolve(this, [this, path, format, sendProgress, restoreState](const TrackSequenceIdList& sequenceIdList) {
-        m_progress.start();
+    m_progress.start();
 
-        for (const TrackSequenceId sequenceId : sequenceIdList) {
-            playback()->saveSoundTrackProgressChanged(sequenceId)
-            .onReceive(this, [sendProgress](int64_t current, int64_t total, SaveSoundTrackStage stage) {
-                sendProgress(current, total, stage);
-            });
+    auto playback = playbackInj();
 
-            playback()->saveSoundTrack(sequenceId, muse::io::path_t(path), std::move(format))
-            .onResolve(this, [this, path, sequenceId, restoreState](const bool /*result*/) {
-                LOGI() << "Successfully saved sound track by path: " << path;
-                m_writeRet = muse::make_ok();
-                m_isCompleted = true;
-                m_progress.finish(muse::make_ok());
-                playback()->saveSoundTrackProgressChanged(sequenceId).disconnect(this);
+    playback->saveSoundTrackProgressChanged()
+    .onReceive(this, [sendProgress](int64_t current, int64_t total, SaveSoundTrackStage stage) {
+        sendProgress(current, total, stage);
+    });
 
-                restoreState();
-            })
-            .onReject(this, [this, sequenceId, restoreState](int errorCode, const std::string& msg) {
-                m_writeRet = Ret(errorCode, msg);
-                m_isCompleted = true;
-                m_progress.finish(make_ret(errorCode, msg));
-                playback()->saveSoundTrackProgressChanged(sequenceId).disconnect(this);
+    playback->saveSoundTrack(std::move(format), dstDevice)
+    .onResolve(this, [this, playback, restorePlaybackState](const bool /*result*/) {
+        LOGI() << "Successfully saved sound track";
 
-                restoreState();
-            });
-        }
-    })
-    .onReject(this, [this, restoreState](int errorCode, const std::string& msg) {
-        LOGE() << "errorCode: " << errorCode << ", " << msg;
+        restorePlaybackState();
+
+        m_writeRet = muse::make_ok();
         m_isCompleted = true;
+        m_progress.finish(muse::make_ok());
+        playback->saveSoundTrackProgressChanged().disconnect(this);
+    })
+    .onReject(this, [this, playback, restorePlaybackState](int errorCode, const std::string& msg) {
+        restorePlaybackState();
 
-        restoreState();
+        m_writeRet = Ret(errorCode, msg);
+        m_isCompleted = true;
+        m_progress.finish(make_ret(errorCode, msg));
+        playback->saveSoundTrackProgressChanged().disconnect(this);
     });
 }
 

@@ -21,12 +21,17 @@
  */
 #pragma once
 
+#include "ui/view/widgetdialog.h"
+
 #include "ui_selectdialog.h"
 
 #include "modularity/ioc.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
+
+#include "notation/notationtypes.h"
 
 namespace mu::engraving {
+class EngravingItem;
 class System;
 }
 
@@ -35,14 +40,16 @@ namespace mu::notation {
 //   SelectDialog
 //---------------------------------------------------------
 
-class SelectDialog : public QDialog, Ui::SelectDialog, public muse::Contextable
+class SelectDialog : public muse::ui::WidgetDialog, private Ui::SelectDialog
 {
     Q_OBJECT
 
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
 
 public:
     SelectDialog(QWidget* parent = nullptr);
+
+    void componentComplete() override;
 
     bool doReplace() const;
     bool doAdd() const;
@@ -64,8 +71,8 @@ private:
     void apply() const;
     FilterElementsOptions elementOptions() const;
 
-    mu::engraving::System* elementSystem(const EngravingItem* element) const;
+    engraving::System* elementSystem(const engraving::EngravingItem* element) const;
 
-    const EngravingItem* m_element = nullptr;
+    const engraving::EngravingItem* m_element = nullptr;
 };
 }

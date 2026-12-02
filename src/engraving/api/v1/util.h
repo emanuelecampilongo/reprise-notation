@@ -23,7 +23,21 @@
 #pragma once
 
 #include <QDir>
+
+#include "muse_framework_config.h"
+
+#ifdef QT_QPROCESS_SUPPORTED
 #include <QProcess>
+#endif
+
+#include "global/modularity/ioc.h"
+#include "global/iglobalconfiguration.h"
+#include "extensions/iextensionsconfiguration.h"
+#include "project/iprojectconfiguration.h"
+#include "notation/inotationconfiguration.h"
+#include "audio/main/iaudioconfiguration.h"
+#include "engraving/infrastructure/mscio.h"
+#include "project/iprojectsession.h"
 
 namespace mu::engraving::apiv1 {
 //---------------------------------------------------------
@@ -50,18 +64,25 @@ namespace mu::engraving::apiv1 {
 ///   \endcode
 //---------------------------------------------------------
 
-class FileIO : public QObject
+class FileIO : public QObject, public muse::Contextable
 {
     Q_OBJECT
 
-public:
     /// Path to the file which is operated on
-    Q_PROPERTY(QString source
-               READ source
-               WRITE setSource
-               )
+    Q_PROPERTY(QString source READ source WRITE setSource)
+
+    muse::GlobalInject<muse::IGlobalConfiguration> globalConfiguration;
+    muse::GlobalInject<muse::extensions::IExtensionsConfiguration> extensionsConfiguration;
+    muse::GlobalInject<mu::project::IProjectConfiguration> projectConfiguration;
+    muse::GlobalInject<mu::notation::INotationConfiguration> notationConfiguration;
+    muse::GlobalInject<muse::audio::IAudioConfiguration> audioConfiguration;
+    muse::ContextInject<mu::project::IProjectSession> projectSession = { this };
+
+public:
+
     /// \cond PLUGIN_API \private \endcond
     explicit FileIO(QObject* parent = 0);
+    explicit FileIO(const muse::modularity::ContextPtr& ctx, QObject* parent = 0);
 
     /// Reads file contents and returns a string.
     /// In case error occurs, error() signal is emitted
@@ -95,6 +116,29 @@ public:
     Q_INVOKABLE QString homePath() { QDir dir; return dir.homePath(); }
     /// muse::Returns a path suitable for a temporary file
     Q_INVOKABLE QString tempPath() { QDir dir; return dir.tempPath(); }
+    // Returns the user's MuseScore documents directory (default location for Scores, Plugins, SoundFonts, Styles, Templates)
+    Q_INVOKABLE QString userDataPath();
+    // Returns the user-configured Plugins directory (Preferences → Folders → Plugins)
+    Q_INVOKABLE QString pluginsUserPath();
+    // Returns the user-configured Scores directory (Preferences → Folders → Scores)
+    Q_INVOKABLE QString userProjectsPath();
+    // Returns the user-configured Templates directory (Preferences → Folders → Templates)
+    Q_INVOKABLE QString userTemplatesPath();
+    // Returns the user-configured Styles directory (Preferences → Folders → Styles)
+    Q_INVOKABLE QString userStylesPath();
+    // Returns the user-configured SoundFonts directories (Preferences → Folders → SoundFonts)
+    Q_INVOKABLE QStringList userSoundFontDirectories();
+    // Returns the plugin's folder's path
+    Q_INVOKABLE QString pluginDirectoryPath();
+    // Returns the project's path (ex: .../Desktop/project.mscz)
+    Q_INVOKABLE QString projectPath();
+    // Returns whether or not the project is stored as a folder (with a .mscx file)
+    Q_INVOKABLE bool isProjectDirectory();
+    // Returns the project's folder's path
+    Q_INVOKABLE QString projectDirectoryPath();
+    /// Returns true if the plugin is allowed to write to the path
+    Q_INVOKABLE bool isPathWriteable(const QString& path);
+
     /// muse::Returns the file's last modification time
     Q_INVOKABLE int modifiedTime();
 
@@ -115,6 +159,7 @@ private:
     QString m_source;
 };
 
+#ifdef QT_QPROCESS_SUPPORTED
 //---------------------------------------------------------
 //   MsProcess
 //   @@ QProcess
@@ -147,4 +192,5 @@ public slots:
     /// --
     Q_INVOKABLE QByteArray readAllStandardOutput() { return QProcess::readAllStandardOutput(); }
 };
+#endif // QT_QPROCESS_SUPPORTED
 }

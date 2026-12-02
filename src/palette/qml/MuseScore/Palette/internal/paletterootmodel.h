@@ -26,12 +26,11 @@
 #include <QQmlParserStatus>
 #include <qqmlintegration.h>
 
-#include "actions/actionable.h"
 #include "async/asyncable.h"
 
 #include "modularity/ioc.h"
 #include "internal/paletteprovider.h"
-#include "actions/iactionsdispatcher.h"
+#include "internal/ipalettecommandscontroller.h"
 
 namespace mu::palette {
 // TODO: Refactor entire palette module so that these are not necessary anymore
@@ -77,8 +76,7 @@ struct FilterPaletteTreeModelForeign {
     QML_UNCREATABLE("Must be created in C++ only")
 };
 
-class PaletteRootModel : public QObject, public QQmlParserStatus, public muse::actions::Actionable, public muse::async::Asyncable,
-    public muse::Contextable
+class PaletteRootModel : public QObject, public QQmlParserStatus, public muse::async::Asyncable, public muse::Contextable
 {
     Q_OBJECT
     Q_INTERFACES(QQmlParserStatus)
@@ -86,7 +84,7 @@ class PaletteRootModel : public QObject, public QQmlParserStatus, public muse::a
     Q_PROPERTY(mu::palette::PaletteProvider * paletteProvider READ paletteProvider_property CONSTANT)
 
     muse::ContextInject<IPaletteProvider> paletteProvider = { this };
-    muse::ContextInject<muse::actions::IActionsDispatcher> dispatcher = { this };
+    muse::ContextInject<IPaletteCommandsController> commandsController = { this };
 
     QML_ELEMENT
 

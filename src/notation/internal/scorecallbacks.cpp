@@ -43,12 +43,12 @@ void ScoreCallbacks::drawBackground(muse::draw::Painter*, const muse::RectF&) co
     NOT_IMPLEMENTED;
 }
 
-qreal ScoreCallbacks::selectionProximity() const
+double ScoreCallbacks::selectionProximity() const
 {
     return m_selectionProximity;
 }
 
-void ScoreCallbacks::setSelectionProximity(qreal proximity)
+void ScoreCallbacks::setSelectionProximity(double proximity)
 {
     m_selectionProximity = proximity;
 }
@@ -60,15 +60,6 @@ void ScoreCallbacks::setDropTarget(mu::engraving::EngravingItem* dropTarget)
     }
 
     m_interaction->setDropTarget(dropTarget, false);
-}
-
-void ScoreCallbacks::setDropRectangle(const muse::RectF& rect)
-{
-    IF_ASSERT_FAILED(m_interaction) {
-        return;
-    }
-
-    m_interaction->setDropRect(rect);
 }
 
 void ScoreCallbacks::changeEditElement(mu::engraving::EngravingItem* newElement)

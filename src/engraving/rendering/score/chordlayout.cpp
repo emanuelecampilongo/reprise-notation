@@ -20,6 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include <cfloat>
+#include <map>
 
 #include "chordlayout.h"
 
@@ -35,15 +36,17 @@
 #include "dom/glissando.h"
 #include "dom/guitarbend.h"
 #include "dom/hook.h"
+#include "dom/jianpudurationline.h"
+#include "dom/jianpuoctavedot.h"
 #include "dom/ledgerline.h"
 #include "dom/lyrics.h"
 #include "dom/measure.h"
-#include "dom/navigate.h"
 #include "dom/note.h"
 #include "dom/ornament.h"
 #include "dom/page.h"
 #include "dom/parenthesis.h"
 #include "dom/part.h"
+#include "dom/pitchspelling.h"
 #include "dom/rest.h"
 #include "dom/score.h"
 #include "dom/segment.h"
@@ -56,8 +59,8 @@
 #include "dom/tremolosinglechord.h"
 #include "dom/tremolotwochord.h"
 #include "dom/utils.h"
-#include "editing/undo.h"
 #include "editing/editchord.h"
+#include "editing/navigation.h"
 
 #include "accidentalslayout.h"
 #include "arpeggiolayout.h"
@@ -77,7 +80,19 @@ using namespace muse;
 using namespace mu::engraving;
 using namespace mu::engraving::rendering::score;
 
-static constexpr double STAFFTYPE_TAB_DEFAULTDOTDIST_X = 0.75;
+static constexpr Spatium STAFFTYPE_TAB_DEFAULTDOTDIST_X = 0.75_sp;
+
+static double jianpuBeamOffset(const Chord* chord, PlacementV placement, const LayoutContext& ctx)
+{
+    const Beam* beam = chord->beam();
+    if (!beam || ctx.conf().styleV(Sid::jianpuDiminutionBeamPlacement).value<PlacementV>() != placement) {
+        return 0.0;
+    }
+
+    const int lines = BeamTremoloLayout::strokeCount(beam->ldata(), chord);
+    const double distance = ctx.conf().styleAbsolute(Sid::jianpuDiminutionBeamDistance);
+    return (distance * lines) * chord->magS();
+}
 
 void ChordLayout::layout(Chord* item, LayoutContext& ctx)
 {
@@ -105,7 +120,7 @@ void ChordLayout::layoutPitched(Chord* item, LayoutContext& ctx)
     }
 
     double mag_             = item->staff() ? item->staff()->staffMag(item) : 1.0;      // palette elements do not have a staff
-    double dotNoteDistance  = ctx.conf().styleMM(Sid::dotNoteDistance) * mag_;
+    double dotNoteDistance  = ctx.conf().styleAbsolute(Sid::dotNoteDistance) * mag_;
 
     double chordX           = (item->noteType() == NoteType::NORMAL) ? item->ldata()->pos().x() : 0.0;
 
@@ -129,8 +144,59 @@ void ChordLayout::layoutPitched(Chord* item, LayoutContext& ctx)
     // https://github.com/musescore/MuseScore/issues/8970
     std::vector<Accidental*> chordAccidentals;
 
-    for (Note* note : item->notes()) {
-        TLayout::layoutNote(note, note->mutldata());
+    const bool isJianpuStaff = item->onJianpuStaff();
+
+    std::vector<Note*> notes = item->notes();
+    if (isJianpuStaff) {
+        std::reverse(notes.begin(), notes.end()); // highest pitch on top
+    }
+
+    // Jianpu Y origin is at the center of the number.
+    // It always starts half a spatium above, aligned with the middle of the measure line.
+    double jianpuOffsetY = upnote ? -upnote->spatium() * .5 * mag_ : 0.0;
+
+    // Grace notes are placed above the main notehead, so start with an offset.
+    if (item->isGrace() && item->staff()) {
+        // Use the staff scale (mag_) rather than the grace-note scale (item->mag()) so the
+        // offset matches the normal note's box height, keeping the gap consistent.
+        jianpuOffsetY -= item->staff()->staffTypeForElement(item)->jianpuBoxH() * mag_;
+    }
+
+    const double itemMag = item->mag();
+    for (Note* note : notes) {
+        Note::LayoutData* ldata = note->mutldata();
+        TLayout::layoutNote(note, ldata);
+
+        if (isJianpuStaff) {
+            const std::vector<JianpuOctaveDot*>& dots = note->jianpuOctaveDots();
+            // Jianpu spacing rules for octave dots, beams, and notes:
+            // - Dot-to-note uses dot centerline to note boundary distance.
+            // - Beam-to-note uses beam centerline to note boundary distance.
+            // - Dot-to-dot and beam-to-dot/beam use centerline-to-centerline distance.
+            const double dotDistance = ctx.conf().styleAbsolute(Sid::jianpuOctaveDotDistance) * itemMag;
+
+            // Move the current note down if it is has octave dots above it
+            if (note != upnote && !dots.empty() && dots.back()->ldata()->above) {
+                jianpuOffsetY += dots.size() * dotDistance;
+            }
+
+            // Jianpu digits in same chord will be vertically stacked
+            ldata->moveY(jianpuOffsetY);
+
+            // Move the next note down if current note has octave dots in below
+            if (!dots.empty() && !dots.back()->ldata()->above) {
+                jianpuOffsetY += dots.size() * dotDistance;
+            }
+
+            // Add extra offset for beam if it is upnote
+            if (note == upnote) {
+                jianpuOffsetY += jianpuBeamOffset(item, PlacementV::BELOW, ctx);
+            }
+
+            jianpuOffsetY += ldata->bbox().height();
+            jianpuOffsetY += ctx.conf().styleAbsolute(Sid::jianpuNumberVerticalDistance) * itemMag;
+        }
+
         double x1 = note->pos().x() + chordX;
         double x2 = x1 + note->headWidth();
         lll      = std::max(lll, -x1);
@@ -150,7 +216,7 @@ void ChordLayout::layoutPitched(Chord* item, LayoutContext& ctx)
             double x = accidental->pos().x() + note->pos().x() + chordX;
             // distance from accidental to note already taken into account
             // but here perhaps we create more padding in *front* of accidental?
-            x -= ctx.conf().styleMM(Sid::accidentalDistance) * mag_;
+            x -= ctx.conf().styleAbsolute(Sid::accidentalDistance) * mag_;
             lll = std::max(lll, -x);
         }
 
@@ -204,7 +270,7 @@ void ChordLayout::layoutPitched(Chord* item, LayoutContext& ctx)
 
         if (!(aboveStart || belowEnd)) {
             ElementType elType = spanArp->type();
-            const PaddingTable& paddingTable = item->score()->paddingTable();
+            const PaddingTable& paddingTable = item->score()->paddingTables().horizontalPaddingTable();
             double arpeggioNoteDistance = paddingTable.at(elType).at(ElementType::NOTE) * mag_;
             double arpeggioLedgerDistance = paddingTable.at(elType).at(ElementType::LEDGER_LINE) * mag_;
             int firstLedgerBelow = item->staff()->lines(item->downNote()->tick()) * 2 - 1;
@@ -224,7 +290,7 @@ void ChordLayout::layoutPitched(Chord* item, LayoutContext& ctx)
 
             if (!chordAccidentals.empty()) {
                 double arpeggioAccidentalDistance = paddingTable.at(elType).at(ElementType::ACCIDENTAL) * mag_;
-                double accidentalDistance = ctx.conf().styleMM(Sid::accidentalDistance) * mag_;
+                double accidentalDistance = ctx.conf().styleAbsolute(Sid::accidentalDistance) * mag_;
                 gapSize = arpeggioAccidentalDistance - accidentalDistance;
                 gapSize -= ArpeggioLayout::insetDistance(spanArp, ctx, mag_, item, chordAccidentals);
             }
@@ -264,7 +330,7 @@ void ChordLayout::layoutPitched(Chord* item, LayoutContext& ctx)
 
     if (item->dots()) {
         double x = item->dotPosX() + dotNoteDistance
-                   + double(item->dots() - 1) * ctx.conf().styleMM(Sid::dotDotDistance) * mag_;
+                   + double(item->dots() - 1) * ctx.conf().styleAbsolute(Sid::dotDotDistance) * mag_;
         x += item->symWidth(SymId::augmentationDot);
         rrr = std::max(rrr, x);
     }
@@ -337,12 +403,6 @@ void ChordLayout::layoutPitched(Chord* item, LayoutContext& ctx)
     createParenGroups(item);
     ParenthesisLayout::layoutChordParentheses(item, ctx);
 
-    for (EngravingItem* e : item->el()) {
-        if (e->isChordBracket()) {
-            TLayout::layoutItem(e, ctx);
-        }
-    }
-
     fillShape(item, item->mutldata(), ctx.conf());
 }
 
@@ -350,9 +410,9 @@ void ChordLayout::layoutTablature(Chord* item, LayoutContext& ctx)
 {
     double _spatium          = item->spatium();
     double mag_ = item->staff() ? item->staff()->staffMag(item) : 1.0;    // palette elements do not have a staff
-    double dotNoteDistance = ctx.conf().styleMM(Sid::dotNoteDistance) * mag_;
-    double minNoteDistance = ctx.conf().styleMM(Sid::minNoteDistance) * mag_;
-    double minTieLength = ctx.conf().styleMM(Sid::minTieLength) * mag_;
+    double dotNoteDistance = ctx.conf().styleAbsolute(Sid::dotNoteDistance) * mag_;
+    double minNoteDistance = ctx.conf().styleAbsolute(Sid::minNoteDistance) * mag_;
+    double minTieLength = ctx.conf().styleAbsolute(Sid::minTieLength) * mag_;
 
     for (Chord* c : item->graceNotes()) {
         layoutTablature(c, ctx);
@@ -374,7 +434,7 @@ void ChordLayout::layoutTablature(Chord* item, LayoutContext& ctx)
     for (size_t i = 0; i < numOfNotes; ++i) {
         Note* note = item->notes().at(i);
         note->updateFrettingForTiesAndBends();
-        note->setDotRelativeLine(0);
+        ChordLayout::setDotRelativeLine(note, 0, ctx);
         TLayout::layoutNote(note, note->mutldata());
         // set headWidth to max fret text width
         double fretWidth = note->ldata()->bbox().width();
@@ -383,7 +443,7 @@ void ChordLayout::layoutTablature(Chord* item, LayoutContext& ctx)
         }
         // centre fret string on stem
         double x = stemX - fretWidth * 0.5;
-        double y = note->fixed() ? note->line() * lineDist / 2 : tab->physStringToYOffset(note->string()) * _spatium;
+        double y = note->fixed() ? note->line() * lineDist / 2 : tab->physStringToYOffset(note->string()).toAbsolute(_spatium);
         note->setPos(x, y);
         if (y < minY) {
             minY  = y;
@@ -405,7 +465,7 @@ void ChordLayout::layoutTablature(Chord* item, LayoutContext& ctx)
             bool shortStart = false;            // whether tie should clear start note or not
             Note* startNote = tie->startNote();
             Chord* startChord = startNote ? startNote->chord() : nullptr;
-            if (startChord && startChord->measure() == item->measure() && startChord == prevChordRest(item)) {
+            if (startChord && startChord->measure() == item->measure() && startChord == Navigation::prevChordRest(item)) {
                 double startNoteWidth = startNote->width();
                 // overlap into start chord?
                 // if in start chord, there are several notes or stem and tie in same direction
@@ -448,7 +508,6 @@ void ChordLayout::layoutTablature(Chord* item, LayoutContext& ctx)
         double llX         = stemX - (headWidth + extraLen) * 0.5;
         for (int i = 0; i < ledgerLines; i++) {
             LedgerLine* ldgLin = item->ledgerLines()[i];
-            ldgLin->setParent(item);
             ldgLin->setTrack(item->track());
             ldgLin->setVisible(item->visible());
             ldgLin->setLen(headWidth + extraLen);
@@ -475,7 +534,6 @@ void ChordLayout::layoutTablature(Chord* item, LayoutContext& ctx)
         // set stem position (stem length is set in Chord:layoutStem() )
         if (!item->stem()) {
             Stem* stem = Factory::createStem(item);
-            stem->setParent(item);
             stem->setGenerated(true);
             ctx.mutDom().addElement(stem);
         }
@@ -530,7 +588,7 @@ void ChordLayout::layoutTablature(Chord* item, LayoutContext& ctx)
         bool repeat = false;
         if (!item->noStem()) {
             // check duration of prev. CR segm
-            ChordRest* prevCR = prevChordRest(item);
+            ChordRest* prevCR = Navigation::prevChordRest(item);
             if (prevCR == 0) {
                 needTabDur = true;
             } else if (item->beamMode() != BeamMode::AUTO
@@ -554,7 +612,6 @@ void ChordLayout::layoutTablature(Chord* item, LayoutContext& ctx)
             } else {
                 item->tabDur()->setDuration(item->durationType().type(), item->dots(), tab);
             }
-            item->tabDur()->setParent(item);
             item->tabDur()->setRepeat(repeat);
 //                  _tabDur->setMag(mag());           // useless to set grace mag: graces have no dur. symbol
             TLayout::layoutTabDurationSymbol(item->tabDur(), item->tabDur()->mutldata());
@@ -612,7 +669,7 @@ void ChordLayout::layoutTablature(Chord* item, LayoutContext& ctx)
             }
             // if not, dots should start at a fixed distance right after the stem
             else {
-                x = STAFFTYPE_TAB_DEFAULTDOTDIST_X * _spatium;
+                x = STAFFTYPE_TAB_DEFAULTDOTDIST_X.toAbsolute(_spatium);
             }
             item->setDotPosX(x);
         }
@@ -732,15 +789,15 @@ void ChordLayout::layoutLvArticulation(Chord* item, LayoutContext& ctx)
 
             PointF result = note->pos() + item->pos();
             double center = SlurTieLayout::noteOpticalCenterForTie(note, ldata->up);
-            double visualInsetSp = 0.0;
+            Spatium visualInsetSp = 0.0_sp;
             if (note->headGroup() == NoteHeadGroup::HEAD_SLASH || note->shouldHideFret()) {
-                visualInsetSp = 0.2;
+                visualInsetSp = 0.2_sp;
             } else if (item->up() && ldata->up) {
-                visualInsetSp = 0.7;
+                visualInsetSp = 0.7_sp;
             } else {
-                visualInsetSp = 0.1;
+                visualInsetSp = 0.1_sp;
             }
-            double visualInset = visualInsetSp * sp;
+            double visualInset = visualInsetSp.toAbsolute(sp);
 
             result.rx() += center + visualInset - ldata->bbox().left();
             result.ry() += (noteHeight / 2 + 0.2 * sp) * upDir;
@@ -792,11 +849,11 @@ void ChordLayout::layoutArticulations(Chord* item, LayoutContext& ctx)
     double mag            = (staffType->isSmall() ? ctx.conf().styleD(Sid::smallStaffMag) : 1.0) * staffType->userMag();
     double _spatium       = ctx.conf().spatium() * mag;
     double _lineDist       = _spatium * staffType->lineDistance().val() / 2;
-    const double minDist = ctx.conf().styleMM(Sid::articulationMinDistance) * mag;
+    const double minDist = ctx.conf().styleAbsolute(Sid::articulationMinDistance) * mag;
     const ArticulationStemSideAlign articulationHAlign = ctx.conf().styleV(Sid::articulationStemHAlign).value<ArticulationStemSideAlign>();
     const bool keepArticsTogether = ctx.conf().styleB(Sid::articulationKeepTogether);
-    const double stemSideDistance = ctx.conf().styleMM(Sid::propertyDistanceStem) * mag;
-    const double headSideDistance = ctx.conf().styleMM(Sid::propertyDistanceHead) * mag;
+    const double stemSideDistance = ctx.conf().styleAbsolute(Sid::propertyDistanceStem) * mag;
+    const double headSideDistance = ctx.conf().styleAbsolute(Sid::propertyDistanceHead) * mag;
     const double tenutoAdditionalTieDistance = 0.6 * _spatium;
     const double staccatoAdditionalTieDistance = 0.4 * _spatium;
 
@@ -1049,10 +1106,10 @@ void ChordLayout::layoutArticulations2(Chord* item, LayoutContext& ctx, bool lay
 
     double stacAccentKern = 0.2 * item->spatium();
     double mag = item->mag();
-    double minDist = ctx.conf().styleMM(Sid::articulationMinDistance) * mag;
-    double staffDist = ctx.conf().styleMM(Sid::propertyDistance) * mag;
-    double stemDist = ctx.conf().styleMM(Sid::propertyDistanceStem) * mag;
-    double noteDist = ctx.conf().styleMM(Sid::propertyDistanceHead) * mag;
+    double minDist = ctx.conf().styleAbsolute(Sid::articulationMinDistance) * mag;
+    double staffDist = ctx.conf().styleAbsolute(Sid::propertyDistance) * mag;
+    double stemDist = ctx.conf().styleAbsolute(Sid::propertyDistanceStem) * mag;
+    double noteDist = ctx.conf().styleAbsolute(Sid::propertyDistanceHead) * mag;
     double yOffset = item->staffOffsetY();
 
     double chordTopY = item->upPos() - 0.5 * item->upNote()->headHeight() + yOffset;       // note position of highest note
@@ -1206,7 +1263,7 @@ void ChordLayout::layoutArticulations3(Chord* item, Slur* slur, LayoutContext& c
             = a->shape().translate(a->pos() + item->pos() + s->pos() + m->pos() + item->staffOffset() + itemStaffPos);
         Shape sShape = ss->shape().translate(ss->pos() + slurStaffPos);
         sShape.removeTypes({ ElementType::HAMMER_ON_PULL_OFF_TEXT });
-        double minDist = ctx.conf().styleMM(Sid::articulationMinDistance);
+        double minDist = ctx.conf().styleAbsolute(Sid::articulationMinDistance);
         bool slurBelowArticulation = a->up() && !(ss->vStaffIdx() < item->vStaffIdx());
         double vertClearance = slurBelowArticulation ? aShape.verticalClearance(sShape) : sShape.verticalClearance(aShape);
         if (vertClearance < minDist) {
@@ -1254,7 +1311,7 @@ void ChordLayout::layoutStem(Chord* item, const LayoutContext& ctx)
 
     item->stem()->mutldata()->setPosX(StemLayout::stemPosX(item));
 
-    item->stem()->setBaseLength(Spatium::fromMM(item->defaultStemLength(), item->spatium()));
+    item->stem()->setBaseLength(Spatium::fromAbsolute(item->defaultStemLength(), item->spatium()));
     TLayout::layoutStem(item->stem(), item->stem()->mutldata(), ctx.conf());
 
     // And now we need to set the position of the flag.
@@ -1293,6 +1350,7 @@ void ChordLayout::updateLedgerLines(Chord* item, LayoutContext& ctx)
     double lineDistance = 1;
     bool staffVisible  = true;
     int stepOffset = 0;                         // for staff type changes with a step offset
+    bool isJianpu = false;
 
     Segment* segment = item->segment();
 
@@ -1305,17 +1363,18 @@ void ChordLayout::updateLedgerLines(Chord* item, LayoutContext& ctx)
         lineDistance  = st->lineDistance(tick);
         staffVisible  = !st->isLinesInvisible(tick);
         stepOffset = st->staffType(tick)->stepOffset();
+        isJianpu = st->isJianpuStaff(tick);
     }
 
     // need ledger lines?
-    if (item->downLine() + stepOffset <= lineBelow + 1 && item->upLine() + stepOffset >= -1) {
+    if (isJianpu || (item->downLine() + stepOffset <= lineBelow + 1 && item->upLine() + stepOffset >= -1)) {
         muse::DeleteAll(item->ledgerLines());
         item->ledgerLines().clear();
         return;
     }
 
     // the extra length of a ledger line to be added on each side of the notehead
-    const double extraLen = ctx.conf().style().styleMM(Sid::ledgerLineLength);
+    const double extraLen = ctx.conf().style().styleAbsolute(Sid::ledgerLineLength);
 
     bool visible = false;
 
@@ -1429,7 +1488,6 @@ void ChordLayout::updateLedgerLines(Chord* item, LayoutContext& ctx)
     for (size_t i = 0; i < ledgerLineData.size(); ++i) {
         LedgerLineData lld = ledgerLineData[i];
         LedgerLine* h = item->ledgerLines()[i];
-        h->setParent(item);
         h->setTrack(track);
         h->setVisible(lld.visible && staffVisible);
         h->setLen(lld.maxX - lld.minX);
@@ -1512,7 +1570,7 @@ bool ChordLayout::computeUpTremoloCase(const Chord* item, TremoloTwoChord* tremo
         return tremolo->up();
     }
 
-    if (!measure->explicitParent()) {
+    if (!measure->system()) {
         // this method will be called later (from Measure::layoutCrossStaff) after the
         // system is completely laid out.
         // this is necessary because otherwise there's no way to deal with cross-staff beams
@@ -1640,6 +1698,377 @@ int ChordLayout::computeAutoStemDirection(const std::vector<int>& noteDistances)
         return netDirecting > 0 ? 1 : -1;
     }
     return 0;
+}
+
+void ChordLayout::layoutJianpuDurationLines(Chord* item, LayoutContext& ctx)
+{
+    Segment* segment = item->segment();
+    if (!segment) {
+        return; // no segment, nothing to do
+    }
+    Fraction tick = segment->tick();
+    staff_idx_t idx = item->staffIdx() + item->staffMove();
+    track_idx_t track = staff2track(idx);
+    const Staff* staff = ctx.dom().staff(idx);
+    bool staffVisible = !staff->isLinesInvisible(tick);
+    bool isJianpu = staff->isJianpuStaff(tick);
+
+    if (!isJianpu) {
+        muse::DeleteAll(item->jianpuDurationLines());
+        item->jianpuDurationLines().clear();
+        return;
+    }
+
+    int lines = jianpuAugmentationLinesForDuration(item->durationType());
+    if (lines == 0) {
+        muse::DeleteAll(item->jianpuDurationLines());
+        item->jianpuDurationLines().clear();
+        return;
+    }
+
+    item->setJianpuDurationLineCount(lines);
+
+    const Note* note = item->upNote();
+    if (!note) {
+        return;
+    }
+
+    double hw = note->headWidth();
+    double hx = note->pos().x() + note->bboxXShift();
+    double lengtheningY = note->pos().y();
+    for (int i = 0; i < lines; ++i) {
+        JianpuDurationLine* dl = item->jianpuDurationLines()[i];
+        dl->setOwnershipParent(item);
+        dl->setTrack(track);
+        dl->setVisible(staffVisible);
+        dl->mutldata()->len = hw;
+        dl->setPos(hx + hw * 1.2 * (i + 1), lengtheningY);
+    }
+
+    for (JianpuDurationLine* dl : item->jianpuDurationLines()) {
+        TLayout::layoutJianpuDurationLine(dl, ctx);
+    }
+}
+
+void ChordLayout::layoutJianpuOctaveDots(Chord* item, LayoutContext& ctx)
+{
+    Segment* segment = item->segment();
+    if (!segment) {
+        return; // no segment, nothing to do
+    }
+    Fraction tick = segment->tick();
+    staff_idx_t idx = item->staffIdx() + item->staffMove();
+    track_idx_t track = staff2track(idx);
+    const Staff* staff = ctx.dom().staff(idx);
+    bool staffVisible = !staff->isLinesInvisible(tick);
+    bool isJianpu = staff->isJianpuStaff(tick);
+    if (!isJianpu) {
+        for (Note* note : item->notes()) {
+            note->setJianpuOctaveDotCount(0);
+        }
+        return;
+    }
+
+    const StaffType* st = staff->staffTypeForElement(item);
+    double height = st->jianpuBoxH() * item->magS();
+    KeySigEvent ks = staff->keySigEvent(tick);
+    KeyMode mode;
+    int tonicTpc;
+    jianpuKeyMapping(ks, mode, tonicTpc);
+
+    for (Note* note : item->notes()) {
+        const double distance = ctx.conf().styleAbsolute(Sid::jianpuOctaveDotDistance) * item->magS();
+        const int octave = pitch2JianpuOctave(note->epitch(), note->tpc(), tonicTpc, mode);
+        const int dots = abs(octave);
+        double offsetY = 0;
+        if (octave > 0) {
+            offsetY = -(height * .5 + dots * distance);
+        } else if (octave < 0) {
+            offsetY = height * .5 + distance;
+            if (note == item->upNote()) {
+                // The octave dot should be under the jianpu beam
+                offsetY += jianpuBeamOffset(item, PlacementV::BELOW, ctx);
+            }
+        } else {
+            note->setJianpuOctaveDotCount(0);
+            continue;
+        }
+
+        double hw = note->headWidth();
+        double minX = note->bboxXShift();
+        double maxX = minX + hw;
+
+        note->setJianpuOctaveDotCount(dots);
+        for (int i = 0; i < dots; ++i) {
+            JianpuOctaveDot* dot = note->jianpuOctaveDots()[i];
+            dot->setOwnershipParent(note);
+            dot->setTrack(track);
+            dot->setVisible(staffVisible);
+            dot->mutldata()->above = octave > 0;
+            dot->mutldata()->len = maxX - minX;
+            dot->setPos(minX, offsetY + i * distance);
+        }
+
+        for (JianpuOctaveDot* od : note->jianpuOctaveDots()) {
+            TLayout::layoutJianpuOctaveDot(od, ctx);
+        }
+    }
+}
+
+//---------------------------------------------------------
+//   layoutVoiceOffsets
+//    Stacks each voice's jianpu number column into its own vertical band (voice 1 on top),
+//    since jianpu doesn't use stem direction to separate voices. No-op for other staff types.
+//    Scoped to the whole system so band height stays consistent across the line.
+//---------------------------------------------------------
+
+void ChordLayout::layoutVoiceOffsets(System* system, staff_idx_t staffIdx, LayoutContext& ctx)
+{
+    const Staff* staff = ctx.dom().staff(staffIdx);
+    if (!staff || !staff->show()) {
+        return;
+    }
+    const Measure* firstMeasure = system ? system->firstMeasure() : nullptr;
+    if (!firstMeasure || !staff->isJianpuStaff(firstMeasure->tick())) {
+        return;
+    }
+
+    // the note's own position, ignoring octave dots/beams - this is what every chord in a
+    // voice must be aligned to, so dots on some notes but not others don't throw off the line
+    auto itemBaselineTop = [](EngravingItem* e) -> double {
+        if (e->isChord()) {
+            Note* upNote = toChord(e)->upNote();
+            return upNote->ldata()->pos().y();
+        }
+        return e->ldata()->pos().y();
+    };
+    // slurs are laid out after this pass, so estimate their reach (mirrors slurPos/computeShoulderHeight)
+    auto crSystemX = [system](const ChordRest* cr, bool isStart) -> double {
+        if (cr->measure()->system() != system) {
+            return isStart ? 0.0 : system->width();
+        }
+        return cr->x() + cr->segment()->x() + cr->measure()->x();
+    };
+    auto includeSlurExtents = [&ctx, &crSystemX](Chord* chord, double& top, double& bottom) {
+        std::set<Slur*> slurs;
+        for (Spanner* spanner : chord->startingSpanners()) {
+            if (spanner->isSlur()) {
+                slurs.insert(toSlur(spanner));
+            }
+        }
+        for (Spanner* spanner : chord->endingSpanners()) {
+            if (spanner->isSlur()) {
+                slurs.insert(toSlur(spanner));
+            }
+        }
+
+        const double sp = chord->spatium();
+        for (Slur* slur : slurs) {
+            if (!slur->startCR() || !slur->endCR() || !slur->addToSkyline()) {
+                continue;
+            }
+            SlurTieLayout::computeUp(slur, ctx);
+            const double length = std::max(crSystemX(slur->endCR(), false) - crSystemX(slur->startCR(), true), 0.0);
+            const double arc = 0.75 * std::sqrt(length / sp / 4.0) * sp;
+            const double reach = 0.9 * sp * chord->intrinsicMag() + arc + ctx.conf().styleAbsolute(Sid::slurMidWidth);
+            if (slur->up()) {
+                top -= reach;
+            } else {
+                bottom += reach;
+            }
+        }
+    };
+    auto itemExtentTop = [&ctx, &includeSlurExtents](EngravingItem* e) -> double {
+        if (e->isChord()) {
+            Chord* chord = toChord(e);
+            double top = DBL_MAX;
+            double bottom = -DBL_MAX;
+            for (Note* note : chord->notes()) {
+                const double y = note->ldata()->pos().y();
+                top = std::min(top, y + note->ldata()->bbox().top());
+                for (JianpuOctaveDot* dot : note->jianpuOctaveDots()) {
+                    if (dot->ldata()->above) {
+                        top = std::min(top, y + dot->ldata()->pos().y() + dot->ldata()->bbox().top());
+                    }
+                }
+            }
+            includeSlurExtents(chord, top, bottom);
+            top -= jianpuBeamOffset(chord, PlacementV::ABOVE, ctx);
+            return top;
+        }
+        return e->ldata()->pos().y() + e->ldata()->bbox().top();
+    };
+    auto itemExtentBottom = [&ctx, &includeSlurExtents](EngravingItem* e) -> double {
+        if (e->isChord()) {
+            Chord* chord = toChord(e);
+            double bottom = -DBL_MAX;
+            double top = DBL_MAX;
+            bool upNoteHasBelowDot = false;
+            for (Note* note : chord->notes()) {
+                const double y = note->ldata()->pos().y();
+                bottom = std::max(bottom, y + note->ldata()->bbox().bottom());
+                for (JianpuOctaveDot* dot : note->jianpuOctaveDots()) {
+                    if (!dot->ldata()->above) {
+                        bottom = std::max(bottom, y + dot->ldata()->pos().y() + dot->ldata()->bbox().bottom());
+                        if (note == chord->upNote()) {
+                            upNoteHasBelowDot = true;
+                        }
+                    }
+                }
+            }
+            includeSlurExtents(chord, top, bottom);
+            // a diminution beam placed below the chord needs extra clearance beneath it, unless
+            // the upnote's below-dot is already positioned under the beam (see layoutJianpuOctaveDots)
+            if (!upNoteHasBelowDot) {
+                bottom += jianpuBeamOffset(chord, PlacementV::BELOW, ctx);
+            }
+            return bottom;
+        }
+        return e->ldata()->pos().y() + e->ldata()->bbox().bottom();
+    };
+    std::set<SpannerSegment*> shiftedSlurSegments;
+    auto shiftChordSlurs = [&system, &shiftedSlurSegments](Chord* chord, double dy) {
+        for (const std::set<Spanner*>& spanners : { chord->startingSpanners(), chord->endingSpanners() }) {
+            for (Spanner* spanner : spanners) {
+                if (!spanner->isSlur()) {
+                    continue;
+                }
+                for (SpannerSegment* segment : toSlur(spanner)->spannerSegments()) {
+                    if (segment->system() == system && shiftedSlurSegments.insert(segment).second) {
+                        segment->move(PointF(0.0, dy));
+                    }
+                }
+            }
+        }
+    };
+    auto shiftItem = [&shiftChordSlurs](EngravingItem* e, double dy) {
+        if (e->isChord()) {
+            Chord* chord = toChord(e);
+            for (Note* note : chord->notes()) {
+                note->mutldata()->moveY(dy);
+            }
+            shiftChordSlurs(chord, dy);
+            for (Chord* grace : chord->graceNotes()) {
+                for (Note* note : grace->notes()) {
+                    note->mutldata()->moveY(dy);
+                }
+                shiftChordSlurs(grace, dy);
+                // chord bbox is derived from its shape; slurPos() reads it later
+                fillShape(grace, grace->mutldata());
+            }
+            // duration lines are positioned relative to the chord, not the note, so they
+            // don't follow the note shift above and need to be moved explicitly
+            for (JianpuDurationLine* dl : chord->jianpuDurationLines()) {
+                dl->mutldata()->moveY(dy);
+            }
+            fillShape(chord, chord->mutldata());
+        } else if (e->isRest()) {
+            Rest* rest = toRest(e);
+            rest->mutldata()->moveY(dy);
+            for (JianpuDurationLine* dl : rest->jianpuDurationLines()) {
+                dl->mutldata()->moveY(dy);
+            }
+        }
+    };
+
+    // chord-rests belonging to a given voice, grouped by the segment they occur in
+    std::map<voice_idx_t, std::vector<std::vector<EngravingItem*> > > groupsByVoice;
+    // how far each voice's content can extend above/below its own baseline (octave dots, beams)
+    std::map<voice_idx_t, double> maxAbove;
+    std::map<voice_idx_t, double> maxBelow;
+
+    for (MeasureBase* mb : system->measures()) {
+        if (!mb->isMeasure()) {
+            continue;
+        }
+        for (Segment& segment : toMeasure(mb)->segments()) {
+            if (!segment.isChordRestType()) {
+                continue;
+            }
+
+            std::map<voice_idx_t, std::vector<EngravingItem*> > itemsByVoiceHere;
+            for (EngravingItem* e : segment.elist()) {
+                if (e && e->isChordRest() && e->vStaffIdx() == staffIdx) {
+                    itemsByVoiceHere[e->voice()].push_back(e);
+                }
+            }
+
+            for (auto& pair : itemsByVoiceHere) {
+                double baseline = DBL_MAX;
+                double extentTop = DBL_MAX;
+                double extentBottom = -DBL_MAX;
+                for (EngravingItem* e : pair.second) {
+                    baseline = std::min(baseline, itemBaselineTop(e));
+                    extentTop = std::min(extentTop, itemExtentTop(e));
+                    extentBottom = std::max(extentBottom, itemExtentBottom(e));
+                }
+                if (baseline == DBL_MAX) {
+                    continue;
+                }
+                maxAbove[pair.first] = std::max(maxAbove[pair.first], baseline - extentTop);
+                maxBelow[pair.first] = std::max(maxBelow[pair.first], extentBottom - baseline);
+                groupsByVoice[pair.first].push_back(std::move(pair.second));
+            }
+        }
+    }
+
+    if (groupsByVoice.size() < 2) {
+        return;
+    }
+
+    // anchor absolute band positions to the topmost voice's natural (unshifted) baseline
+    double referenceTop = DBL_MAX;
+    for (EngravingItem* e : groupsByVoice.begin()->second.front()) {
+        referenceTop = std::min(referenceTop, itemBaselineTop(e));
+    }
+    if (referenceTop == DBL_MAX) {
+        return;
+    }
+
+    const double voiceDist = ctx.conf().styleAbsolute(Sid::jianpuVoiceVerticalDistance);
+
+    // each voice's baseline sits far enough below the previous one to clear both the previous
+    // voice's downward extent (dots/beam below) and this voice's own upward extent (dots above)
+    std::map<voice_idx_t, double> bandTargetTop;
+    double nextBaseline = referenceTop;
+    double prevBelow = 0.0;
+    bool firstVoice = true;
+    for (auto& pair : maxAbove) {
+        const voice_idx_t voice = pair.first;
+        if (!firstVoice) {
+            nextBaseline += prevBelow + voiceDist + pair.second;
+        }
+        bandTargetTop[voice] = nextBaseline;
+        prevBelow = maxBelow.at(voice);
+        firstVoice = false;
+    }
+
+    std::set<Segment*> shiftedSegments;
+    for (auto& pair : groupsByVoice) {
+        const double targetTop = bandTargetTop.at(pair.first);
+        for (const std::vector<EngravingItem*>& segmentItems : pair.second) {
+            double top = DBL_MAX;
+            for (EngravingItem* e : segmentItems) {
+                top = std::min(top, itemBaselineTop(e));
+            }
+            if (top == DBL_MAX) {
+                continue;
+            }
+            const double dy = targetTop - top;
+            if (muse::RealIsNull(dy)) {
+                continue;
+            }
+            for (EngravingItem* e : segmentItems) {
+                shiftItem(e, dy);
+                shiftedSegments.insert(toChordRest(e)->segment());
+            }
+        }
+    }
+
+    // slur collision avoidance and skylines read the segment staff shape
+    for (Segment* segment : shiftedSegments) {
+        segment->createShape(staffIdx);
+    }
 }
 
 //---------------------------------------------------------
@@ -1917,7 +2346,7 @@ void ChordLayout::calculateChordOffsets(Segment* segment, staff_idx_t staffIdx, 
                        && bottomUpNote->chord()->durationType().headType() != NoteHeadType::HEAD_BREVIS) {
                 // stemless notes should be aligned as is they were stemmed
                 // (except in case of brevis, cause the notehead has the side bars)
-                offsetInfo.downOffset -= ctx.conf().styleMM(Sid::stemWidth) * topDownNote->chord()->mag();
+                offsetInfo.downOffset -= ctx.conf().styleAbsolute(Sid::stemWidth) * topDownNote->chord()->mag();
             }
             offsetInfo.tracksToAdjust.insert(topDownNote->track());
         }
@@ -2210,10 +2639,10 @@ void ChordLayout::calculateChordOffsets(Segment* segment, staff_idx_t staffIdx, 
         }
         double dotWidth = segment->symWidth(SymId::augmentationDot);
         // first dot
-        offsetInfo.dotAdjust = ctx.conf().styleMM(Sid::dotNoteDistance) + dotWidth;
+        offsetInfo.dotAdjust = ctx.conf().styleAbsolute(Sid::dotNoteDistance) + dotWidth;
         // additional dots
         if (dots > 1) {
-            offsetInfo.dotAdjust += ctx.conf().styleMM(Sid::dotDotDistance).val() * (dots - 1);
+            offsetInfo.dotAdjust += ctx.conf().styleAbsolute(Sid::dotDotDistance) * (dots - 1);
         }
         offsetInfo.dotAdjust *= mag;
         // only by amount over threshold
@@ -2237,6 +2666,7 @@ void ChordLayout::layoutChords1(LayoutContext& ctx, Segment* segment, staff_idx_
 
     const Staff* staff = ctx.dom().staff(staffIdx);
     const bool isTab = staff->isTabStaff(segment->tick());
+    const bool isJianpu = staff->isJianpuStaff(segment->tick());
     const track_idx_t startTrack = staffIdx * VOICES;
     const track_idx_t endTrack   = startTrack + VOICES;
     const Fraction tick = segment->tick();
@@ -2245,10 +2675,13 @@ void ChordLayout::layoutChords1(LayoutContext& ctx, Segment* segment, staff_idx_
     // we need to check all the notes in all the staves of the part so that we don't get weird collisions
     // between accidentals etc with moved notes
     const Part* part = staff->part();
-    const track_idx_t partStartTrack = part ? part->startTrack() : startTrack;
-    const track_idx_t partEndTrack = part ? part->endTrack() : endTrack;
+    const TrackRange partTrackRangeOrDefault = part ? part->trackRange() : TrackRange { startTrack, endTrack };
+    const track_idx_t partStartTrack = partTrackRangeOrDefault.startTrack;
+    const track_idx_t partEndTrack = partTrackRangeOrDefault.endTrack;
 
-    if (isTab) {
+    if (isTab || isJianpu) {
+        // Jianpu notes show their accidentals as part of the digit label instead
+        // of the standard Accidental glyph, so skip drawing the latter.
         skipAccidentals(segment, startTrack, endTrack);
     }
 
@@ -2290,7 +2723,10 @@ void ChordLayout::layoutChords1(LayoutContext& ctx, Segment* segment, staff_idx_
         for (Chord* chord : posInfo.chords) {
             for (Chord* grace : chord->graceNotes()) {
                 AccidentalsLayout::layoutAccidentals({ grace }, ctx);
+                ChordLayout::layoutJianpuOctaveDots(grace, ctx);
             }
+            ChordLayout::layoutJianpuDurationLines(chord, ctx);
+            ChordLayout::layoutJianpuOctaveDots(chord, ctx);
         }
     }
 
@@ -2465,7 +2901,7 @@ double ChordLayout::centerX(const Chord* chord)
 //   placeDots
 //---------------------------------------------------------
 
-void ChordLayout::placeDots(const std::vector<Chord*>& chords, const std::vector<Note*>& notes)
+void ChordLayout::placeDots(const std::vector<Chord*>& chords, const std::vector<Note*>& notes, LayoutContext& ctx)
 {
     Chord* chord = nullptr;
     for (Chord* c : chords) {
@@ -2474,11 +2910,13 @@ void ChordLayout::placeDots(const std::vector<Chord*>& chords, const std::vector
             break;
         } else {
             for (Note* note : c->notes()) {
-                note->setDotRelativeLine(0); // this manages the deletion of dots
+                ChordLayout::setDotRelativeLine(note, 0, ctx); // this manages the deletion of dots
             }
         }
     }
-    if (!chord || (chord->staff()->isTabStaff(chord->tick()) && !chord->staff()->staffType(chord->tick())->stemThrough())) {
+
+    Staff* staff = chord ? chord->staff() : nullptr;
+    if (!staff || (staff->isTabStaff(chord->tick()) && !staff->staffType(chord->tick())->stemThrough())) {
         return;
     }
     std::vector<Note*> topDownNotes;
@@ -2488,7 +2926,7 @@ void ChordLayout::placeDots(const std::vector<Chord*>& chords, const std::vector
     getNoteListForDots(chord, topDownNotes, bottomUpNotes, anchoredDots);
 
     for (Note* note : notes) {
-        bool onLine = !(note->line() & 1);
+        bool onLine = !(note->line() & 1) && !staff->isJianpuStaff(chord->tick());
         if (onLine) {
             std::unordered_map<int, Note*> alreadyAdded;
             bool finished = false;
@@ -2507,7 +2945,7 @@ void ChordLayout::placeDots(const std::vector<Chord*>& chords, const std::vector
                 }
                 // set y for this note
                 if (note == otherNote) {
-                    note->setDotRelativeLine(dotMove);
+                    ChordLayout::setDotRelativeLine(note, dotMove, ctx);
                     finished = true;
                     anchoredDots.push_back(note->line() + dotMove);
                     alreadyAdded[otherNote->line() + dotMove] = otherNote;
@@ -2530,7 +2968,7 @@ void ChordLayout::placeDots(const std::vector<Chord*>& chords, const std::vector
                     }
                     // set y for this note
                     if (note == otherNote) {
-                        note->setDotRelativeLine(dotMove);
+                        ChordLayout::setDotRelativeLine(note, dotMove, ctx);
                         finished = true;
                         anchoredDots.push_back(note->line() + dotMove);
                         break;
@@ -2543,23 +2981,94 @@ void ChordLayout::placeDots(const std::vector<Chord*>& chords, const std::vector
             IF_ASSERT_FAILED(finished) {
                 // this should never happen
                 // the note is on a line and topDownNotes and bottomUpNotes are all of the lined notes
-                note->setDotRelativeLine(0);
+                ChordLayout::setDotRelativeLine(note, 0, ctx);
             }
         } else {
             // on a space; usually this means the dot is on this same line, but there is an exception
             // for a unison within the same chord.
             for (Note* otherNote : note->chord()->notes()) {
                 if (note == otherNote) {
-                    note->setDotRelativeLine(0); // same space as notehead
+                    ChordLayout::setDotRelativeLine(note, 0, ctx); // same space as notehead
                     break;
                 }
                 if (note->line() == otherNote->line()) {
                     bool adjustDown = (note->chord()->voice() & 1) && !note->chord()->up();
-                    note->setDotRelativeLine(adjustDown ? 2 : -2);
+                    ChordLayout::setDotRelativeLine(note, adjustDown ? 2 : -2, ctx);
                     break;
                 }
             }
         }
+    }
+}
+
+void ChordLayout::setDotRelativeLine(Note* note, int dotMove, LayoutContext& ctx)
+{
+    double y = dotMove / 2.0;
+    if (note->staff()->isTabStaff(note->chord()->tick())) {
+        // with TAB's, dotPosX is not set:
+        // get dot X from width of fret text and use TAB default spacing
+        const Staff* st = note->staff();
+        const StaffType* tab = st->staffTypeForElement(note);
+        if (tab->stemThrough()) {
+            // if fret mark on lines, use standard processing
+            if (!tab->onLines()) {
+                // if fret marks above lines, raise the dots by half line distance
+                y = -0.5;
+            } else if (dotMove == 0) {
+                bool oddVoice = note->voice() & 1;
+                y = oddVoice ? 0.5 : -0.5;
+            } else {
+                y = 0.5;
+            }
+        }
+        // if stems beside staff, do nothing
+        else {
+            return;
+        }
+    }
+    y *= note->spatium() * note->staff()->lineDistance(note->tick());
+
+    // apply to dots
+
+    int cdots = static_cast<int>(note->chord()->dots());
+    int ndots = static_cast<int>(note->dots().size());
+
+    // remove dots for jianpu which already convert to lengthen duration lines
+    int ddots = 0;
+    if (note->staff()->isJianpuStaff(note->chord()->tick())) {
+        if (note->chord()->upNote() == note) {
+            TDuration durationType = note->chord()->durationType();
+            if (durationType == DurationType::V_LONG) {
+                ddots = 4;
+            } else if (durationType == DurationType::V_BREVE) {
+                ddots = 3;
+            } else if (durationType == DurationType::V_WHOLE) {
+                ddots = 2;
+            } else if (durationType == DurationType::V_HALF) {
+                ddots = 1;
+            }
+        } else {
+            cdots = 0; // only show dots for up note in jianpu
+        }
+    }
+    cdots = std::max(0, cdots - ddots);
+
+    int n = cdots - ndots;
+    for (int i = 0; i < n; ++i) {
+        NoteDot* dot = Factory::createNoteDot(note);
+        dot->setTrack(note->track());      // needed to know the staff it belongs to (and detect tablature)
+        dot->setVisible(note->visible());
+        ctx.mutDom().undoAddElement(dot);
+    }
+    if (n < 0) {
+        for (int i = 0; i < -n; ++i) {
+            ctx.mutDom().undoRemoveElement(note->dots().back());
+        }
+    }
+
+    for (NoteDot* dot : note->dots()) {
+        TLayout::layoutNoteDot(dot, dot->mutldata());
+        dot->mutldata()->setPosY(y);
     }
 }
 
@@ -2645,6 +3154,8 @@ void ChordLayout::layoutChords3(const std::vector<Chord*>& chords,
     // Track dot position of voices on this stave and possible cross voices from above & below
     std::array<double, 3 * VOICES> dotPos{};
 
+    bool isJianpu = staff->isJianpuStaff(tick);
+
     int nNotes = int(notes.size());
 
     for (int i = nNotes - 1; i >= 0; --i) {
@@ -2654,7 +3165,7 @@ void ChordLayout::layoutChords3(const std::vector<Chord*>& chords,
         if (chord->dots()) {
             if (dotPosition == DirectionV::AUTO && nNotes > 1 && note->visible() && !note->dotsHidden()) {
                 // resolve dot conflicts
-                int line = note->line();
+                int line = isJianpu ? 0 : note->line();
                 Note* above = (i < nNotes - 1) ? notes[i + 1] : nullptr;
                 if (above
                     && (!above->visible() || above->dotsHidden() || above->chord()->dots() == 0
@@ -2703,7 +3214,7 @@ void ChordLayout::layoutChords3(const std::vector<Chord*>& chords,
     }
 
     // Now, we can resolve note conflicts as a superchord
-    placeDots(chords, notes);
+    placeDots(chords, notes, ctx);
 
     // Calculate the chords' dotPosX, and find the leftmost point for accidental layout
     for (Chord* chord : chords) {
@@ -2718,7 +3229,7 @@ void ChordLayout::layoutChords3(const std::vector<Chord*>& chords,
         if (stem) {
             overlapMirror = stem->lineWidthMag();
         } else if (chord->durationType().headType() == NoteHeadType::HEAD_WHOLE) {
-            overlapMirror = style.styleMM(Sid::stemWidth) * chord->mag();
+            overlapMirror = style.styleAbsolute(Sid::stemWidth) * chord->mag();
         } else {
             overlapMirror = 0.0;
         }
@@ -2730,17 +3241,19 @@ void ChordLayout::layoutChords3(const std::vector<Chord*>& chords,
                   [](Note* n1, const Note* n2) ->bool { return n1->line() < n2->line(); });
         for (Note* note : chordNotes) {
             double noteX = 0.0;
-            if (note->ldata()->mirror()) {
-                if (_up) {
-                    noteX = StemLayout::stemPosX(chord) - overlapMirror;
-                } else {
-                    noteX = -note->headBodyWidth() + overlapMirror;
+            if (!isJianpu) {
+                if (note->ldata()->mirror()) {
+                    if (_up) {
+                        noteX = StemLayout::stemPosX(chord) - overlapMirror;
+                    } else {
+                        noteX = -note->headBodyWidth() + overlapMirror;
+                    }
+                } else if (_up) {
+                    noteX = chord->noteHeadWidth() - note->headBodyWidth();
                 }
-            } else if (_up) {
-                noteX = chord->noteHeadWidth() - note->headBodyWidth();
             }
 
-            double ny = (note->line() + stepOffset) * stepDistance;
+            double ny = (isJianpu ? 0 : note->line() + stepOffset) * stepDistance;
             if (note->ldata()->pos().y() != ny) {
                 note->mutldata()->setPosY(ny);
                 if (stem) {
@@ -2803,8 +3316,9 @@ void ChordLayout::getNoteListForDots(Chord* c, std::vector<Note*>& topDownNotes,
     bool hasVoices = measure->hasVoices(c->vStaffIdx(), c->tick(), c->ticks(), true);
     bool hasUpperCrossNotes = false;
     bool hasLowerCrossNotes = false;
-    staff_idx_t partTopStaff = c->part()->startTrack() / VOICES;
-    staff_idx_t partBottomStaff = c->part()->endTrack() / VOICES;
+    const TrackRange partTrackRange = c->part()->trackRange();
+    staff_idx_t partTopStaff = track2staff(partTrackRange.startTrack);
+    staff_idx_t partBottomStaff = track2staff(partTrackRange.endTrack);
     track_idx_t startVoice = c->track() - c->voice();
     // Get the last track we need to check for cross staff notes.
     // Either 1 stave away from the stave we are laying out or the bottom staff of the part
@@ -2943,7 +3457,7 @@ void ChordLayout::repositionGraceNotesAfter(Segment* segment, size_t tracks)
         }
         GraceNotesGroup* gng = toGraceNotesGroup(item);
         for (Chord* chord : *gng) {
-            double offset = segment->ldata()->pos().x() - chord->parentItem()->parentItem()->ldata()->pos().x();
+            double offset = segment->ldata()->pos().x() - chord->layoutParent()->layoutParent()->ldata()->pos().x();
             // Difference between the segment they "belong" and the segment they are "appended" to.
             chord->setPos(chord->ldata()->pos().x() + offset, 0.0);
         }
@@ -3169,10 +3683,10 @@ void ChordLayout::layoutNote2(Note* item, LayoutContext& ctx)
             // with TAB's, dot Y is not calculated during layoutChords3(),
             // as layoutChords3() is not even called for TAB's;
             // setDotRelativeLine() actually also manages creation/deletion of NoteDot's
-            item->setDotRelativeLine(0);
+            ChordLayout::setDotRelativeLine(item, 0, ctx);
 
             // use TAB default note-to-dot spacing
-            dd = STAFFTYPE_TAB_DEFAULTDOTDIST_X * item->spatium();
+            dd = STAFFTYPE_TAB_DEFAULTDOTDIST_X.toAbsolute(item->spatium());
             d = dd * 0.5;
         }
 
@@ -3329,7 +3843,7 @@ Shape ChordLayout::chordRestShape(const ChordRest* item)
 
 bool ChordLayout::leaveSpaceForTie(const Articulation* item)
 {
-    if (!item->explicitParent() || !item->explicitParent()->isChord()) {
+    if (!item->ownershipParent() || !item->ownershipParent()->isChord()) {
         return false;
     }
 
@@ -3414,6 +3928,10 @@ void ChordLayout::fillShape(const Chord* item, ChordRest::LayoutData* ldata)
         shape.add(note->shape().translate(note->pos()));
     }
 
+    if (item->tabDur() && item->tabDur()->addToSkyline()) {
+        shape.add(item->tabDur()->shape().translate(item->tabDur()->pos()));
+    }
+
     for (const NoteParenthesisInfo* parenInfo : item->noteParentheses()) {
         Parenthesis* leftParen = parenInfo->leftParen();
         Parenthesis* rightParen = parenInfo->rightParen();
@@ -3436,6 +3954,10 @@ void ChordLayout::fillShape(const Chord* item, ChordRest::LayoutData* ldata)
 
     for (const LedgerLine* l : item->ledgerLines()) {
         shape.add(l->shape().translate(l->pos()));
+    }
+
+    for (const JianpuDurationLine* line : item->jianpuDurationLines()) {
+        shape.add(line->shape().translate(line->pos()));
     }
 
     if (beamlet && stem) {

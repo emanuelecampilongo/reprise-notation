@@ -22,7 +22,8 @@
 
 #include "customizekitdialog.h"
 
-#include "io/file.h"
+#include "global/io/buffer.h"
+#include "global/io/file.h"
 
 #include "engraving/infrastructure/smufl.h"
 
@@ -39,6 +40,11 @@
 #include "engraving/dom/note.h"
 #include "engraving/dom/score.h"
 #include "engraving/dom/utils.h"
+
+#include "notation/inotation.h"
+#include "notation/inotationinteraction.h"
+#include "notation/inotationnoteinput.h" // IWYU pragma: keep
+#include "notation/inotationparts.h" // IWYU pragma: keep
 
 #include "modularity/ioc.h"
 #include "notationscene/utilities/percussionutilities.h"
@@ -142,16 +148,9 @@ struct SymbolIcon {
 };
 
 CustomizeKitDialog::CustomizeKitDialog(QWidget* parent)
-    : QDialog(parent), muse::Contextable(muse::iocCtxForQWidget(this))
+    : muse::ui::WidgetDialog(parent)
 {
     setObjectName(QStringLiteral("CustomizeKitDialog"));
-
-    m_notation = globalContext()->currentNotation();
-    if (!m_notation) {
-        return;
-    }
-
-    initDrumsetAndKey();
 
     setupUi(this);
     setWindowFlags(this->windowFlags() & ~Qt::WindowContextHelpButtonHint);
@@ -160,8 +159,6 @@ CustomizeKitDialog::CustomizeKitDialog(QWidget* parent)
     drumNote->setDrawGrid(false);
     drumNote->setReadOnly(true);
     drumNote->setIgnoreInputEvents(true);
-
-    QTreeWidgetItem* itemToSelect = loadPitchesList();
 
     for (auto g : noteHeadNames) {
         noteHead->addItem(TConv::translatedUserName(g), int(g));
@@ -266,9 +263,6 @@ CustomizeKitDialog::CustomizeKitDialog(QWidget* parent)
     connect(customGbox, &QGroupBox::toggled, this, &CustomizeKitDialog::customGboxToggled);
     connect(quarterCmb, &QComboBox::currentIndexChanged, this, &CustomizeKitDialog::customQuarterChanged);
 
-    Q_ASSERT(pitchList->topLevelItemCount() > 0);
-    pitchList->setCurrentItem(itemToSelect ? itemToSelect : pitchList->topLevelItem(0));
-
     quarterCmb->setAccessibleName(quarterLbl->text() + " " + quarterCmb->currentText());
     halfCmb->setAccessibleName(halfLbl->text() + " " + halfCmb->currentText());
     wholeCmb->setAccessibleName(wholeLbl->text() + " " + wholeCmb->currentText());
@@ -276,6 +270,23 @@ CustomizeKitDialog::CustomizeKitDialog(QWidget* parent)
 
     //! NOTE: It is necessary for the correct start of navigation in the dialog
     setFocus();
+}
+
+void CustomizeKitDialog::componentComplete()
+{
+    m_notation = projectSession()->currentNotation();
+    if (!m_notation) {
+        return;
+    }
+
+    initDrumsetAndKey();
+
+    QTreeWidgetItem* itemToSelect = loadPitchesList();
+    itemToSelect = itemToSelect ? itemToSelect : pitchList->topLevelItem(0);
+
+    if (itemToSelect) {
+        pitchList->setCurrentItem(itemToSelect);
+    }
 }
 
 //---------------------------------------------------------
@@ -569,24 +580,22 @@ void CustomizeKitDialog::updateExample()
     int v         = m_editedDrumset.voice(pitch);
     DirectionV dir = m_editedDrumset.stemDirection(pitch);
     bool up = (DirectionV::UP == dir) || (DirectionV::AUTO == dir && line > 4);
-    std::shared_ptr<Chord> chord = Factory::makeChord(gpaletteScore->dummy()->segment());
+    std::shared_ptr<Chord> chord = Factory::makeChord(paletteScoreProvider()->paletteScore()->dummy());
     chord->setDurationType(DurationType::V_QUARTER);
     chord->setStemDirection(dir);
     chord->setTrack(v);
     chord->setIsUiItem(true);
     Note* note = Factory::createNote(chord.get());
-    note->setParent(chord.get());
     note->setTrack(v);
     note->setPitch(pitch);
     note->setTpcFromPitch();
     note->setLine(line);
-    note->setPos(0.0, gpaletteScore->style().spatium() * .5 * line);
+    note->setPos(0.0, paletteScoreProvider()->paletteScore()->style().spatium() * .5 * line);
     note->setHeadType(NoteHeadType::HEAD_QUARTER);
     note->setHeadGroup(nh);
     note->mutldata()->cachedNoteheadSym.set_value(static_cast<SymId>(quarterCmb->currentData().toInt()));
     chord->add(note);
     Stem* stem = Factory::createStem(chord.get());
-    stem->setParent(chord.get());
     stem->setBaseLength(up ? -3.0_sp : 3.0_sp);
     engravingRenderer()->layoutItem(stem);
     chord->add(stem);
@@ -619,7 +628,7 @@ void CustomizeKitDialog::load()
             if (e.attribute("version") != Constants::MSC_VERSION_STR) {
                 auto result = interactive()->warningSync(
                     muse::trc("palette", "Drumset file too old"),
-                    muse::trc("palette", "Reprise Notation may be unable to load this drumset file."), {
+                    muse::trc("palette", "MuseScore Studio may not be able to load this drumset file."), {
                     muse::IInteractive::Button::Cancel,
                     muse::IInteractive::Button::Ignore
                 }, muse::IInteractive::Button::Cancel);
@@ -658,22 +667,24 @@ void CustomizeKitDialog::save()
         return;
     }
 
-    File f(fname);
-    if (!f.open(IODevice::WriteOnly)) {
-        QString s = muse::qtrc("palette", "Opening file\n%1\nfailed: %2").arg(f.filePath().toQString(), strerror(errno));
-        interactive()->error(muse::trc("palette", "Open file"), s.toStdString());
-        return;
-    }
+    auto outBuf = Buffer::opened(IODevice::WriteOnly);
     valueChanged();    //save last changes in name
-    XmlWriter xml(&f);
+    XmlWriter xml(&outBuf);
     xml.startDocument();
     xml.startElement("museScore", { { "version", Constants::MSC_VERSION_STR } });
     m_editedDrumset.save(xml);
     xml.endElement();
     xml.flush();
-    if (f.hasError()) {
-        QString s = muse::qtrc("palette", "Writing file failed: %1").arg(QString::fromStdString(f.errorString()));
+    if (outBuf.hasError()) {
+        QString s = muse::qtrc("palette", "Writing file failed: %1").arg(QString::fromStdString(outBuf.errorString()));
         interactive()->error(muse::trc("palette", "Write drumset"), s.toStdString());
+    }
+
+    const muse::Ret ret = File::writeFile(fname, outBuf.data());
+    if (!ret) {
+        QString s = muse::qtrc("palette", "Writing file failed: %1").arg(ret.toString());
+        interactive()->error(muse::trc("palette", "Write drumset"), s.toStdString());
+        return;
     }
 }
 

@@ -1,0 +1,16 @@
+{
+    "uri": "extension://reprise/smart-slur",
+    "type": "macros",
+    "title": "Reprise Smart Slur",
+    "description": "Drag between two notes to create a phrasing slur.",
+    "apiversion": 2,
+    "actions": [
+        {
+            "code": "toggle",
+            "title": "Smart Slur",
+            "icon": "SLUR",
+            "show_on_toolbar": true,
+            "path": "toolbar.js"
+        }
+    ]
+}

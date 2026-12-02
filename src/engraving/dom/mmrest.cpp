@@ -22,22 +22,18 @@
 
 #include "mmrest.h"
 
-#include "../editing/addremoveelement.h"
+#include "measure.h"
 #include "part.h"
 #include "score.h"
 #include "system.h"
 
-#include "log.h"
-
-using namespace mu;
 using namespace mu::engraving;
 
-namespace mu::engraving {
 //---------------------------------------------------------
 //    MMRest
 //--------------------------------------------------------
 
-MMRest::MMRest(Segment* s)
+MMRest::MMRest(DummyParentOr<Segment> s)
     : Rest(ElementType::MMREST, s)
 {
     m_numberVisible = true;
@@ -47,10 +43,6 @@ MMRest::MMRest(Segment* s)
 MMRest::MMRest(const MMRest& r, bool link)
     : Rest(r, link)
 {
-    if (link) {
-        score()->undo(new Link(this, const_cast<MMRest*>(&r)));
-        setAutoplace(true);
-    }
     m_numberVisible = r.m_numberVisible;
 }
 
@@ -94,7 +86,7 @@ PointF MMRest::numberPos() const
 
 double MMRest::yNumberPos() const
 {
-    return ldata()->yNumberPos + m_numberOffset.toMM(spatium());
+    return ldata()->yNumberPos + absoluteFromSpatium(m_numberOffset);
 }
 
 //---------------------------------------------------------
@@ -148,5 +140,4 @@ bool MMRest::setProperty(Pid propertyId, const PropertyValue& v)
         return Rest::setProperty(propertyId, v);
     }
     return true;
-}
 }

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-CLA-applies
  *
- * MuseScore
+ * MuseScore Studio
  * Music Composition & Notation
  *
  * Copyright (C) 2021 MuseScore Limited and others
@@ -32,6 +32,7 @@ class IRpcChannel;
 }
 
 namespace muse::audio::engine {
+class EngineGlobalSetup;
 class EngineController;
 class WebAudioEngine
 {
@@ -46,6 +47,7 @@ private:
     WebAudioEngine() = default;
 
     std::shared_ptr<rpc::IRpcChannel> m_rpcChannel;
+    std::shared_ptr<engine::EngineGlobalSetup> m_engineSetup;
     std::shared_ptr<engine::EngineController> m_controller;
 };
 }

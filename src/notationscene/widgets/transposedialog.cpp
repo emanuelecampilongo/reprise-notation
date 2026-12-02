@@ -22,6 +22,10 @@
 
 #include "transposedialog.h"
 
+#include "notation/inotation.h"
+#include "notation/inotationinteraction.h"
+#include "notation/inotationselection.h"
+
 #include "ui/view/widgetstatestore.h"
 
 using namespace mu::notation;
@@ -32,7 +36,7 @@ using namespace muse::ui;
 //---------------------------------------------------------
 
 TransposeDialog::TransposeDialog(QWidget* parent)
-    : QDialog(parent), muse::Contextable(muse::iocCtxForQWidget(this))
+    : muse::ui::WidgetDialog(parent)
 {
     setObjectName("TransposeDialog");
     setupUi(this);
@@ -42,9 +46,12 @@ TransposeDialog::TransposeDialog(QWidget* parent)
     connect(transposeByInterval, &QGroupBox::clicked, this, &TransposeDialog::transposeByIntervalToggled);
     connect(chromaticBox,        &QGroupBox::clicked, this, &TransposeDialog::chromaticBoxToggled);
     connect(diatonicBox,         &QGroupBox::clicked, this, &TransposeDialog::diatonicBoxToggled);
+}
 
+void TransposeDialog::componentComplete()
+{
     if (selection()->isNone()) {
-        interaction()->selectAll();
+        interaction()->select(SelectionTarget::All);
         m_allSelected = true;
     }
 

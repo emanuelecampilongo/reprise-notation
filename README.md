@@ -1,54 +1,110 @@
 # Reprise Notation
 
-**Reprise Notation is an open-source music notation app for Windows. It brings familiar Finale workflows to MuseScore Studio’s notation and playback engine.**
+Reprise Notation è un'app di notazione musicale basata su MuseScore Studio 5. Estende il core dove serve per offrire, tramite il plugin Reprise, flussi configurabili ispirati a Finale.
 
-![Reprise Notation showing several pages of the Scheherazade orchestral score](docs/images/reprise-notation/scheherazade.png)
+- [Architettura, dipendenze e build locale](reprise/docs/modular-poc.md)
+- [Funzionalità e collaudo di Reprise](reprise/docs/product.md)
+- [Pacchetto Windows e Microsoft Store](buildscripts/packaging/Windows/REPRISE-DISTRIBUTION.md)
+- [Licenza GNU GPL versione 3](LICENSE.txt)
 
-When [MakeMusic ended development of Finale](https://www.finalemusic.com/blog/end-of-finale-new-journey-dorico-letter-from-president/), musicians, arrangers, and copyists who relied on it had to consider a different notation app. Reprise Notation is designed to make that transition easier. Its tools and gestures draw on Finale while keeping the score layout, playback, and editing features of [MuseScore Studio](https://musescore.org/).
+```sh
+git clone --recurse-submodules https://github.com/emanuelecampilongo/reprise-notation.git
+```
 
-## Enter and edit notes
+## Progetto upstream MuseScore Studio
 
-Use **Simple Entry** to write notes, and switch tools to change key signatures, time signatures, or clefs. The tips panel explains how to use the active tool.
+![MuseScore Studio](share/icons/musescore_logo_full.png)
 
-![Simple Entry active on the Scheherazade score](docs/images/reprise-notation/simple-entry.png)
+Music notation and composition software
 
-## Draw a slur on the score
+[![License: GPL v3](https://img.shields.io/badge/License-GPL%20v3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0.en.html)
+[![Coverage](https://musescore.github.io/mss_code_coverage/badge/coverage_badge.svg)](https://musescore.github.io/mss_code_coverage/)
 
-In **Smart Shape**, choose **Slur**, double-click the starting note, and hold the second click while dragging to the destination note. The preview shows the curve and highlights both notes before you release. The Smart Shape panel also contains hairpins, trills, octave lines, and brackets.
+MuseScore Studio is an open source and free music notation software. For support, contribution, and bug reports visit MuseScore.org. Fork and make pull requests!
 
-![Live Smart Shape preview showing a blue slur between the start and destination notes](docs/images/reprise-notation/slur-preview.png)
+## Features
 
-<details>
-<summary>See the Smart Shape panel</summary>
+- WYSIWYG design, notes are entered on a "virtual notepaper"
+- TrueType font(s) for printing & display allows for high quality scaling to all sizes
+- Easy & fast note entry
+- Many editing functions
+- MusicXML import/export
+- MIDI (SMF) import/export
+- MEI import/export
+- MuseData import
+- MIDI input for note entry
+- Integrated sequencer and software synthesizer to play the score
+- Print or create PDF files
 
-![Smart Shape panel with slurs, hairpins, trills, octave lines, and brackets](docs/images/reprise-notation/smart-shape.png)
+## More info
 
-</details>
+- [MuseScore Studio Homepage](https://musescore.org)
+- [MuseScore Studio Git workflow instructions](https://musescore.org/en/developers-handbook/git-workflow)
+- [How to compile MuseScore Studio?](https://github.com/musescore/MuseScore/wiki/Set-up-developer-environment)
 
-## Choose expressions, articulations, and repeats
+## License
 
-Use the dedicated dialogs to choose dynamics and tempo markings, apply articulations, or add repeat barlines, endings, and jumps.
+MuseScore Studio is licensed under GPL version 3.0. See [license file](https://github.com/musescore/MuseScore/blob/master/LICENSE.txt) in the same directory.
 
-| Expressions | Articulations | Repeats |
-| --- | --- | --- |
-| ![Expression Selection dialog with dynamics](docs/images/reprise-notation/expressions.png) | ![Articulation Selection dialog with notation symbols](docs/images/reprise-notation/articulations.png) | ![Repeat Selection dialog with barlines, endings, and jumps](docs/images/reprise-notation/repeats.png) |
+## Packages
 
-*Screenshots show Scheherazade by Nikolai Rimsky-Korsakov.*
+See [Code Structure on Wiki](https://github.com/musescore/MuseScore/wiki/CodeStructure)
 
-## Bring over a score from Finale
+## Building
 
-Export the score as **MusicXML** in Finale, then open it in Reprise Notation. Review the layout after importing.
+**Read the [Compilation section](https://github.com/musescore/MuseScore/wiki/Set-up-developer-environment) of the [MuseScore Wiki](https://github.com/musescore/MuseScore/wiki) for a complete build walkthrough and a list of dependencies.**
 
-## Availability and feedback
+### Getting sources
 
-Get Reprise Notation for Windows from the [Microsoft Store](https://apps.microsoft.com/detail/9p6v1l676p93). See the [project website](https://emanuelecampilongo.com/software/reprise-notation) for more information.
+If using git to download repo of entire code history, type:
 
-Send bug reports, feature suggestions, and proposed code changes to [info@emanuelecampilongo.com](mailto:info@emanuelecampilongo.com). To copy the address from the app, open **Help → Feedback…**. See [Contributing to Reprise Notation](CONTRIBUTING.md) for what to include and how to build the app.
+    git clone  --recurse-submodules https://github.com/musescore/MuseScore.git
+    cd MuseScore
 
-## Source code and credits
+(The `--recurse-submodules` ensures that the [`muse_framework`](https://github.com/musescore/muse_framework) git submodule is checked out into the `muse/` subdirectory.)
 
-Reprise Notation is an independent project by [Emanuele Campilongo](https://emanuelecampilongo.com/), based on the work of the [MuseScore Studio project](https://github.com/musescore/MuseScore) and its contributors. The code is distributed under the [GNU General Public License, version 3](LICENSE.txt).
+Otherwise, you can just download the latest source release tarball from the [Releases page](https://github.com/musescore/MuseScore/releases), and then from your download directory type:
 
-To build the app, see the [MuseScore Studio developer setup guide](https://github.com/musescore/MuseScore/wiki/Set-up-developer-environment) and the [Reprise Notation MSIX packaging instructions](buildscripts/packaging/Windows/REPRISE-DISTRIBUTION.md).
+    tar xzf MuseScore-x.x.x.tar.gz
+    cd MuseScore-x.x.x
 
-[Reprise Notation Privacy Policy](PRIVACY.md)
+### Release Build
+
+To compile MuseScore Studio for release, type:
+
+    cmake -P build.cmake -DCMAKE_BUILD_TYPE=Release
+
+On MacOS, append `-G Ninja` in order to use the `ninja` build tool (which you may need to install), since this
+is required to compile Swift components.
+
+If something goes wrong, append the word "clean" to the above command to delete the build subdirectory:
+
+    cmake -P build.cmake -DCMAKE_BUILD_TYPE=Release clean
+
+Then try running the first command again.
+
+### Running
+
+To start MuseScore Studio, type:
+
+    cmake -P build.cmake -DCMAKE_BUILD_TYPE=Release run
+
+Or run the compiled executable directly.
+
+### Debug Build
+
+A debug version can be built and run by replacing `-DCMAKE_BUILD_TYPE=Release`
+with `-DCMAKE_BUILD_TYPE=Debug` in the above commands.
+
+If you omit the `-DCMAKE_BUILD_TYPE` option entirely then `RelWithDebInfo` is
+used by default, as it provides a useful compromise between Release and Debug.
+
+### Testing
+
+See the [Unit tests section](https://github.com/musescore/MuseScore/wiki/Unit-tests) of the [MuseScore Studio Wiki](https://github.com/musescore/MuseScore/wiki) for instructions on how to run the test suite.
+
+### Code Formatting
+
+Run `./hooks/install.sh` to install a pre-commit hook that will format your staged files. Requires that you install `uncrustify`.
+
+If you have problems, please report them. To uninstall, run `./hooks/uninstall.sh`.

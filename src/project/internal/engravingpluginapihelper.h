@@ -25,18 +25,21 @@
 #include "engraving/iengravingpluginapihelper.h"
 
 #include "modularity/ioc.h"
-#include "context/iglobalcontext.h"
-#include "iprojectfilescontroller.h"
+#include "async/asyncable.h"
+#include "project/iprojectsession.h"
 #include "iexportprojectscenario.h"
 #include "inotationwritersregister.h"
+#include "iopenprojectscenario.h"
+#include "icloseprojectscenario.h"
 
 namespace mu::project {
-class EngravingPluginAPIHelper : public engraving::IEngravingPluginAPIHelper, public muse::Contextable
+class EngravingPluginAPIHelper : public engraving::IEngravingPluginAPIHelper, public muse::Contextable, public muse::async::Asyncable
 {
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
-    muse::ContextInject<IProjectFilesController> projectFilesController = { this };
+    muse::GlobalInject<INotationWritersRegister> writers;
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
+    muse::ContextInject<IOpenProjectScenario> openProjectScenario = { this };
+    muse::ContextInject<ICloseProjectScenario> closeProjectController = { this };
     muse::ContextInject<IExportProjectScenario> exportProjectScenario = { this };
-    muse::ContextInject<INotationWritersRegister> writers = { this };
 
 public:
     EngravingPluginAPIHelper(const muse::modularity::ContextPtr& iocCtx)

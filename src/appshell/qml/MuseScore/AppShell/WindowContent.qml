@@ -24,13 +24,15 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 
+import Muse.Dock
+import Muse.Interactive
 import Muse.Ui
 import Muse.UiComponents
-import Muse.Dock
 import MuseScore.AppShell
 
 import "./HomePage"
 import "./NotationPage"
+import "./NotationReviewPage"
 import "./PublishPage"
 import "./DevTools"
 
@@ -40,8 +42,8 @@ DockWindow {
     objectName: "WindowContent"
 
     onPageLoaded: {
+        console.log("WindowContent::onPageLoaded")
         interactiveProvider.onPageOpened()
-        window.opacity = 1.0
     }
 
     InteractiveProvider {
@@ -85,7 +87,7 @@ DockWindow {
                 }
 
                 onSelected: function(uri) {
-                    api.launcher.open(uri)
+                    root.openPage(uri)
                 }
 
                 Component.onCompleted: {
@@ -101,6 +103,10 @@ DockWindow {
         },
 
         NotationPage {
+            topToolbarKeyNavSec: topToolbarKeyNavSec
+        },
+
+        NotationReviewPage {
             topToolbarKeyNavSec: topToolbarKeyNavSec
         },
 

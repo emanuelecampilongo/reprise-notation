@@ -28,7 +28,7 @@
 #include "async/asyncable.h"
 
 #include "modularity/ioc.h"
-#include "iinteractive.h"
+#include "interactive/iinteractive.h"
 #include "imusesoundsrepository.h"
 
 namespace mu::musesounds {
@@ -42,8 +42,8 @@ class MuseSoundsListModel : public QAbstractListModel, public muse::async::Async
 
     QML_ELEMENT
 
+    muse::GlobalInject<IMuseSoundsRepository> repository;
     muse::ContextInject<muse::IInteractive> interactive = { this };
-    muse::ContextInject<IMuseSoundsRepository> repository = { this };
 
 public:
     explicit MuseSoundsListModel(QObject* parent = nullptr);
@@ -67,15 +67,15 @@ signals:
 
 private:
     enum Roles {
-        rCatalogueTitle = Qt::UserRole + 1,
-        rCatalogueSoundLibraries
+        rCatalogTitle = Qt::UserRole + 1,
+        rCatalogSoundLibraries
     };
 
-    void setSoundsCatalogs(const SoundCatalogueInfoList& soundsCatalogs);
+    void setSoundsCatalogs(const SoundCatalogInfoList& soundsCatalogs);
     void applyFilter(bool narrowing = false);
 
-    SoundCatalogueInfoList m_soundsCatalogs;
-    SoundCatalogueInfoList m_filteredCatalogs;
+    SoundCatalogInfoList m_soundsCatalogs;
+    SoundCatalogInfoList m_filteredCatalogs;
     QString m_searchText;
 };
 }

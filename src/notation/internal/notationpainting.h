@@ -19,8 +19,8 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef MU_NOTATION_NOTATIONPAINTING_H
-#define MU_NOTATION_NOTATIONPAINTING_H
+
+#pragma once
 
 #include "../inotationpainting.h"
 
@@ -28,7 +28,7 @@
 #include "../inotationconfiguration.h"
 #include "engraving/iengravingconfiguration.h"
 #include "engraving/rendering/iscorerenderer.h"
-#include "ui/iuiconfiguration.h"
+#include "ui/iuicontextconfiguration.h"
 
 namespace mu::engraving {
 class Score;
@@ -41,11 +41,11 @@ class NotationPainting : public INotationPainting, public muse::Contextable
 {
     muse::GlobalInject<INotationConfiguration> configuration;
     muse::GlobalInject<engraving::IEngravingConfiguration> engravingConfiguration;
-    muse::GlobalInject<muse::ui::IUiConfiguration> uiConfiguration;
-    muse::ContextInject<engraving::rendering::IScoreRenderer> scoreRenderer = { this };
+    muse::GlobalInject<engraving::rendering::IScoreRenderer> scoreRenderer;
+    muse::ContextInject<muse::ui::IUiContextConfiguration> uiConfiguration = { this };
 
 public:
-    NotationPainting(Notation* notation, const muse::modularity::ContextPtr& ctx);
+    NotationPainting(Notation* notation);
 
     void setViewMode(const ViewMode& viewMode) override;
     ViewMode viewMode() const override;
@@ -55,7 +55,7 @@ public:
     muse::SizeF pageSizeInch() const override;
     muse::SizeF pageSizeInch(const Options& opt) const override;
 
-    void paintView(muse::draw::Painter* painter, const muse::RectF& frameRect, bool isPrinting, int visibleVoice = -1) override;
+    void paintView(muse::draw::Painter* painter, const muse::RectF& frameRect, bool isPrinting, bool isAutomation) override;
     void paintPdf(muse::draw::Painter* painter, const Options& opt) override;
     void paintPrint(muse::draw::Painter* painter, const Options& opt) override;
     void paintPng(muse::draw::Painter* painter, const Options& opt) override;
@@ -74,5 +74,3 @@ private:
     muse::async::Notification m_viewModeChanged;
 };
 }
-
-#endif // MU_NOTATION_NOTATIONPAINTING_H

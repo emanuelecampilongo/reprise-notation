@@ -36,8 +36,8 @@ qt_add_qml_module(preferences_qml
         braillepreferencesmodel.h
         canvaspreferencesmodel.cpp
         canvaspreferencesmodel.h
-        commonaudioapiconfigurationmodel.cpp
-        commonaudioapiconfigurationmodel.h
+        commonaudiodriverconfigurationmodel.cpp
+        commonaudiodriverconfigurationmodel.h
         folderspreferencesmodel.cpp
         folderspreferencesmodel.h
         generalpreferencesmodel.cpp
@@ -81,7 +81,7 @@ qt_add_qml_module(preferences_qml
 
         internal/AccentColorsSection.qml
         internal/AdvancedTopSection.qml
-        internal/AudioApiSection.qml
+        internal/AudioDriverSection.qml
         internal/AudioEngineSection.qml
         internal/AutomaticUpdateSection.qml
         internal/AutoSaveSection.qml
@@ -91,10 +91,9 @@ qt_add_qml_module(preferences_qml
         internal/CharsetsSection.qml
         internal/ColorAndWallpaperSection.qml
         internal/ComboBoxWithTitle.qml
-        internal/CommonAudioApiConfiguration.qml
+        internal/CommonAudioDriverConfiguration.qml
         internal/DefaultStyleSection.qml
         internal/FoldersSection.qml
-        internal/FFmpegSection.qml
         internal/ImportStyleSection.qml
         internal/IncrementalPropertyControlWithTitle.qml
         internal/KeyboardLayoutsSection.qml
@@ -129,6 +128,7 @@ qt_add_qml_module(preferences_qml
         internal/UiFontSection.qml
         internal/WelcomeDialogSection.qml
         internal/ZoomSection.qml
+        internal/FFmpegSection.qml
     IMPORTS
         TARGET muse_ui_qml
         TARGET muse_uicomponents_qml

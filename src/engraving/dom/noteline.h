@@ -20,21 +20,20 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef MU_ENGRAVING_NOTELINE_H
-#define MU_ENGRAVING_NOTELINE_H
+#pragma once
 
 #include "textlinebase.h"
 
 namespace mu::engraving {
+class NoteLine;
+
 class NoteLineSegment final : public TextLineBaseSegment
 {
     OBJECT_ALLOCATOR(engraving, NoteLineSegment)
     DECLARE_CLASSOF(ElementType::NOTELINE_SEGMENT)
 
-    Sid getPropertyStyle(Pid) const override;
-
 public:
-    NoteLineSegment(Spanner* sp, System* parent);
+    NoteLineSegment(NoteLine* sp);
 
     NoteLine* noteLine() const { return toNoteLine(spanner()); }
 
@@ -48,16 +47,17 @@ class NoteLine final : public TextLineBase
     OBJECT_ALLOCATOR(engraving, NoteLine)
     DECLARE_CLASSOF(ElementType::NOTELINE)
 
-    Sid getPropertyStyle(Pid) const override;
-
 public:
-    NoteLine(EngravingItem* parent);
+    NoteLine(DummyParentOr<Note> parent);
     NoteLine(const NoteLine&);
     ~NoteLine() {}
 
     NoteLine* clone() const override { return new NoteLine(*this); }
+    void setOwnershipParent(DummyParentOr<Note> parent) { EngravingItem::setOwnershipParent(parent); }
 
-    LineSegment* createLineSegment(System* parent) override;
+    Anchor anchor() const override { return Anchor::NOTE; }
+
+    LineSegment* createLineSegment() override;
 
     PropertyValue propertyDefault(Pid) const override;
     PropertyValue getProperty(Pid) const override;
@@ -71,8 +71,12 @@ public:
     void reset() override;
 
     bool enforceMinLength() { return m_lineEndPlacement != NoteLineEndPlacement::LEFT_EDGE; }
+
+protected:
+    Sid defaultPosSid() const override;
+    bool isInSpannerMap() const override { return false; }
+
 private:
     NoteLineEndPlacement m_lineEndPlacement = NoteLineEndPlacement::OFFSET_ENDS;
 };
-} // namespace mu::engraving
-#endif
+}

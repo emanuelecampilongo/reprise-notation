@@ -81,6 +81,9 @@ class IndicatorIcon;
 class Image;
 class InstrumentChange;
 class InstrumentName;
+
+class JianpuDurationLine;
+class JianpuOctaveDot;
 class Jump;
 
 class KeySig;
@@ -108,10 +111,10 @@ class NoteDot;
 class NoteLineSegment;
 
 class Ornament;
-
 class Ottava;
 class OttavaSegment;
 
+class PageLockIndicator;
 class PalmMute;
 class PalmMuteSegment;
 class Parenthesis;
@@ -242,6 +245,8 @@ private:
     static void draw(const InstrumentChange* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const InstrumentName* item, muse::draw::Painter* painter, const PaintOptions& opt);
 
+    static void draw(const JianpuDurationLine* item, muse::draw::Painter* painter, const PaintOptions& opt);
+    static void draw(const JianpuOctaveDot* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const Jump* item, muse::draw::Painter* painter, const PaintOptions& opt);
 
     static void draw(const KeySig* item, muse::draw::Painter* painter, const PaintOptions& opt);
@@ -268,6 +273,7 @@ private:
     static void draw(const Ornament* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const OttavaSegment* item, muse::draw::Painter* painter, const PaintOptions& opt);
 
+    static void draw(const PageLockIndicator* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const Parenthesis* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const PartialTieSegment* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const PalmMuteSegment* item, muse::draw::Painter* painter, const PaintOptions& opt);
@@ -287,6 +293,7 @@ private:
     static void draw(const StaffLines* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const StaffState* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const StaffText* item, muse::draw::Painter* painter, const PaintOptions& opt);
+    static void draw(const StaveSharingLabel* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const StaffTypeChange* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const Stem* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const StemSlash* item, muse::draw::Painter* painter, const PaintOptions& opt);
@@ -322,7 +329,6 @@ private:
     static void drawTextBase(const TextBase* item, muse::draw::Painter* painter, const PaintOptions& opt);
     static void draw(const TextBlock& textBlock, const TextBase* item, muse::draw::Painter* painter);
     static void draw(const TextFragment& textFragment, const TextBase* item, muse::draw::Painter* painter);
-    static void drawTextWorkaround(const TextFragment& textFragment, const TextBase* item, muse::draw::Painter* painter);
     static void drawTextLineBaseSegment(const TextLineBaseSegment* item, muse::draw::Painter* painter, const PaintOptions& opt);
 
     static void setMask(const EngravingItem* item, muse::draw::Painter* painter);

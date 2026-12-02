@@ -32,7 +32,7 @@ class ChordRest;
 class Factory;
 class Skyline;
 class System;
-class Beam;
+class Transaction;
 enum class ActionIconType : signed char;
 enum class SpannerSegmentType : unsigned char;
 
@@ -68,7 +68,12 @@ public:
 
     void reset() override;
 
-    System* system() const { return toSystem(explicitParent()); }
+    //! A beam has no owner: its lifetime is managed by the chord/rests it beams,
+    //! which drop it through ChordRest::removeDeleteBeam() once it runs empty.
+    //! The system it is drawn on is that of its first chord/rest.
+    System* system() const;
+    EngravingItem* layoutParent() const override;
+    EngravingItem* accessibleParentItem() const override;
 
     const std::vector<ChordRest*>& elements() const { return m_elements; }
     std::vector<ChordRest*>& elements() { return m_elements; }
@@ -84,9 +89,6 @@ public:
 
     void move(const PointF&) override;
 
-    void setId(int i) const { m_id = i; }
-    int id() const { return m_id; }
-
     void setDirection(DirectionV d) override;
 
     void calcBeamBreaks(const ChordRest* chord, const ChordRest* prevChord, int level, bool& isBroken32, bool& isBroken64) const;
@@ -94,7 +96,7 @@ public:
     //!Note Unfortunately we have no FEATHERED_BEAM_MODE for now int BeamMode enum, so we'll handle this locally
     void setAsFeathered(const bool slower);
     bool acceptDrop(EditData&) const override;
-    EngravingItem* drop(EditData&) override;
+    EngravingItem* drop(Transaction& tx, EditData&) override;
 
     double growLeft() const { return m_growLeft; }
     double growRight() const { return m_growRight; }
@@ -178,7 +180,7 @@ private:
 
     friend class Factory;
     friend class BeamSegment;
-    Beam(System* parent);
+    Beam(Score* parent);
     Beam(const Beam&);
 
     void initBeamEditData(EditData& ed);
@@ -205,8 +207,6 @@ private:
     const StaffType* m_tab = nullptr;
 
     std::vector<BeamFragment*> m_fragments; // beam splits across systems
-
-    mutable int m_id = 0;                // used in read()/write()
 
     int m_minCRMove = 0;                   // set in layout1()
     int m_maxCRMove = 0;

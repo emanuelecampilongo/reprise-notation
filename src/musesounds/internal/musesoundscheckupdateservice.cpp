@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-CLA-applies
  *
- * MuseScore
+ * MuseScore Studio
  * Music Composition & Notation
  *
  * Copyright (C) 2025 MuseScore Limited and others
@@ -54,9 +54,9 @@ Ret MuseSoundsCheckUpdateService::needCheckForUpdate() const
 #elif defined(Q_OS_MAC)
     //! NOTE: If there is installed MuseHub, but we can't open it, then we shouldn't check update
     static const std::string MUSEHUB_APP_IDENTIFIER = "com.muse.hub";
-    bool isMuseHubExists = interactive()->isAppExists(MUSEHUB_APP_IDENTIFIER);
+    bool isMuseHubExists = platformInteractive()->isAppExists(MUSEHUB_APP_IDENTIFIER);
     if (isMuseHubExists) {
-        bool canOpenMuseHubByUniversalUrl = interactive()->canOpenApp(MUSEHUB_APP_URI);
+        bool canOpenMuseHubByUniversalUrl = platformInteractive()->canOpenApp(MUSEHUB_APP_URI);
         return canOpenMuseHubByUniversalUrl;
     }
 
@@ -71,11 +71,6 @@ Promise<RetVal<ReleaseInfo> > MuseSoundsCheckUpdateService::checkForUpdate()
     return Promise<muse::RetVal<ReleaseInfo> >([this](auto resolve, auto) {
         m_lastCheckResult.val = ReleaseInfo();
         m_lastCheckResult.ret = muse::make_ok();
-
-        if (!needCheckForUpdate()) {
-            m_lastCheckResult.ret = make_ret(Err::NoUpdate);
-            return resolve(m_lastCheckResult);
-        }
 
         if (configuration()->museSoundsCheckForUpdateTestMode()) {
             return resolve(m_lastCheckResult);

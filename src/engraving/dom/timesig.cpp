@@ -26,6 +26,10 @@
 
 #include "style/style.h"
 
+#include "../editing/edittimesig.h"
+#include "../editing/transaction/transaction.h"
+
+#include "measure.h"
 #include "score.h"
 #include "segment.h"
 #include "staff.h"
@@ -48,7 +52,7 @@ static const ElementStyle tsStyle {
 //    Layout() is static and called in setSig().
 //---------------------------------------------------------
 
-TimeSig::TimeSig(Segment* parent)
+TimeSig::TimeSig(DummyParentOr<Segment> parent)
     : EngravingItem(ElementType::TIMESIG, parent, ElementFlag::ON_STAFF | ElementFlag::MOVABLE | ElementFlag::PLACE_ABOVE)
 {
     initElementStyle(&tsStyle);
@@ -61,9 +65,9 @@ TimeSig::TimeSig(Segment* parent)
     setMinDistance(0.5_sp); // TODO: style
 }
 
-void TimeSig::setParent(Segment* parent)
+void TimeSig::setOwnershipParent(DummyParentOr<Segment> parent)
 {
-    EngravingItem::setParent(parent);
+    EngravingItem::setOwnershipParent(parent);
 }
 
 //---------------------------------------------------------
@@ -102,16 +106,16 @@ bool TimeSig::acceptDrop(EditData& data) const
 //   drop
 //---------------------------------------------------------
 
-EngravingItem* TimeSig::drop(EditData& data)
+EngravingItem* TimeSig::drop(Transaction& tx, EditData& data)
 {
     EngravingItem* e = data.dropElement;
     if (e->isTimeSig()) {
         // change timesig applies to all staves, can't simply set subtype
         // for this one only
-        // ownership of e is transferred to cmdAddTimeSig
+        // ownership of e is transferred to EditTimeSig::addTimeSig
 
         if (tick() != measure()->endTick()) {
-            score()->cmdAddTimeSig(measure(), staffIdx(), toTimeSig(e), false);
+            EditTimeSig::addTimeSig(tx, score(), measure(), staffIdx(), toTimeSig(e), false);
             return nullptr;
         }
 
@@ -126,7 +130,7 @@ EngravingItem* TimeSig::drop(EditData& data)
         }
 
         // Apply change to next measure
-        score()->cmdAddTimeSig(measure()->nextMeasure(), staffIdx(), toTimeSig(e), false);
+        EditTimeSig::addTimeSig(tx, score(), measure()->nextMeasure(), staffIdx(), toTimeSig(e), false);
         return nullptr;
     }
     delete e;
@@ -416,9 +420,9 @@ TimeSigStyle TimeSig::timeSigStyle() const
 double TimeSig::numDist() const
 {
     switch (timeSigPlacement()) {
-    case TimeSigPlacement::NORMAL: return style().styleMM(Sid::timeSigNormalNumDist);
-    case TimeSigPlacement::ABOVE_STAVES: return style().styleMM(Sid::timeSigAboveNumDist);
-    case TimeSigPlacement::ACROSS_STAVES: return style().styleMM(Sid::timeSigAcrossNumDist);
+    case TimeSigPlacement::NORMAL: return style().styleAbsolute(Sid::timeSigNormalNumDist);
+    case TimeSigPlacement::ABOVE_STAVES: return style().styleAbsolute(Sid::timeSigAboveNumDist);
+    case TimeSigPlacement::ACROSS_STAVES: return style().styleAbsolute(Sid::timeSigAcrossNumDist);
     default:
         return 0.0;
     }
@@ -427,10 +431,10 @@ double TimeSig::numDist() const
 double TimeSig::yPos() const
 {
     switch (timeSigPlacement()) {
-    case TimeSigPlacement::NORMAL: return style().styleMM(Sid::timeSigNormalY);
+    case TimeSigPlacement::NORMAL: return style().styleAbsolute(Sid::timeSigNormalY);
     case TimeSigPlacement::ABOVE_STAVES: return (staff()->hasSystemObjectsBelowBottomStaff() ? -1.0 : 1.0)
-               * style().styleMM(Sid::timeSigAboveY);
-    case TimeSigPlacement::ACROSS_STAVES: return style().styleMM(Sid::timeSigAcrossY);
+               * style().styleAbsolute(Sid::timeSigAboveY);
+    case TimeSigPlacement::ACROSS_STAVES: return style().styleAbsolute(Sid::timeSigAcrossY);
     default:
         return 0.0;
     }
@@ -472,7 +476,7 @@ void TimeSig::added()
         return;
     }
 
-    score()->setUpTempoMapLater();
+    score()->updateTicksAndTimeSigMapLater();
 }
 
 void TimeSig::removed()
@@ -481,6 +485,6 @@ void TimeSig::removed()
         return;
     }
 
-    score()->setUpTempoMapLater();
+    score()->updateTicksAndTimeSigMapLater();
 }
 }

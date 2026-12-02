@@ -19,9 +19,15 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "staffsettingsmodel.h"
 
 #include "engraving/types/types.h"
+
+#include "notation/imasternotation.h"
+#include "notation/inotation.h"
+#include "notation/inotationparts.h"
+#include "notation/inotationundostack.h" // IWYU pragma: keep
 
 using namespace mu::instrumentsscene;
 using namespace mu::notation;
@@ -58,6 +64,8 @@ void StaffSettingsModel::load(const QString& staffId)
     emit voicesChanged();
     emit allStaffTypesChanged();
     emit staffTypeChanged();
+    emit longNameChanged();
+    emit shortNameChanged();
 }
 
 QVariantList StaffSettingsModel::voices() const
@@ -101,11 +109,14 @@ QVariantList StaffSettingsModel::allStaffTypes() const
         isPercussion = instrument->useDrumset();
     }
 
-    auto isTypeAllowed = [maxLines, isPercussion](const mu::engraving::StaffType& type) {
+    const bool enableJianpu = notationConfiguration()->enableJianpu();
+
+    auto isTypeAllowed = [maxLines, isPercussion, enableJianpu](const mu::engraving::StaffType& type) {
         switch (type.group()) {
         case mu::engraving::StaffGroup::PERCUSSION: return isPercussion;
         case mu::engraving::StaffGroup::TAB: return type.lines() <= maxLines;
         case mu::engraving::StaffGroup::STANDARD: return true;
+        case mu::engraving::StaffGroup::JIANPU: return enableJianpu;
         }
 
         return false;
@@ -127,7 +138,7 @@ QVariantList StaffSettingsModel::allStaffTypes() const
 
 bool StaffSettingsModel::isMainScore() const
 {
-    return currentNotation() == currentMasterNotation();
+    return currentNotation()->isMaster();
 }
 
 int StaffSettingsModel::staffType() const
@@ -175,7 +186,7 @@ INotationPtr StaffSettingsModel::currentNotation() const
 
 INotationPtr StaffSettingsModel::currentMasterNotation() const
 {
-    return context()->currentMasterNotation()->notation();
+    return context()->masterNotation()->notation();
 }
 
 bool StaffSettingsModel::isSmallStaff() const
@@ -261,6 +272,34 @@ bool StaffSettingsModel::showIfEntireSystemEmpty() const
     return staff->showIfEntireSystemEmpty();
 }
 
+QString StaffSettingsModel::longName() const
+{
+    if (!notationParts()) {
+        return QString();
+    }
+
+    const Staff* staff = notationParts()->staff(m_staffId);
+    if (!staff) {
+        return QString();
+    }
+
+    return staff->staffType()->longName().toQString();
+}
+
+QString StaffSettingsModel::shortName() const
+{
+    if (!notationParts()) {
+        return String();
+    }
+
+    const Staff* staff = notationParts()->staff(m_staffId);
+    if (!staff) {
+        return String();
+    }
+
+    return staff->staffType()->shortName().toQString();
+}
+
 void StaffSettingsModel::setShowIfEntireSystemEmpty(bool value)
 {
     if (!notationParts()) {
@@ -280,6 +319,30 @@ void StaffSettingsModel::setShowIfEntireSystemEmpty(bool value)
     currentNotation()->undoStack()->commitChanges();
 
     emit showIfEntireSystemEmptyChanged();
+}
+
+void StaffSettingsModel::setLongName(QString value)
+{
+    if (m_config.staffType.longName().toQString() == value) {
+        return;
+    }
+
+    m_config.staffType.setLongName(muse::String::fromQString(value));
+    notationParts()->setStaffConfig(m_staffId, m_config);
+
+    emit longNameChanged();
+}
+
+void StaffSettingsModel::setShortName(QString value)
+{
+    if (m_config.staffType.shortName().toQString() == value) {
+        return;
+    }
+
+    m_config.staffType.setShortName(muse::String::fromQString(value));
+    notationParts()->setStaffConfig(m_staffId, m_config);
+
+    emit shortNameChanged();
 }
 
 void StaffSettingsModel::createLinkedStaff()
@@ -302,8 +365,8 @@ void StaffSettingsModel::createLinkedStaff()
 
 INotationPartsPtr StaffSettingsModel::notationParts() const
 {
-    if (context()->currentNotation()) {
-        return context()->currentNotation()->parts();
+    if (INotationPtr notation = context()->currentNotation()) {
+        return notation->parts();
     }
 
     return nullptr;
@@ -311,8 +374,8 @@ INotationPartsPtr StaffSettingsModel::notationParts() const
 
 INotationPartsPtr StaffSettingsModel::masterNotationParts() const
 {
-    if (context()->currentMasterNotation()) {
-        return context()->currentMasterNotation()->parts();
+    if (IMasterNotationPtr master = context()->masterNotation()) {
+        return master->parts();
     }
 
     return nullptr;

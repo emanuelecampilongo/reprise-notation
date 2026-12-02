@@ -36,6 +36,7 @@
 
 #include "addremoveelement.h"
 #include "editspanner.h"
+#include "transaction/transaction.h"
 
 using namespace mu::engraving;
 
@@ -43,7 +44,7 @@ using namespace mu::engraving;
 //   splitMeasure
 //---------------------------------------------------------
 
-void SplitJoinMeasure::splitMeasure(MasterScore* masterScore, const Fraction& tick)
+void SplitJoinMeasure::splitMeasure(Transaction& tx, MasterScore* masterScore, const Fraction& tick)
 {
     Segment* segment = masterScore->tick2segment(tick, false, SegmentType::ChordRest);
 
@@ -84,7 +85,7 @@ void SplitJoinMeasure::splitMeasure(MasterScore* masterScore, const Fraction& ti
         }
         if (start != s->startElement() || end != s->endElement()) {
             spanners.push_back(std::make_tuple(s, s->tick(), s->ticks()));
-            masterScore->undo(new ChangeStartEndSpanner(s, start, end));
+            tx.push(new ChangeStartEndSpanner(s, start, end));
         }
         if (s->tick() < stick && s->tick2() > stick) {
             spanners.push_back(std::make_tuple(s, s->tick(), s->ticks()));
@@ -95,7 +96,7 @@ void SplitJoinMeasure::splitMeasure(MasterScore* masterScore, const Fraction& ti
 
     // create empty measures:
     Score::InsertMeasureOptions options;
-    options.createEmptyMeasures = true;
+    options.createMeasureRests = true;
     options.moveSignaturesClef = false;
     options.moveStaffTypeChanges = false;
     options.ignoreBarLines = true;
@@ -175,7 +176,6 @@ void SplitJoinMeasure::splitMeasure(MasterScore* masterScore, const Fraction& ti
         Staff* staff = masterScore->staves().at(staffIdx);
         if (staff->isStaffTypeStartFrom(stick)) {
             StaffTypeChange* stc = Factory::createStaffTypeChange(m1);
-            stc->setParent(m1);
             stc->setTrack(staffIdx * VOICES);
             masterScore->addElement(stc);
         }
@@ -186,7 +186,7 @@ void SplitJoinMeasure::splitMeasure(MasterScore* masterScore, const Fraction& ti
 //   joinMeasure
 //---------------------------------------------------------
 
-void SplitJoinMeasure::joinMeasures(MasterScore* masterScore, const Fraction& tick1, const Fraction& tick2)
+void SplitJoinMeasure::joinMeasures(Transaction& tx, MasterScore* masterScore, const Fraction& tick1, const Fraction& tick2)
 {
     Measure* m1 = masterScore->tick2measure(tick1);
     Measure* m2 = masterScore->tick2measure(tick2);
@@ -252,7 +252,7 @@ void SplitJoinMeasure::joinMeasures(MasterScore* masterScore, const Fraction& ti
     masterScore->deleteMeasures(m1, m2, true);
 
     Score::InsertMeasureOptions options;
-    options.createEmptyMeasures = true;
+    options.createMeasureRests = true;
     options.moveSignaturesClef = false;
     options.moveStaffTypeChanges = false;
     options.ignoreBarLines = true;
@@ -269,7 +269,6 @@ void SplitJoinMeasure::joinMeasures(MasterScore* masterScore, const Fraction& ti
         Staff* staff = masterScore->staves().at(staffIdx);
         if (staff->isStaffTypeStartFrom(tick1)) {
             StaffTypeChange* stc = engraving::Factory::createStaffTypeChange(joinedMeasure);
-            stc->setParent(joinedMeasure);
             stc->setTrack(staffIdx * VOICES);
             masterScore->addElement(stc);
         }
@@ -322,14 +321,14 @@ void SplitJoinMeasure::joinMeasures(MasterScore* masterScore, const Fraction& ti
                             TimeSig* nsig = Factory::copyTimeSig(*timeSig);
                             nsig->setScore(linkedScore);
                             nsig->setTrack(track);
-                            nsig->setParent(nextTSeg);
+                            nsig->setOwnershipParent(nextTSeg);
 
                             linkedScore->doUndoAddElement(nsig);
 
                             if (!lts) {
                                 lts = nsig;
                             } else {
-                                linkedScore->undo(new Link(lts, nsig));
+                                tx.push(new Link(lts, nsig));
                             }
                         }
                         linkedScore->doUndoRemoveElement(timeSig);

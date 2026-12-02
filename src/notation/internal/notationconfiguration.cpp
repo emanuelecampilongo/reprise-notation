@@ -45,6 +45,7 @@ static const Settings::Key BACKGROUND_WALLPAPER_PATH(module_name, "ui/canvas/bac
 static const Settings::Key BACKGROUND_USE_COLOR(module_name, "ui/canvas/background/useColor");
 
 static const Settings::Key FOREGROUND_COLOR(module_name, "ui/canvas/foreground/color");
+static const Settings::Key INVERTED_FOREGROUND_COLOR(module_name, "ui/canvas/foreground/invertedColor");
 static const Settings::Key FOREGROUND_WALLPAPER_PATH(module_name, "ui/canvas/foreground/wallpaper");
 static const Settings::Key FOREGROUND_USE_COLOR(module_name, "ui/canvas/foreground/useColor");
 
@@ -59,12 +60,16 @@ static const Settings::Key USE_NOTE_INPUT_CURSOR_IN_INPUT_BY_DURATION(module_nam
 
 static const Settings::Key THIN_NOTE_INPUT_CURSOR(module_name, "ui/canvas/thinNoteInputCursor");
 
+static const Settings::Key ENABLE_JIANPU(module_name, "notation/enableJianpu");
+
 static const Settings::Key SELECTION_PROXIMITY(module_name, "ui/canvas/misc/selectionProximity");
 
 static const Settings::Key DEFAULT_ZOOM_TYPE(module_name, "ui/canvas/zoomDefaultType");
 static const Settings::Key DEFAULT_ZOOM(module_name, "ui/canvas/zoomDefaultLevel");
 static const Settings::Key KEYBOARD_ZOOM_PRECISION(module_name, "ui/canvas/zoomPrecisionKeyboard");
 static const Settings::Key MOUSE_ZOOM_PRECISION(module_name, "ui/canvas/zoomPrecisionMouse");
+
+static const Settings::Key CURRENT_AUTOMATION_LANE(module_name, "notation/automation/currentLane");
 
 static const Settings::Key USER_STYLES_PATH(module_name, "application/paths/myStyles");
 static const Settings::Key USER_MUSIC_FONTS_PATH(module_name, "application/paths/myMusicFonts");
@@ -73,6 +78,7 @@ static const Settings::Key DEFAULT_NOTE_INPUT_METHOD(module_name, "score/default
 
 static const Settings::Key ADD_ACCIDENTAL_ARTICULATIONS_DOTS_TO_NEXT_NOTE_ENTERED(module_name,
                                                                                   "score/addAccidentalDotsArticulationsToNextNoteEntered");
+static const Settings::Key TUPLET_COMMANDS_SELECTED_DURATION_AS(module_name, "score/tupletCommandsSelectedDurationAs");
 
 static const Settings::Key IS_MIDI_INPUT_ENABLED(module_name, "io/midi/enableInput");
 static const Settings::Key START_NOTE_INPUT_AT_SELECTED_NOTE_REST_WHEN_PRESSING_MIDI_KEY(module_name,
@@ -121,6 +127,12 @@ static const std::map<NoteInputMethod, std::string> NOTE_INPUT_METHOD_TO_STR {
 
 void NotationConfiguration::init()
 {
+    engravingConfiguration()->displayedDefaultColorChanged().onReceive(this, [this](bool inverted, const Color&) {
+        if (inverted == shouldInvertScore()) {
+            m_notationColorChanged.notify();
+        }
+    });
+
     settings()->setDefaultValue(BACKGROUND_USE_COLOR, Val(true));
     settings()->valueChanged(BACKGROUND_USE_COLOR).onReceive(nullptr, [this](const Val&) {
         m_backgroundChanged.notify();
@@ -129,6 +141,10 @@ void NotationConfiguration::init()
     if (uiConfiguration()) {
         uiConfiguration()->currentThemeChanged().onNotify(this, [this]() {
             m_backgroundChanged.notify();
+            if (scoreInversionEnabled() && isOnlyInvertInDarkTheme()) {
+                m_foregroundChanged.notify();
+                m_notationColorChanged.notify();
+            }
         });
     }
 
@@ -167,16 +183,25 @@ void NotationConfiguration::init()
         m_foregroundChanged.notify();
     });
 
+    settings()->setDefaultValue(INVERTED_FOREGROUND_COLOR, Val(QColor("#141416")));
+    settings()->valueChanged(INVERTED_FOREGROUND_COLOR).onReceive(nullptr, [this](const Val&) {
+        m_foregroundChanged.notify();
+    });
+
     settings()->setDefaultValue(INVERT_SCORE_COLOR, Val(false));
     settings()->valueChanged(INVERT_SCORE_COLOR).onReceive(nullptr, [this](const Val&) {
         m_scoreInversionChanged.notify();
         m_foregroundChanged.notify();
+        m_notationColorChanged.notify();
     });
 
     settings()->setDefaultValue(ONLY_INVERT_IN_DARK_THEME, Val(false));
     settings()->valueChanged(ONLY_INVERT_IN_DARK_THEME).onReceive(nullptr, [this](const Val&) {
         m_isOnlyInvertInDarkThemeChanged.notify();
-        m_foregroundChanged.notify();
+        if (scoreInversionEnabled()) {
+            m_foregroundChanged.notify();
+            m_notationColorChanged.notify();
+        }
     });
 
     settings()->setDefaultValue(NOTE_INPUT_PREVIEW_COLOR, Val(selectionColor()));
@@ -189,6 +214,8 @@ void NotationConfiguration::init()
     });
 
     settings()->setDefaultValue(THIN_NOTE_INPUT_CURSOR, Val(false)); // accessible via DevTools/Settings
+
+    settings()->setDefaultValue(ENABLE_JIANPU, Val(false));
 
     settings()->setDefaultValue(FOREGROUND_WALLPAPER_PATH, Val());
     settings()->valueChanged(FOREGROUND_WALLPAPER_PATH).onReceive(nullptr, [this](const Val&) {
@@ -207,6 +234,11 @@ void NotationConfiguration::init()
     settings()->setDefaultValue(MOUSE_ZOOM_PRECISION, Val(6));
     settings()->valueChanged(MOUSE_ZOOM_PRECISION).onReceive(this, [this](const Val&) {
         m_mouseZoomPrecisionChanged.notify();
+    });
+
+    settings()->setDefaultValue(CURRENT_AUTOMATION_LANE, Val(AutomationLane::Dynamics));
+    settings()->valueChanged(CURRENT_AUTOMATION_LANE).onReceive(this, [this](const Val&) {
+        m_currentAutomationLaneChanged.notify();
     });
 
     settings()->setDefaultValue(USER_STYLES_PATH, Val(globalConfiguration()->userDataPath() + "/Styles"));
@@ -244,6 +276,11 @@ void NotationConfiguration::init()
         m_addAccidentalDotsArticulationsToNextNoteEnteredChanged.notify();
     });
 
+    settings()->setDefaultValue(TUPLET_COMMANDS_SELECTED_DURATION_AS, Val(engraving::TupletSelectedDuration::SUBDIVISION));
+    settings()->valueChanged(TUPLET_COMMANDS_SELECTED_DURATION_AS).onReceive(this, [this](const Val&) {
+        m_tupletCommandsSelectedDurationAsChanged.notify();
+    });
+
     settings()->setDefaultValue(SELECTION_PROXIMITY, Val(2));
     settings()->valueChanged(SELECTION_PROXIMITY).onReceive(this, [this](const Val& val) {
         m_selectionProximityChanged.send(val.toInt());
@@ -272,6 +309,9 @@ void NotationConfiguration::init()
     });
 
     settings()->setDefaultValue(IS_COUNT_IN_ENABLED, Val(false));
+    settings()->valueChanged(IS_COUNT_IN_ENABLED).onReceive(this, [this](const Val&) {
+        m_isCountInEnabledChanged.notify();
+    });
 
     settings()->setDefaultValue(IS_PLAY_CHORD_SYMBOLS_ENABLED, Val(true));
     settings()->valueChanged(IS_PLAY_CHORD_SYMBOLS_ENABLED).onReceive(nullptr, [this](const Val&) {
@@ -345,11 +385,22 @@ void NotationConfiguration::init()
 
 QColor NotationConfiguration::notationColor() const
 {
-    if (shouldInvertScore()) {
-        return engravingConfiguration()->scoreInversionColor().toQColor();
-    }
+    return engravingConfiguration()->displayedDefaultColor(shouldInvertScore()).toQColor();
+}
 
-    return engravingConfiguration()->defaultColor().toQColor();
+void NotationConfiguration::setNotationColor(const QColor& color)
+{
+    engravingConfiguration()->setDisplayedDefaultColor(color, shouldInvertScore());
+}
+
+muse::async::Notification NotationConfiguration::notationColorChanged() const
+{
+    return m_notationColorChanged;
+}
+
+void NotationConfiguration::resetNotationColor()
+{
+    engravingConfiguration()->resetDisplayedDefaultColors();
 }
 
 QColor NotationConfiguration::backgroundColor() const
@@ -436,7 +487,7 @@ muse::async::Notification NotationConfiguration::backgroundChanged() const
 QColor NotationConfiguration::foregroundColor() const
 {
     if (shouldInvertScore()) {
-        return QColorConstants::Black;
+        return settings()->value(INVERTED_FOREGROUND_COLOR).toQColor();
     }
 
     return settings()->value(FOREGROUND_COLOR).toQColor();
@@ -444,7 +495,11 @@ QColor NotationConfiguration::foregroundColor() const
 
 void NotationConfiguration::setForegroundColor(const QColor& color)
 {
-    settings()->setSharedValue(FOREGROUND_COLOR, Val(color));
+    if (shouldInvertScore()) {
+        settings()->setSharedValue(INVERTED_FOREGROUND_COLOR, Val(color));
+    } else {
+        settings()->setSharedValue(FOREGROUND_COLOR, Val(color));
+    }
 }
 
 muse::io::path_t NotationConfiguration::foregroundWallpaperPath() const
@@ -488,6 +543,7 @@ void NotationConfiguration::setForegroundUseColor(bool value)
 void NotationConfiguration::resetForeground()
 {
     settings()->setSharedValue(FOREGROUND_COLOR, settings()->defaultValue(FOREGROUND_COLOR));
+    settings()->setSharedValue(INVERTED_FOREGROUND_COLOR, settings()->defaultValue(INVERTED_FOREGROUND_COLOR));
     settings()->setSharedValue(FOREGROUND_USE_COLOR, settings()->defaultValue(FOREGROUND_USE_COLOR));
     settings()->setSharedValue(FOREGROUND_WALLPAPER_PATH, settings()->defaultValue(FOREGROUND_WALLPAPER_PATH));
     settings()->setSharedValue(INVERT_SCORE_COLOR, settings()->defaultValue(INVERT_SCORE_COLOR));
@@ -577,6 +633,11 @@ bool NotationConfiguration::thinNoteInputCursor() const
     return settings()->value(THIN_NOTE_INPUT_CURSOR).toBool();
 }
 
+bool NotationConfiguration::enableJianpu() const
+{
+    return settings()->value(ENABLE_JIANPU).toBool();
+}
+
 QColor NotationConfiguration::loopMarkerColor() const
 {
     return QColor(0x2456AA);
@@ -659,21 +720,26 @@ Notification NotationConfiguration::defaultZoomChanged() const
     return m_defaultZoomChanged;
 }
 
-qreal NotationConfiguration::scalingFromZoomPercentage(int zoomPercentage) const
-{
-    return zoomPercentage / 100.0 * notationScaling();
-}
-
-int NotationConfiguration::zoomPercentageFromScaling(qreal scaling) const
-{
-    return std::round(scaling * 100.0 / notationScaling());
-}
-
 QList<int> NotationConfiguration::possibleZoomPercentageList() const
 {
     return {
         5, 10, 15, 25, 50, 75, 100, 150, 200, 400, 800, 1600
     };
+}
+
+AutomationLane NotationConfiguration::currentAutomationLane() const
+{
+    return settings()->value(CURRENT_AUTOMATION_LANE).toEnum<AutomationLane>();
+}
+
+void NotationConfiguration::setCurrentAutomationLane(AutomationLane lane)
+{
+    settings()->setSharedValue(CURRENT_AUTOMATION_LANE, Val(lane));
+}
+
+Notification NotationConfiguration::currentAutomationLaneChanged() const
+{
+    return m_currentAutomationLaneChanged;
 }
 
 int NotationConfiguration::mouseZoomPrecision() const
@@ -791,6 +857,21 @@ void NotationConfiguration::setAddAccidentalDotsArticulationsToNextNoteEntered(b
 muse::async::Notification NotationConfiguration::addAccidentalDotsArticulationsToNextNoteEnteredChanged() const
 {
     return m_addAccidentalDotsArticulationsToNextNoteEnteredChanged;
+}
+
+engraving::TupletSelectedDuration NotationConfiguration::tupletCommandsSelectedDurationAs() const
+{
+    return settings()->value(TUPLET_COMMANDS_SELECTED_DURATION_AS).toEnum<engraving::TupletSelectedDuration>();
+}
+
+void NotationConfiguration::setTupletCommandsSelectedDurationAs(engraving::TupletSelectedDuration selectedDurationAs)
+{
+    settings()->setSharedValue(TUPLET_COMMANDS_SELECTED_DURATION_AS, Val(selectedDurationAs));
+}
+
+muse::async::Notification NotationConfiguration::tupletCommandsSelectedDurationAsChanged() const
+{
+    return m_tupletCommandsSelectedDurationAsChanged;
 }
 
 bool NotationConfiguration::isMidiInputEnabled() const
@@ -924,14 +1005,9 @@ void NotationConfiguration::setIsCountInEnabled(bool enabled)
     settings()->setSharedValue(IS_COUNT_IN_ENABLED, Val(enabled));
 }
 
-double NotationConfiguration::guiScaling() const
+Notification NotationConfiguration::isCountInEnabledChanged() const
 {
-    return uiConfiguration() ? uiConfiguration()->guiScaling() : 1.0;
-}
-
-double NotationConfiguration::notationScaling() const
-{
-    return uiConfiguration() ? uiConfiguration()->physicalDpi() / mu::engraving::DPI : 1.0;
+    return m_isCountInEnabledChanged;
 }
 
 ValCh<muse::Orientation> NotationConfiguration::canvasOrientation() const

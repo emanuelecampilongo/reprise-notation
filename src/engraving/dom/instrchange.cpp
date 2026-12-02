@@ -24,7 +24,10 @@
 
 #include "translation.h"
 
+#include "../editing/editclef.h"
 #include "../editing/editinstrumentchange.h"
+#include "../editing/editkeysig.h"
+#include "../editing/transaction/transaction.h"
 #include "../editing/transpose.h"
 
 #include "keysig.h"
@@ -53,14 +56,14 @@ static const ElementStyle instrumentChangeStyle {
 //   InstrumentChange
 //---------------------------------------------------------
 
-InstrumentChange::InstrumentChange(EngravingItem* parent)
+InstrumentChange::InstrumentChange(DummyParentOr<Segment> parent)
     : TextBase(ElementType::INSTRUMENT_CHANGE, parent, TextStyleType::INSTRUMENT_CHANGE, ElementFlag::MOVABLE | ElementFlag::ON_STAFF)
 {
     initElementStyle(&instrumentChangeStyle);
     m_instrument = new Instrument();
 }
 
-InstrumentChange::InstrumentChange(const Instrument& i, EngravingItem* parent)
+InstrumentChange::InstrumentChange(const Instrument& i, DummyParentOr<Segment> parent)
     : TextBase(ElementType::INSTRUMENT_CHANGE, parent, TextStyleType::INSTRUMENT_CHANGE, ElementFlag::MOVABLE | ElementFlag::ON_STAFF)
 {
     initElementStyle(&instrumentChangeStyle);
@@ -86,11 +89,13 @@ void InstrumentChange::setInstrument(const Instrument& i)
     //_instrument = new Instrument(i);
 }
 
-void InstrumentChange::setupInstrument(const Instrument* instrument)
+void InstrumentChange::setupInstrument(const Instrument* instrument, bool updateText)
 {
     if (!m_init) {
         return;
     }
+
+    Transaction& tx = score()->transactionManager()->currentOrDummyTransaction();
 
     Fraction tickStart = segment()->tick();
     Part* part = staff()->part();
@@ -109,7 +114,7 @@ void InstrumentChange::setupInstrument(const Instrument* instrument)
         if (ClefInfo::symId(oldClefType) != ClefInfo::symId(newClefType)) {
             // If instrument change is at the start of a measure, use the measure as the element, as this will place the instrument change before the barline.
             EngravingItem* element = rtick().isZero() ? toEngravingItem(findMeasure()) : toEngravingItem(this);
-            score()->undoChangeClef(part->staff(i), element, newClefType, true);
+            EditClef::undoChangeClef(tx, score(), part->staff(i), element, newClefType, true);
         }
     }
 
@@ -126,7 +131,7 @@ void InstrumentChange::setupInstrument(const Instrument* instrument)
                 ks.setForInstrumentChange(forInstChange);
                 Key cKey = part->staff(i)->concertKey(tickStart);
                 ks.setConcertKey(cKey);
-                score()->undoChangeKeySig(part->staff(i), tickStart, ks);
+                EditKeySig::undoChangeKeySig(tx, score(), part->staff(i), tickStart, ks);
             }
         }
     }
@@ -135,7 +140,7 @@ void InstrumentChange::setupInstrument(const Instrument* instrument)
     for (EngravingObject* se : linkList()) {
         InstrumentChange* lic = static_cast<InstrumentChange*>(se);
         Instrument* newInstrument = new Instrument(*instrument);
-        lic->score()->undo(new ChangeInstrument(lic, newInstrument));
+        tx.push(new ChangeInstrument(lic, newInstrument));
     }
 
     // transpose for current score only
@@ -148,7 +153,11 @@ void InstrumentChange::setupInstrument(const Instrument* instrument)
         } else {
             tickEnd = Fraction::fromTicks(i->first);
         }
-        Transpose::transpositionChanged(score(), part, oldKv, tickStart, tickEnd);
+        Transpose::transpositionChanged(tx, score(), part, oldKv, tickStart, tickEnd);
+    }
+
+    if (!updateText) {
+        return;
     }
 
     //: The text of an "instrument change" marking. It is an instruction to the player to switch to another instrument.

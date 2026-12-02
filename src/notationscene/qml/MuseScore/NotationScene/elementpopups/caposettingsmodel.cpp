@@ -23,6 +23,9 @@
 #include "caposettingsmodel.h"
 
 #include "engraving/dom/capo.h"
+#include "engraving/dom/part.h"
+#include "engraving/dom/staff.h"
+#include "engraving/dom/stringdata.h"
 
 using namespace mu::notation;
 
@@ -82,7 +85,7 @@ void CapoSettingsModel::init()
         return;
     }
 
-    const mu::engraving::Part* part = m_item->part();
+    const mu::engraving::Part* part = m_item->originPart();
     IF_ASSERT_FAILED(part) {
         return;
     }

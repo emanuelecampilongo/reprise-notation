@@ -55,12 +55,17 @@
 #include "engraving/dom/stafftext.h"
 #include "engraving/dom/stafftype.h"
 #include "engraving/dom/stringdata.h"
+#include "engraving/dom/tempotext.h"
 #include "engraving/dom/tie.h"
 #include "engraving/dom/timesig.h"
 #include "engraving/dom/tremolosinglechord.h"
 #include "engraving/dom/tuplet.h"
 #include "engraving/dom/volta.h"
 #include "engraving/types/symid.h"
+#include "engraving/dom/stringtunings.h"
+#include "engraving/dom/capo.h"
+
+#include "engraving/editing/editchord.h"
 
 #include "guitarprodrumset.h"
 #include "utils.h"
@@ -88,6 +93,7 @@ static TremoloType tremoloType(int division)
     return TremoloType::INVALID_TREMOLO;
 }
 
+static std::unordered_map<uint64_t, mu::engraving::StringData> stringDatas;
 //---------------------------------------------------------
 //   readInfo
 //---------------------------------------------------------
@@ -143,7 +149,7 @@ int GuitarPro5::readBeatEffects(int track, Segment* segment)
         int strokeup = readUInt8();                // up stroke length
         int strokedown = readUInt8();                // down stroke length
 
-        Arpeggio* a = Factory::createArpeggio(score->dummy()->chord());
+        Arpeggio* a = Factory::createArpeggio(score->dummy());
         // representation is different in guitar pro 5 - the up/down order below is correct
         if (strokeup > 0) {
             a->setArpeggioType(ArpeggioType::DOWN_STRAIGHT);
@@ -281,13 +287,12 @@ Fraction GuitarPro5::readBeat(const Fraction& tick, int voice, Measure* measure,
                 delete cr;
                 cr = 0;
             }
-            cr = Factory::createRest(score->dummy()->segment());
+            cr = Factory::createRest(segment);
         } else {
             if (!cr) {
-                cr = Factory::createChord(score->dummy()->segment());
+                cr = Factory::createChord(segment);
             }
         }
-        cr->setParent(segment);
         cr->setTrack(track);
 
         TDuration d(l);
@@ -304,7 +309,6 @@ Fraction GuitarPro5::readBeat(const Fraction& tick, int voice, Measure* measure,
                 tuplet = Factory::createTuplet(measure);
                 tuplets[track2] = tuplet;
                 setTuplet(tuplet, tuple);
-                tuplet->setParent(measure);
             }
             tuplet->setTrack(cr->track());
             tuplet->setBaseLen(l);
@@ -338,7 +342,6 @@ Fraction GuitarPro5::readBeat(const Fraction& tick, int voice, Measure* measure,
                 if (dotted) {
                     // there is at most one dotted note in this guitar pro version
                     NoteDot* dot = Factory::createNoteDot(note);
-                    dot->setParent(note);
                     dot->setTrack(track);            // needed to know the staff it belongs to (and detect tablature)
                     dot->setVisible(true);
                     note->add(dot);
@@ -382,6 +385,11 @@ Fraction GuitarPro5::readBeat(const Fraction& tick, int voice, Measure* measure,
                 cr = nullptr;
             }
             delnote.clear();
+        }
+        if (cr && cr->isChord()) {
+            Chord* chord = toChord(cr);
+            chord->sortNotes();
+            mu::iex::guitarpro::utils::createGhostNoteParenGroups(chord);
         }
         createSlur(hasSlur, staffIdx, cr);
         if (lyrics) {
@@ -510,15 +518,25 @@ bool GuitarPro5::readMixChange(Measure* measure)
         readChar();
     }
     if (temp >= 0) {
-        if (last_segment) {
-            score->setTempo(last_segment->tick(), BeatsPerSecond::fromBPM(temp));
-            last_segment = nullptr;
-        }
         if (temp != previousTempo) {
+            if (last_segment && last_segment->tick() != measure->tick()) {
+                bool hasTempoText = false;
+                for (EngravingItem* e : last_segment->annotations()) {
+                    hasTempoText |= e->isTempoText();
+                }
+                if (!hasTempoText) {
+                    TempoText* tt = Factory::createTempoText(last_segment);
+                    tt->setTempo(BeatsPerSecond::fromBPM(temp));
+                    tt->setVisible(false);
+                    tt->setTrack(0);
+                    last_segment->add(tt);
+                }
+            }
             previousTempo = temp;
             setTempo(temp, measure);
             editedTempo = true;
         }
+        last_segment = nullptr;
         readChar();
         if (version > 500) {
             readChar();
@@ -539,6 +557,7 @@ bool GuitarPro5::readMixChange(Measure* measure)
 
 bool GuitarPro5::readTracks()
 {
+    stringDatas.clear();
     for (size_t i = 0; i < staves; ++i) {
         int tuning[GP_MAX_STRING_NUMBER];
         Staff* staff = score->staff(i);
@@ -574,7 +593,6 @@ bool GuitarPro5::readTracks()
 
         int frets        = readInt();
         int capo         = readInt();
-        part->setCapoFret(capo);
         /*int color        =*/ readInt();
 
         skip(version > 500 ? 49 : 44);
@@ -593,8 +611,8 @@ bool GuitarPro5::readTracks()
         Instrument* instr = part->instrument();
         instr->setStringData(stringData);
         instr->setSingleNoteDynamics(false);
-        part->setPartName(name);
         part->setPlainLongName(name);
+        stringDatas.insert_or_assign(part->id().toUint64(), stringData);
 
         //
         // determine clef
@@ -645,10 +663,19 @@ bool GuitarPro5::readTracks()
 
         if (capo > 0 && !engravingConfiguration()->guitarProImportExperimental()) {
             Segment* s = measure->getSegment(SegmentType::ChordRest, measure->tick());
-            StaffText* st = new StaffText(s);
-            st->setPlainText(u"Capo. fret " + String::number(capo));
-            st->setTrack(i * VOICES);
-            s->add(st);
+            const size_t track = i * VOICES;
+
+            CapoParams params;
+            params.active = true;
+            params.transposeMode = CapoParams::TransposeMode::TAB_ONLY;
+            params.fretPosition = capo;
+
+            Capo* capoEl = Factory::createCapo(s);
+            capoEl->setTrack(track);
+            capoEl->setParams(params);
+            s->add(capoEl);
+
+            staff->insertCapoParams({ 0, 1 }, params, true);
         }
 
         InstrChannel* ch = instr->channel(0);
@@ -721,7 +748,7 @@ void GuitarPro5::readMeasures(int /*startingTempo*/)
                 auto cr = seg->cr(gpLyrics.lyricTrack);
                 if (cr) {
                     if (str[0] != '-') {
-                        Lyrics* lyr = Factory::createLyrics(score->dummy()->chord());
+                        Lyrics* lyr = Factory::createLyrics(cr);
 
                         std::string text;
                         auto pos = str.find('-');
@@ -974,6 +1001,50 @@ bool GuitarPro5::read(IODevice* io)
         return false;
     }
     readMeasures(tempo);
+    const Measure* m = score->firstMeasure();
+
+    // NOTE: GP doesn't support multiple tunings on one part
+    // We're safe to just take the very first chord rest segment
+    // and check if it has any non-standard tuning
+    const Fraction& frac{ 0, 1 };
+
+    for (auto p : score->parts()) {
+        for (auto s : p->staves()) {
+            if (!s->isPrimaryStaff() || p->instrument()->useDrumset()) {
+                continue;
+            }
+
+            Segment* seg = m->findSegment(SegmentType::ChordRest, frac);
+
+            IF_ASSERT_FAILED(seg) {
+                LOGE() << "First measure MUST has a chord rest segment after import";
+                return false;
+            }
+
+            if (stringDatas.find(p->id().toUint64()) == stringDatas.end()) {
+                continue;
+            }
+            StringData sd = stringDatas.at(p->id().toUint64());
+
+            std::vector<int> tuningPitches(sd.strings());
+            for (size_t i = 0; i < tuningPitches.size(); ++i) {
+                tuningPitches[i] = sd.stringList().at(i).pitch + p->instrument()->transpose().chromatic;
+            }
+
+            if (utils::isStandardTuning(p->instrument()->channel(0)->program(), tuningPitches)) {
+                continue;
+            }
+
+            StringTunings* tun = Factory::createStringTunings(seg);
+            tun->setStringData(sd);
+            tun->setTrack(staff2track(s->idx()));
+            seg->add(tun);
+
+            auto tuning = utils::standardTuningFor(p->instrument()->channel(0)->program(), (int)sd.strings());
+            sd = StringData(sd.frets(), (int)tuning.size(), tuning.data());
+            p->instrument()->setStringData(sd);
+        }
+    }
     for (auto n : slideList) {
         auto segment = n->chord()->segment();
         auto measure = segment->measure();
@@ -1029,7 +1100,6 @@ bool GuitarPro5::read(IODevice* io)
                     sym->setSym(SymId::segnoSerpent2);
                 }
 
-                sym->setParent(measure);
                 sym->setTrack(0);
                 segment->add(sym);
                 auto iter = counter.find(articulations[i]);
@@ -1048,7 +1118,6 @@ bool GuitarPro5::read(IODevice* io)
                     "D.D.S. al Fine", "Da Coda", "Da Doppia Coda"
                 };
                 st->setPlainText(String::fromAscii(text[i - 4]));
-                st->setParent(s);
                 st->setTrack(0);
                 auto iter = counter.find(articulations[i]);
                 if (iter == counter.end()) {
@@ -1062,8 +1131,9 @@ bool GuitarPro5::read(IODevice* io)
     }
 
     m_continiousElementsBuilder->addElementsToScore();
-    m_guitarBendImporter->applyBendsToChords();
+    m_guitarBendImporter->addElementsToScore();
     addGlissandos();
+    utils::addPlayCountTexts(score);
 
     return true;
 }
@@ -1119,17 +1189,14 @@ GuitarPro::ReadNoteResult GuitarPro5::readNoteEffects(Note* note)
         gnote->chord()->setDurationType(Fraction { 1, 8 });
 
         gnote->setString(note->string());
-        auto sd = note->part()->instrument()->stringData();
-        gnote->setFret(grace_pitch - sd->stringList().at(sd->stringList().size() - note->string() - 1).pitch);
+        gnote->setFret(fret);
         if (transition == 0) {
             // no transition
         } else if (transition == 1) {
         } else if (transition == 3) {
             Slur* slur1 = Factory::createSlur(score->dummy());
-            slur1->setAnchor(Spanner::Anchor::CHORD);
             slur1->setStartElement(gnote->chord());
             slur1->setEndElement(note->chord());
-            slur1->setParent(0);
             slur1->setTrack(note->staffIdx());
             slur1->setTrack2(note->staffIdx());
             slur1->setTick(gnote->chord()->tick());
@@ -1179,25 +1246,25 @@ GuitarPro::ReadNoteResult GuitarPro5::readNoteEffects(Note* note)
 
         if (slideKind & SLIDE_OUT_DOWN) {
             slideKind &= ~SLIDE_OUT_DOWN;
-            sld = Factory::createChordLine(score->dummy()->chord());
+            sld = Factory::createChordLine(score->dummy());
             slideType = ChordLineType::FALL;
         }
         // slide out upwards (doit)
         if (slideKind & SLIDE_OUT_UP) {
             slideKind &= ~SLIDE_OUT_UP;
-            sld = Factory::createChordLine(score->dummy()->chord());
+            sld = Factory::createChordLine(score->dummy());
             slideType = ChordLineType::DOIT;
         }
         // slide in from below (plop)
         if (slideKind & SLIDE_IN_BELOW) {
             slideKind &= ~SLIDE_IN_BELOW;
-            sld = Factory::createChordLine(score->dummy()->chord());
+            sld = Factory::createChordLine(score->dummy());
             slideType = ChordLineType::PLOP;
         }
         // slide in from above (scoop)
         if (slideKind & SLIDE_IN_ABOVE) {
             slideKind &= ~SLIDE_IN_ABOVE;
-            sld = Factory::createChordLine(score->dummy()->chord());
+            sld = Factory::createChordLine(score->dummy());
             slideType = ChordLineType::SCOOP;
         }
 
@@ -1231,7 +1298,7 @@ GuitarPro::ReadNoteResult GuitarPro5::readNoteEffects(Note* note)
             note->setDisplayFret(Note::DisplayFretOption::NaturalHarmonic);
             note->setHarmonicFret(harmonicFret);
             auto staff = note->staff();
-            int pitch = staff->part()->instrument()->stringData()->getPitch(note->string(), harmonicOvertone, staff);
+            int pitch = staff->part()->instrument()->stringData()->getPitch(note->string(), harmonicOvertone, staff, note->tick());
 
             note->setPitch(clampPitch(pitch));
             note->setTpcFromPitch(Prefer::SHARPS);
@@ -1291,7 +1358,7 @@ GuitarPro::ReadNoteResult GuitarPro5::readNoteEffects(Note* note)
             harmonicNote->setFret(note->fret());
             harmonicNote->setHarmonicFret(harmonicFret + fret);
 
-            int pitch = staff->part()->instrument()->stringData()->getPitch(note->string(), overtoneFret + note->part()->capoFret(), staff);
+            int pitch = staff->part()->instrument()->stringData()->getPitch(note->string(), overtoneFret, staff, note->tick());
 
             harmonicNote->setPitch(clampPitch(pitch));
             harmonicNote->setTpcFromPitch(Prefer::SHARPS);
@@ -1442,18 +1509,18 @@ GuitarPro::ReadNoteResult GuitarPro5::readNote(int string, Note* note)
 
     // check if a note is supposed to be accented, and give it the marcato type
     if (noteBits & NOTE_MARCATO) {
-        Articulation* art = Factory::createArticulation(note->score()->dummy()->chord());
+        Articulation* art = Factory::createArticulation(note->score()->dummy());
         art->setSymId(SymId::articMarcatoAbove);
-        if (!note->score()->toggleArticulation(note, art)) {
+        if (!EditChord::toggleArticulation(note->score(), note, art)) {
             delete art;
         }
     }
     // check if a note is supposed to be accented, and give it the sforzato type
     else if (noteBits & NOTE_SFORZATO) {
-        Articulation* art = Factory::createArticulation(note->score()->dummy()->chord());
+        Articulation* art = Factory::createArticulation(note->score()->dummy());
         art->setSymId(SymId::articAccentAbove);
         note->add(art);
-        if (!note->score()->toggleArticulation(note, art)) {
+        if (!EditChord::toggleArticulation(note->score(), note, art)) {
             delete art;
         }
     }
@@ -1466,7 +1533,7 @@ GuitarPro::ReadNoteResult GuitarPro5::readNote(int string, Note* note)
         note->setHeadGroup(NoteHeadGroup::HEAD_CROSS);
         note->setDeadNote(true);
     }
-    int pitch = staff->part()->instrument()->stringData()->getPitch(string, fretNumber + note->part()->capoFret(), nullptr);
+    int pitch = staff->part()->instrument()->stringData()->getPitch(string, fretNumber, staff, note->tick());
     note->setFret(fretNumber);
     note->setString(string);
     note->setPitch(pitch);
@@ -1531,7 +1598,7 @@ GuitarPro::ReadNoteResult GuitarPro5::readNote(int string, Note* note)
                         if (m_tremolosInChords.find(chord2) != m_tremolosInChords.end()) {
                             TremoloType type = m_tremolosInChords.at(chord2);
                             DO_ASSERT(!isTremoloTwoChord(type));
-                            TremoloSingleChord* t = Factory::createTremoloSingleChord(score->dummy()->chord());
+                            TremoloSingleChord* t = Factory::createTremoloSingleChord(chord);
                             t->setTremoloType(type);
                             chord->add(t);
                             muse::remove(m_tremolosInChords, chord2);
@@ -1668,11 +1735,9 @@ void GuitarPro5::addGlissandos()
         }
 
         Glissando* gliss = mu::engraving::Factory::createGlissando(currentStart);
-        gliss->setAnchor(Spanner::Anchor::NOTE);
         gliss->setStartElement(currentStart);
         gliss->setTick(currentStart->tick());
         gliss->setTrack(currentStart->track());
-        gliss->setParent(currentStart);
         gliss->setGlissandoType(GlissandoType::STRAIGHT);
         gliss->setGlissandoShift(true);
         gliss->setEndElement(endNote);

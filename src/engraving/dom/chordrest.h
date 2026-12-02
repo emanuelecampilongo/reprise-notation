@@ -20,8 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef MU_ENGRAVING_CHORDREST_H
-#define MU_ENGRAVING_CHORDREST_H
+#pragma once
 
 #include <functional>
 
@@ -40,14 +39,16 @@ enum class CrossMeasure : signed char {
 
 class Articulation;
 class BeamBase;
+class BeamSegment;
+class JianpuDurationLine;
 class Lyrics;
 class Measure;
 class Score;
 class Segment;
 class Slur;
 class TabDurationSymbol;
+class Transaction;
 enum class SegmentType;
-class BeamSegment;
 
 //-------------------------------------------------------------------
 //   ChordRest
@@ -60,18 +61,19 @@ class ChordRest : public DurationElement
     DECLARE_CLASSOF(ElementType::INVALID) // dummy
 
 public:
-    ChordRest(const ElementType& type, Segment* parent);
+    ChordRest(const ElementType& type, DummyParentOr<Segment, Chord> parent);
     ChordRest(const ChordRest&, bool link = false);
     ChordRest& operator=(const ChordRest&) = delete;
     ~ChordRest();
+    void setOwnershipParent(DummyParentOr<Segment, Chord> parent) { EngravingItem::setOwnershipParent(parent); }
 
     virtual void scanElements(std::function<void(EngravingItem*)> func) override;
 
     bool acceptDrop(EditData&) const override;
-    virtual EngravingItem* drop(EditData&) override;
+    virtual EngravingItem* drop(Transaction& tx, EditData&) override;
     virtual void undoUnlink() override;
 
-    virtual Segment* segment() const { return (Segment*)explicitParent(); }
+    virtual Segment* segment() const { return (Segment*)ownershipParent(); }
 
     void setBeamMode(BeamMode m) { m_beamMode = m; }
     BeamMode beamMode() const { return m_beamMode; }
@@ -120,6 +122,10 @@ public:
     }
 
     String durationUserName() const;
+
+    const std::vector<JianpuDurationLine*>& jianpuDurationLines() const { return m_jianpuDurationLines; }
+    std::vector<JianpuDurationLine*>& jianpuDurationLines() { return m_jianpuDurationLines; }
+    void setJianpuDurationLineCount(size_t count);
 
     void setTrack(track_idx_t val) override;
 
@@ -181,8 +187,6 @@ public:
 
     bool isBefore(const EngravingItem*) const override;
 
-    void undoAddAnnotation(EngravingItem*);
-
     virtual double intrinsicMag() const = 0;
 
     TabDurationSymbol* tabDur() const { return m_tabDur; }
@@ -230,6 +234,7 @@ private:
     TDuration m_durationType;
     int m_staffMove = 0; // -1, 0, +1, used for crossbeaming
     int m_storedStaffMove = 0; // used to remember and re-apply staff move if needed
+
+    std::vector<JianpuDurationLine*> m_jianpuDurationLines;
 };
-} // namespace mu::engraving
-#endif
+}

@@ -76,7 +76,6 @@
 #include "engraving/dom/staff.h"
 #include "engraving/dom/stafftext.h"
 #include "engraving/dom/tapping.h"
-#include "engraving/dom/tempo.h"
 #include "engraving/dom/tempotext.h"
 #include "engraving/dom/textline.h"
 #include "engraving/dom/tie.h"
@@ -87,8 +86,11 @@
 #include "engraving/dom/tuplet.h"
 #include "engraving/dom/utils.h"
 #include "engraving/dom/volta.h"
+#include "engraving/editing/editmeasurerepeat.h"
+#include "engraving/editing/transaction/transaction.h"
 #include "engraving/editing/transpose.h"
 #include "engraving/engravingerrors.h"
+#include "engraving/rendering/iscorerenderer.h"
 
 #include "importmusicxmllogger.h"
 #include "importmusicxmlnoteduration.h"
@@ -225,9 +227,8 @@ void MusicXmlLyricsExtend::setExtend(const int verse, const track_idx_t track, c
 {
     std::vector<Lyrics*> list;
     for (Lyrics* l : m_lyrics) {
-        const EngravingItem* el = l->parentItem();
-        if (el->isChordRest()) {
-            const ChordRest* par = toChordRest(el);
+        const ChordRest* par = l->chordRest();
+        if (par) {
             // no = -1: stop all extends on this track
             // otherwise, stop all extends in the stave with the same no and placement
             if ((verse == -1 && par->track() == track)
@@ -605,11 +606,11 @@ static InstrumentChange* createInstrumentChange(Score* score, const MusicXmlInst
 {
     const Instrument instr = createInstrument(mxmlInstr, interval);
 
-    if (curInstr->id() == instr.id() && instr.longNames() == curInstr->longNames() && instr.shortNames() == curInstr->shortNames()) {
+    if (curInstr->id() == instr.id() && instr.longName() == curInstr->longName() && instr.shortName() == curInstr->shortName()) {
         return nullptr;
     }
 
-    InstrumentChange* instrChange = Factory::createInstrumentChange(score->dummy()->segment(), instr);
+    InstrumentChange* instrChange = Factory::createInstrumentChange(score->dummy(), instr);
     instrChange->setTrack(track);
 
     // for text use instrument name (if known) else use "Instrument change"
@@ -752,10 +753,16 @@ static void setPartInstruments(MusicXmlLogger* logger, const XmlStreamReader* xm
 //---------------------------------------------------------
 
 /**
- Convert SMuFL code points to MuseScore <sym>...</sym>
+ Convert SMuFL code points to MuseScore <sym>...</sym> notation.
+ When \p isDolet is true (i.e. the file was produced by Dolet and the text comes
+ from a MusicXML \c \<words\> or \c \<rehearsal\> element), every occurrence of \c $
+ or \c Ø within the text is treated as a Dolet-plugin segno/coda shorthand and replaced
+ with the corresponding SMuFL symbol — including when embedded in longer strings such as
+ "Dal $ al Ø" or "To Ø".  In all other contexts (non-Dolet files, or lyric text) the
+ characters are preserved as-is.
  */
 namespace xmlpass2 {
-static String text2syms(const String& t)
+static String text2syms(const String& t, bool isDolet = false)
 {
     //QTime time;
     //time.start();
@@ -780,9 +787,10 @@ static String text2syms(const String& t)
         }
     }
 
-    // Special case Dolet inference (TODO: put behind a setting or export type flag)
-    map.insert({ u"$", SymId::segno });
-    map.insert({ u"Ø", SymId::coda });
+    if (isDolet) {
+        map.insert({ u"$", SymId::segno });
+        map.insert({ u"Ø", SymId::coda });
+    }
 
     //LOGD("text2syms map count %d maxsz %d filling time elapsed: %d ms",
     //       map.size(), maxStringSize, time.elapsed());
@@ -827,12 +835,8 @@ static String text2syms(const String& t)
 
 // TODO: probably should be shared between pass 1 and 2
 
-/**
- Read the next part of a MusicXML formatted string and convert to MuseScore internal encoding.
- */
-
 namespace xmlpass2 {
-static String nextPartOfFormattedString(XmlStreamReader& e)
+static String nextPartOfFormattedString(XmlStreamReader& e, bool isDolet = false)
 {
     //String lang       = e.attribute(String("xml:lang"), "it");
     String fontWeight = e.attribute("font-weight");
@@ -846,7 +850,7 @@ static String nextPartOfFormattedString(XmlStreamReader& e)
     String txt = e.readText();
     // replace HTML entities
     txt = String::decodeXmlEntities(txt);
-    String syms = xmlpass2::text2syms(txt);
+    String syms = xmlpass2::text2syms(txt, isDolet);
 
     String importedtext;
 
@@ -924,6 +928,113 @@ static void colorItem(EngravingItem* item, const Color color)
 }
 
 //---------------------------------------------------------
+//   dynamics helpers
+//---------------------------------------------------------
+
+static bool isDynamicsString(const String& str)
+{
+    if (str.empty()) {
+        return false;
+    }
+    for (size_t i = 0; i < str.size(); ++i) {
+        char16_t u = str.at(i).unicode();
+        if (u != u'f' && u != u'm' && u != u'n' && u != u'p' && u != u'r' && u != u's' && u != u'z') {
+            return false;
+        }
+    }
+    return true;
+}
+
+static String dynamicTagToSym(const String& tag)
+{
+    if (isDynamicsString(tag)) {
+        String res;
+        for (size_t i = 0; i < tag.size(); ++i) {
+            char16_t u = tag.at(i).unicode();
+            switch (u) {
+            case u'p':
+                res += u"<sym>dynamicPiano</sym>";
+                break;
+            case u'm':
+                res += u"<sym>dynamicMezzo</sym>";
+                break;
+            case u'f':
+                res += u"<sym>dynamicForte</sym>";
+                break;
+            case u'r':
+                res += u"<sym>dynamicRinforzando</sym>";
+                break;
+            case u's':
+                res += u"<sym>dynamicSforzando</sym>";
+                break;
+            case u'z':
+                res += u"<sym>dynamicZ</sym>";
+                break;
+            case u'n':
+                res += u"<sym>dynamicNiente</sym>";
+                break;
+            default:
+                break;
+            }
+        }
+        return res;
+    }
+
+    return tag;
+}
+
+static void parseDynamicsChildren(XmlStreamReader& e, StringList& dynamicsList, MusicXmlLogger* logger)
+{
+    String dynamicStr;
+    while (e.readNextStartElement()) {
+        if (e.name() == "other-dynamics") {
+            const String smufl = e.attribute("smufl");
+            if (!smufl.empty()) {
+                dynamicStr += u"<sym>" + smufl + u"</sym>";
+                e.skipCurrentElement();
+            } else {
+                const String text = e.readText();
+                // ‘other-dynamics’ is often mistakenly used to refer to non-dynamic characters
+                if (!isDynamicsString(text)) {
+                    if (logger) {
+                        logger->logError(String(u"other-dynamics '%1' contains non-dynamics characters").arg(text), &e);
+                    }
+                    dynamicStr += text;
+                } else {
+                    dynamicStr += dynamicTagToSym(text);
+                }
+            }
+        } else {
+            dynamicStr += dynamicTagToSym(String::fromAscii(e.name().ascii()));
+            e.skipCurrentElement();
+        }
+    }
+    if (!dynamicStr.empty()) {
+        dynamicsList.push_back(dynamicStr);
+    }
+}
+
+static Dynamic* createDynamicElement(Score* score, const String& dynStr, const Color& color,
+                                     const String& enclosure, bool visible)
+{
+    Dynamic* dynamic = Factory::createDynamic(score->dummy());
+    dynamic->setDynamicType(dynStr);
+    colorItem(dynamic, color);
+
+    if (enclosure == u"circle") {
+        dynamic->setFrameType(FrameType::CIRCLE);
+    } else if (enclosure == u"none") {
+        dynamic->setFrameType(FrameType::NO_FRAME);
+    } else if (enclosure == u"rectangle") {
+        dynamic->setFrameType(FrameType::RECTANGLE);
+        dynamic->setFrameRound(0_sp);
+    }
+
+    dynamic->setVisible(visible);
+    return dynamic;
+}
+
+//---------------------------------------------------------
 //   addLyric
 //---------------------------------------------------------
 
@@ -983,7 +1094,7 @@ static void addGraceNoteLyrics(const std::map<int, Lyrics*>& numberedLyrics, std
 static void addInferredStickings(ChordRest* cr, const std::vector<Sticking*>& numberedStickings)
 {
     for (Sticking* sticking : numberedStickings) {
-        sticking->setParent(cr->segment());
+        sticking->setOwnershipParent(cr->segment());
         sticking->setTrack(cr->track());
         cr->score()->addElement(sticking);
     }
@@ -1064,7 +1175,11 @@ void MusicXmlParserPass2::addElemOffset(engraving::EngravingItem* el, engraving:
             }
         }
         if (!found) {
-            el->setParent(s);
+            if (el->isMarker() || el->isJump()) {
+                el->setOwnershipParent(measure);
+            } else {
+                el->setOwnershipParent(s);
+            }
             addSystemElement(el, elTick);
         }
     } else {
@@ -1141,7 +1256,6 @@ static void handleTupletStart(const ChordRest* const cr, Tuplet*& tuplet,
     tuplet->setBracketType(tupletDesc.bracket);
     tuplet->setNumberType(tupletDesc.shownumber);
     tuplet->setDirection(tupletDesc.direction);
-    tuplet->setParent(cr->measure());
 }
 
 //---------------------------------------------------------
@@ -1257,7 +1371,7 @@ static void addFermataToChord(const Notation& notation, ChordRest* cr)
     const SymId articSym = notation.symId();
     const String direction = notation.attribute(u"type");
     Segment* seg = cr->segment();
-    Fermata* fermata = Factory::createFermata(seg ? seg : cr->score()->dummy()->segment());
+    Fermata* fermata = Factory::createFermata(parentOrDummy(seg, cr->score()->dummy()));
     fermata->setSymIdAndTimeStretch(articSym);
     fermata->setTrack(cr->track());
     fermata->setVisible(notation.visible());
@@ -1882,7 +1996,8 @@ static void cleanupUnterminatedTie(Tie* tie, const Score* score, bool fixForCros
         const Segment* nextSeg = score->tick2leftSegment(unterminatedChord->tick() + unterminatedChord->ticks());
         if (nextSeg) {
             const Part* part = unterminatedTieNote->part();
-            for (track_idx_t track = part->startTrack(); track <= part->endTrack(); ++track) {
+            const TrackRange trackRange = part->trackRange();
+            for (track_idx_t track = trackRange.startTrack; track <= trackRange.endTrack; ++track) {
                 const EngravingItem* el = nextSeg->element(track);
                 if (el && el->isChord()) {
                     Note* matchingNote = toChord(el)->findNote(unterminatedTieNote->pitch());
@@ -1902,7 +2017,6 @@ static void cleanupUnterminatedTie(Tie* tie, const Score* score, bool fixForCros
 
     // Add Laissez Vibrer instead
     LaissezVib* lvTie = Factory::createLaissezVib(unterminatedTieNote);
-    lvTie->setParent(unterminatedTieNote);
     unterminatedTieNote->score()->undoAddElement(lvTie);
 }
 
@@ -2047,7 +2161,7 @@ Err MusicXmlParserPass2::parse()
 static std::unique_ptr<BarLine> createBarline(const Score* score, const track_idx_t track, const BarLineType type, const bool visible,
                                               const String& barStyle, const bool spanStaff)
 {
-    std::unique_ptr<BarLine> barline(Factory::createBarLine(score->dummy()->segment()));
+    std::unique_ptr<BarLine> barline(Factory::createBarLine(score->dummy()));
     barline->setTrack(track);
     barline->setBarLineType(type);
     barline->setSpanStaff(spanStaff);
@@ -2118,7 +2232,7 @@ void MusicXmlParserPass2::scorePartwise()
         m_score->undoAddElement(sysEl);
 
         // Remove potential duplicated text for text and text lines
-        const bool elIsText = (sysEl->isTextBase() || sysEl->isTextLineBase());
+        const bool elIsText = (sysEl->isTextBase() || sysEl->isTextLineBase()) && !sysEl->isMarker() && !sysEl->isJump();
         if (!elIsText) {
             continue;
         }
@@ -2236,7 +2350,6 @@ void MusicXmlParserPass2::part()
     String partName = mxmlPart.getName();
     setPartInstruments(m_logger, &m_e, part, id, m_score, m_pass1.getInstrList(id), m_pass1.getIntervals(id), instruments, partName);
     partName = replacePartNameAccidentals(partName);
-    part->setPartName(partName);
     const bool inconsistentVisibility = mxmlPart.getPrintName() != mxmlPart.getPrintAbbr();
     if (!isLikelyIncorrectPartName(partName)) {
         part->setLongNameAll(partName);
@@ -2252,12 +2365,7 @@ void MusicXmlParserPass2::part()
     } else {
         part->setPlainShortNameAll(u"");
     }
-    // set the parts first instrument
-    // try to prevent an empty track name
-    if (part->partName() == "") {
-        String instrId = m_pass1.getInstrList(id).instrument(Fraction(0, 1));
-        part->setPartName(muse::value(instruments, instrId).name);
-    }
+
     if (m_pass1.nparts() == 1 && mxmlPart.getPrintName() && mxmlPart.getPrintAbbr()) {
         m_score->style().set(Sid::hideInstrumentNameIfOneInstrument, false);
     }
@@ -2386,7 +2494,8 @@ void MusicXmlParserPass2::part()
             } else if (startChord) {
                 // try other voices in the stave
                 const Part* p = startChord->part();
-                for (track_idx_t track = p->startTrack(); track < p->endTrack() + VOICES; track++) {
+                const TrackRange trackRange = p->trackRange();
+                for (track_idx_t track = trackRange.startTrack; track < trackRange.endTrack + VOICES; track++) {
                     nextEl = nextSeg ? nextSeg->element(track) : nullptr;
                     nextChord = nextEl && nextEl->isChord() ? toChord(nextEl) : nullptr;
                     if (nextChord && nextChord->vStaffIdx() != startChord->vStaffIdx()) {
@@ -2486,7 +2595,7 @@ static void handleBeamAndStemDir(ChordRest* cr, const BeamMode bm, const Directi
             removeBeam(beam);
         }
         // create a new beam
-        beam = Factory::createBeam(cr->score()->dummy()->system());
+        beam = Factory::createBeam(cr->score());
         beam->setTrack(cr->track());
         beam->setDirection(sd);
         colorItem(beam, beamColor);
@@ -2648,7 +2757,7 @@ static void addGraceChordsAfter(Chord* c, GraceChordList& gcl, size_t& gac)
             std::vector<EngravingItem*> el = graceChord->el(); // copy, because modified during loop
             for (EngravingItem* e : el) {
                 if (e->isFermata()) {
-                    e->setParent(c->segment());
+                    e->setOwnershipParent(c->segment());
                     c->segment()->add(e);
                     graceChord->removeFermata(toFermata(e));
                 }
@@ -2678,7 +2787,7 @@ static void addGraceChordsBefore(Chord* c, GraceChordList& gcl)
         std::vector<EngravingItem*> el = gc->el(); // copy, because modified during loop
         for (EngravingItem* e : el) {
             if (e->isFermata()) {
-                e->setParent(c->segment());
+                e->setOwnershipParent(c->segment());
                 c->segment()->add(e);
                 gc->removeFermata(toFermata(e));
             }
@@ -2689,13 +2798,21 @@ static void addGraceChordsBefore(Chord* c, GraceChordList& gcl)
     gcl.clear();
 }
 
-static bool canAddTempoText(const TempoMap* const tempoMap, const int tick)
+static bool canAddTempoText(const Score* const score, const int tick)
 {
-    if (!muse::contains(*tempoMap, tick)) {
+    const Measure* measure = score->tick2measure(Fraction::fromTicks(tick));
+    const Segment* segment = measure ? measure->findSegment(SegmentType::ChordRest, Fraction::fromTicks(tick)) : nullptr;
+    if (!segment) {
         return true;
     }
 
-    return tempoMap->tempo(tick) == Constants::DEFAULT_TEMPO;
+    for (const EngravingItem* e : segment->annotations()) {
+        if (e->isTempoText() && toTempoText(e)->tempo() != Constants::DEFAULT_TEMPO) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 //---------------------------------------------------------
@@ -2732,7 +2849,7 @@ void MusicXmlParserPass2::measure(const String& partId, const Fraction time)
 
     if (m_e.asciiAttribute("implicit") == "yes") {
         // Implicit measure: expect measure number to be unchanged.
-        measure->setIrregular(true);
+        measure->setExcludeFromNumbering(true);
     } else {
         // Normal measure: expect number to have increased by one.
         ++m_measureNumber;
@@ -2740,7 +2857,7 @@ void MusicXmlParserPass2::measure(const String& partId, const Fraction time)
 
     if (isNumericMeasureNumber) {
         // Actual measure number may differ from expected value.
-        measure->setNoOffset(parsedMeasureNumber - m_measureNumber);
+        measure->setMeasureNumberOffset(parsedMeasureNumber - m_measureNumber);
         m_measureNumber = parsedMeasureNumber;
     }
 
@@ -2810,16 +2927,14 @@ void MusicXmlParserPass2::measure(const String& partId, const Fraction time)
                 // to prevent duplicates, only if none is present yet
                 Fraction tick = time + mTime;
 
-                if (canAddTempoText(m_score->tempomap(), tick.ticks())) {
+                if (canAddTempoText(m_score, tick.ticks())) {
                     double tpo = tempoString.toDouble() / 60;
-                    TempoText* t = Factory::createTempoText(m_score->dummy()->segment());
+                    TempoText* t = Factory::createTempoText(m_score->dummy());
                     t->setXmlText(String(u"%1 = %2").arg(TempoText::duration2tempoTextString(TDuration(DurationType::V_QUARTER)),
                                                          tempoString));
                     t->setVisible(false);
                     t->setTempo(tpo);
                     t->setFollowText(true);
-
-                    m_score->setTempo(tick, tpo);
 
                     addElemOffset(t, m_pass1.trackForPart(partId), u"above", measure, tick);
                 }
@@ -2836,7 +2951,7 @@ void MusicXmlParserPass2::measure(const String& partId, const Fraction time)
             Fraction missingCurr;
             int alt = -10;                          // any number outside range of xml-tag "alter"
             // note: chord and grace note handling done in note()
-            // dura > 0 iff valid rest or first note of chord found
+            // dura > 0 if valid rest or first note of chord found
             Note* n = note(partId, measure, time + mTime, time + prevTime, missingPrev, dura, missingCurr, cv, gcl, gac, beams, fbl, alt,
                            tupletStates, tuplets, arpMap, delayedArps);
             if (n && !n->chord()->isGrace()) {
@@ -2957,9 +3072,9 @@ void MusicXmlParserPass2::measure(const String& partId, const Fraction time)
         delete inferredFingering;
     }
 
-    for (auto& harmony : delayedHarmony) {
-        HarmonyDesc harmonyDesc = harmony.second;
-        Fraction tick = Fraction::fromTicks(harmony.first);
+    for (auto& delHarmony : delayedHarmony) {
+        HarmonyDesc harmonyDesc = delHarmony.second;
+        Fraction tick = Fraction::fromTicks(delHarmony.first);
         if (FretDiagram* fd = harmonyDesc.m_fretDiagram) {
             fd->setTrack(harmonyDesc.m_track);
             Segment* s = measure->getSegment(SegmentType::ChordRest, tick);
@@ -3039,7 +3154,8 @@ void MusicXmlParserPass2::setMeasureRepeats(const staff_idx_t scoreRelStaff, Mea
                 || (!(m_measureRepeatNumMeasures[i] % 2) && (m_measureRepeatCount[i] == m_measureRepeatNumMeasures[i] / 2))) {
                 // MeasureRepeat element goes in center measure of group if odd-numbered,
                 // or last measure of first half of group if even-numbered
-                m_score->addMeasureRepeat(measure->tick(), track, m_measureRepeatNumMeasures[i]);
+                Transaction& tx = m_score->transactionManager()->currentOrDummyTransaction();
+                EditMeasureRepeat::addMeasureRepeat(tx, m_score, measure->tick(), track, m_measureRepeatNumMeasures[i]);
             } else {
                 // measures that are part of group but do not contain the element have undisplayed whole rests
                 m_score->addRest(measure->tick(), track, TDuration(DurationType::V_MEASURE), 0);
@@ -3518,9 +3634,9 @@ void MusicXmlParserDirection::direction(const String& partId,
         // Ignore (TBD: print to footer?)
         return;
     } else if (isLikelyTempoText(m_track)) {
-        TempoText* tt = Factory::createTempoText(m_score->dummy()->segment());
+        TempoText* tt = Factory::createTempoText(m_score->dummy());
         tt->setXmlText(m_wordsText + m_metroText);
-        if (m_tpoSound > 0 && canAddTempoText(m_score->tempomap(), tick.ticks())) {
+        if (m_tpoSound > 0 && canAddTempoText(m_score, tick.ticks())) {
             double tpo = m_tpoSound / 60;
             tt->setTempo(tpo);
             if (tt->plainText().contains('=')) {
@@ -3537,13 +3653,13 @@ void MusicXmlParserDirection::direction(const String& partId,
 
         GradualTempoChangeType gtc = getTempoChangeTypeFromString(simplifiedText);
 
-        GradualTempoChange* tempoLine = Factory::createGradualTempoChange(m_score->dummy()->segment());
+        GradualTempoChange* tempoLine = Factory::createGradualTempoChange(m_score->dummy());
         tempoLine->setTempoChangeType(gtc);
         tempoLine->setBeginText(simplifiedText);
         tempoLine->setContinueText(u"");
         m_inferredTempoLineStart = tempoLine;
     } else if (isLikelySticking()) {
-        Sticking* sticking = Factory::createSticking(m_score->dummy()->segment());
+        Sticking* sticking = Factory::createSticking(m_score->dummy());
         sticking->setXmlText(m_wordsText);
         if (!RealIsNull(m_relativeX)) {
             PointF offset = sticking->offset();
@@ -3564,9 +3680,9 @@ void MusicXmlParserDirection::direction(const String& partId,
     } else if (!m_wordsText.empty() || !m_rehearsalText.empty() || !m_metroText.empty()) {
         TextBase* t = 0;
         if (m_tpoSound > 0.1) {
-            if (canAddTempoText(m_score->tempomap(), tick.ticks())) {
+            if (canAddTempoText(m_score, tick.ticks())) {
                 m_tpoSound /= 60;
-                t = Factory::createTempoText(m_score->dummy()->segment());
+                t = Factory::createTempoText(m_score->dummy());
                 String rawWordsText = m_wordsText;
                 static const std::regex re("(<.*?>)");
                 rawWordsText.remove(re);
@@ -3576,7 +3692,6 @@ void MusicXmlParserDirection::direction(const String& partId,
                 if (t->plainText().contains('=')) {
                     ((TempoText*)t)->setFollowText(true);
                 }
-                m_score->setTempo(tick, m_tpoSound);
                 tempoTextAdded = true;
             }
         } else {
@@ -3590,17 +3705,17 @@ void MusicXmlParserDirection::direction(const String& partId,
                 }
                 isExpressionText = m_wordsText.contains(u"<i>") && m_metroText.empty() && placement() == u"below";
                 if (isExpressionText) {
-                    t = Factory::createExpression(m_score->dummy()->segment());
+                    t = Factory::createExpression(m_score->dummy());
                 } else if (m_systemDirection) {
-                    t = Factory::createSystemText(m_score->dummy()->segment());
+                    t = Factory::createSystemText(m_score->dummy());
                 } else if (technique != PlayingTechniqueType::Undefined) {
-                    t = Factory::createPlayTechAnnotation(m_score->dummy()->segment(), technique, TextStyleType::STAFF);
+                    t = Factory::createPlayTechAnnotation(m_score->dummy(), technique, TextStyleType::STAFF);
                 } else {
-                    t = Factory::createStaffText(m_score->dummy()->segment());
+                    t = Factory::createStaffText(m_score->dummy());
                 }
                 t->setXmlText(m_wordsText + m_metroText);
             } else {
-                t = Factory::createRehearsalMark(m_score->dummy()->segment());
+                t = Factory::createRehearsalMark(m_score->dummy());
                 if (!m_rehearsalText.contains(u"<b>")) {
                     m_rehearsalText = u"<b></b>" + m_rehearsalText;            // explicitly turn bold off
                 }
@@ -3619,7 +3734,7 @@ void MusicXmlParserDirection::direction(const String& partId,
             } else if (m_enclosure == "none") {
                 t->setFrameType(FrameType::NO_FRAME);
             } else if (m_enclosure == "rectangle") {
-                t->setFrameType(FrameType::SQUARE);
+                t->setFrameType(FrameType::RECTANGLE);
                 t->setFrameRound(0_sp);
             }
 
@@ -3680,17 +3795,14 @@ void MusicXmlParserDirection::direction(const String& partId,
         // direction without text but with sound tempo="..."
         // create an invisible default TempoText
 
-        if (canAddTempoText(m_score->tempomap(), tick.ticks())) {
+        if (canAddTempoText(m_score, tick.ticks())) {
             double tpo = m_tpoSound / 60;
-            TempoText* t = Factory::createTempoText(m_score->dummy()->segment());
+            TempoText* t = Factory::createTempoText(m_score->dummy());
             t->setXmlText(String(u"%1 = %2").arg(TempoText::duration2tempoTextString(TDuration(DurationType::V_QUARTER))).arg(
                               m_tpoSound));
             t->setVisible(false);
             t->setTempo(tpo);
             t->setFollowText(true);
-
-            // TBD may want ro use tick + _offset if sound is affected
-            m_score->setTempo(tick, tpo);
 
             m_pass2.addElemOffset(t, m_track, placement(), measure, tick + m_offset);
             tempoTextAdded = true;
@@ -3706,20 +3818,8 @@ void MusicXmlParserDirection::direction(const String& partId,
     Dynamic* firstDyn = nullptr;
 
     // do dynamics
-    // LVIFIX: check import/export of <other-dynamics>unknown_text</...>
     for (StringList::iterator it = m_dynamicsList.begin(); it != m_dynamicsList.end(); ++it) {
-        Dynamic* dynamic = Factory::createDynamic(m_score->dummy()->segment());
-        dynamic->setDynamicType(*it);
-        colorItem(dynamic, m_dynamicsColor);
-
-        if (m_enclosure == "circle") {
-            dynamic->setFrameType(FrameType::CIRCLE);
-        } else if (m_enclosure == "none") {
-            dynamic->setFrameType(FrameType::NO_FRAME);
-        } else if (m_enclosure == "rectangle") {
-            dynamic->setFrameType(FrameType::SQUARE);
-            dynamic->setFrameRound(0_sp);
-        }
+        Dynamic* dynamic = createDynamicElement(m_score, *it, m_dynamicsColor, m_enclosure, m_visible);
 
         if (isDynamicRange) {
             if (it == m_dynamicsList.begin()) {
@@ -3734,15 +3834,9 @@ void MusicXmlParserDirection::direction(const String& partId,
 
         if (!m_dynaVelocity.empty()) {
             int dynaValue = round(m_dynaVelocity.toDouble() * 0.9);
-            if (dynaValue > 127) {
-                dynaValue = 127;
-            } else if (dynaValue < 0) {
-                dynaValue = 0;
-            }
+            dynaValue = std::clamp(dynaValue, 0, 127);
             dynamic->setVelocity(dynaValue);
         }
-
-        dynamic->setVisible(m_visible);
 
         String dynamicsPlacement = placement();
         // Case-based defaults
@@ -3966,6 +4060,7 @@ Text* MusicXmlParserDirection::addTextToHeader(const TextStyleType textStyleType
 {
     Text* t = Factory::createText(m_score->dummy(), textStyleType);
     t->setXmlText(m_wordsText.trimmed());
+    t->renderer()->layoutText1(t);
     MeasureBase* const firstMeasure = m_score->measures()->first();
     VBox* vbox
         = firstMeasure->isVBox() ? toVBox(firstMeasure) : MusicXmlParserPass1::createAndAddVBoxForCreditWords(m_score, Fraction(0, 1));
@@ -4037,7 +4132,7 @@ void MusicXmlParserDirection::directionType(std::vector<MusicXmlSpannerDesc>& st
         } else if (m_e.name() == "words") {
             m_enclosure = m_e.attribute("enclosure");
             m_fontFamily = m_e.attribute("font-family");
-            String nextPart = xmlpass2::nextPartOfFormattedString(m_e);
+            String nextPart = xmlpass2::nextPartOfFormattedString(m_e, m_pass1.dolet());
 
             textToDynamic(nextPart);
             textToCrescLine(nextPart);
@@ -4048,7 +4143,7 @@ void MusicXmlParserDirection::directionType(std::vector<MusicXmlSpannerDesc>& st
             if (m_enclosure.empty()) {
                 m_enclosure = u"square";          // note different default
             }
-            m_rehearsalText += xmlpass2::nextPartOfFormattedString(m_e);
+            m_rehearsalText += xmlpass2::nextPartOfFormattedString(m_e, m_pass1.dolet());
         } else if (m_e.name() == "harp-pedals") {
             harpPedal();
         } else if (m_e.name() == "pedal") {
@@ -4215,14 +4310,7 @@ void MusicXmlParserDirection::dynamics()
     m_enclosure = m_e.attribute("enclosure");
     m_dynamicsPlacement = m_e.attribute("placement");
 
-    while (m_e.readNextStartElement()) {
-        if (m_e.name() == "other-dynamics") {
-            m_dynamicsList.push_back(m_e.readText());
-        } else {
-            m_dynamicsList.push_back(String::fromAscii(m_e.name().ascii()));
-            m_e.skipCurrentElement();
-        }
-    }
+    parseDynamicsChildren(m_e, m_dynamicsList, m_logger);
 }
 
 //---------------------------------------------------------
@@ -4238,7 +4326,7 @@ void MusicXmlParserDirection::harpPedal()
     const std::vector <String> pedalSteps = { u"D", u"C", u"B", u"E", u"F", u"G", u"A" };
     const Color color = Color::fromString(m_e.attribute("color"));
 
-    HarpPedalDiagram* hpd = Factory::createHarpPedalDiagram(m_score->dummy()->segment());
+    HarpPedalDiagram* hpd = Factory::createHarpPedalDiagram(m_score->dummy());
     while (m_e.readNextStartElement()) {
         int stepIndex = 0;
         PedalPosition pedpos = PedalPosition::UNSET;
@@ -4552,7 +4640,7 @@ void MusicXmlParserDirection::textToCrescLine(String& text)
 
     // Create line
     text.clear();
-    Hairpin* line = Factory::createHairpin(m_score->dummy()->segment());
+    Hairpin* line = Factory::createHairpin(m_score->dummy());
 
     line->setHairpinType(cresc ? HairpinType::CRESC_LINE : HairpinType::DIM_LINE);
     line->setBeginText(simplifiedText);
@@ -4650,26 +4738,27 @@ static String countSegno(const String& plainWords)
 void MusicXmlParserDirection::handleRepeats(Measure* measure, const Fraction tick, bool& measureHasCoda,
                                             SegnoStack& segnos, DelayedDirectionsList& delayedDirections)
 {
-    if (!configuration()->inferTextType()) {
-        return;
-    }
     // Try to recognize the various repeats
+    // The explicit repeat attributes of the <sound> element are always honoured;
+    // only the purely text-based fallback depends on the inferTextType preference
     String repeat;
     const String plainWords = MScoreTextToMusicXml::toPlainText(m_wordsText.toLower().simplified());
+    const String wordsRepeat = matchRepeat(plainWords);
     if (!m_sndCoda.empty()) {
         repeat = u"coda";
     } else if (!m_sndDacapo.empty()) {
-        repeat = u"daCapo";
+        // the accompanying words may refine the jump type (e.g. "D.C. al Fine")
+        repeat = wordsRepeat.startsWith(u"daCapo") ? wordsRepeat : u"daCapo";
     } else if (!m_sndDalsegno.empty()) {
-        repeat = u"dalSegno";
+        repeat = wordsRepeat.startsWith(u"dalSegno") ? wordsRepeat : u"dalSegno";
     } else if (!m_sndFine.empty()) {
         repeat = u"fine";
     } else if (!m_sndSegno.empty()) {
         repeat = u"segno";
     } else if (!m_sndToCoda.empty()) {
         repeat = u"toCoda";
-    } else {
-        repeat = matchRepeat(plainWords);
+    } else if (configuration()->inferTextType()) {
+        repeat = wordsRepeat;
     }
     // Check if repeat number has become detached
     if (repeat == u"coda" || repeat == u"segno") {
@@ -4799,28 +4888,28 @@ Jump* MusicXmlParserDirection::findJump(const String& repeat) const
 {
     Jump* jp = nullptr;
     if (repeat == u"daCapo") {
-        jp = Factory::createJump(m_score->dummy()->measure());
+        jp = Factory::createJump(m_score->dummy());
         jp->setJumpType(JumpType::DC);
     } else if (repeat == u"daCapoAlCoda") {
-        jp = Factory::createJump(m_score->dummy()->measure());
+        jp = Factory::createJump(m_score->dummy());
         jp->setJumpType(JumpType::DC_AL_CODA);
         jp->setPlayUntil(jp->playUntil() + m_codaId);
         jp->setContinueAt(jp->continueAt() + m_codaId);
     } else if (repeat == u"daCapoAlFine") {
-        jp = Factory::createJump(m_score->dummy()->measure());
+        jp = Factory::createJump(m_score->dummy());
         jp->setJumpType(JumpType::DC_AL_FINE);
     } else if (repeat == u"dalSegno") {
-        jp = Factory::createJump(m_score->dummy()->measure());
+        jp = Factory::createJump(m_score->dummy());
         jp->setJumpType(JumpType::DS);
         jp->setJumpTo(jp->jumpTo() + m_segnoId);
     } else if (repeat == u"dalSegnoAlCoda") {
-        jp = Factory::createJump(m_score->dummy()->measure());
+        jp = Factory::createJump(m_score->dummy());
         jp->setJumpType(JumpType::DS_AL_CODA);
         jp->setJumpTo(jp->jumpTo() + m_segnoId);
         jp->setPlayUntil(jp->playUntil() + m_codaId);
         jp->setContinueAt(jp->continueAt() + m_codaId);
     } else if (repeat == u"dalSegnoAlFine") {
-        jp = Factory::createJump(m_score->dummy()->measure());
+        jp = Factory::createJump(m_score->dummy());
         jp->setJumpType(JumpType::DS_AL_FINE);
         jp->setJumpTo(jp->jumpTo() + m_segnoId);
     }
@@ -4842,7 +4931,7 @@ void MusicXmlParserDirection::handleNmiCmi(Measure* measure, const Fraction& tic
     if (!m_wordsText.contains(u"NmiCmi")) {
         return;
     }
-    Harmony* ha = new Harmony(m_score->dummy()->segment());
+    Harmony* ha = new Harmony(m_score->dummy());
     HarmonyInfo* info = new HarmonyInfo(m_score);
     info->setRootTpc(Tpc::TPC_INVALID);
     info->setId(-1);
@@ -4866,7 +4955,7 @@ void MusicXmlParserDirection::handleChordSym(const Fraction& tick, HarmonyMap& h
         return;
     }
 
-    Harmony* ha = Factory::createHarmony(m_score->dummy()->segment());
+    Harmony* ha = Factory::createHarmony(m_score->dummy());
     ha->setHarmony(m_wordsText);
     ha->setTrack(m_track);
     ha->setPlacement(placement() == u"above" ? PlacementV::ABOVE : PlacementV::BELOW);
@@ -5007,47 +5096,48 @@ PlayingTechniqueType MusicXmlParserDirection::getPlayingTechnique() const
         return PlayingTechniqueType::Undefined;
     }
 
-    const String plainWords = MScoreTextToMusicXml::toPlainText(m_wordsText.simplified());
+    String plainWords = MScoreTextToMusicXml::toPlainText(m_wordsText.simplified()).toLower();
+    plainWords.remove(std::wregex(L"[\\.,;:]+")); // remove punctuation
+
+    // Ordered longest-first so specific phrases match before their substrings
+    // (e.g. "without mute" before "mute", "con sord" before "ord")
     static const std::vector<std::pair<muse::String, PlayingTechniqueType> > textToPlayTechniqueType {
-        { u"natural", PlayingTechniqueType::Natural },
-        { u"normal", PlayingTechniqueType::Natural },
-        { u"ord", PlayingTechniqueType::Natural },
-        { u"arco", PlayingTechniqueType::Natural },
-        { u"pizz", PlayingTechniqueType::Pizzicato },
-        { u"open", PlayingTechniqueType::Open },
-        { u"senza sord", PlayingTechniqueType::Open },
-        { u"unmuted", PlayingTechniqueType::Open },
+        { u"palm mute", PlayingTechniqueType::Undefined },
+        { u"palmmute",  PlayingTechniqueType::Undefined },
         { u"without mute", PlayingTechniqueType::Open },
-        { u"no mute", PlayingTechniqueType::Open },
-        { u"mute", PlayingTechniqueType::Mute },
-        { u"con sord", PlayingTechniqueType::Mute },
-        { u"sord", PlayingTechniqueType::Mute },
-        { u"trem", PlayingTechniqueType::Tremolo },
-        { u"detache", PlayingTechniqueType::Detache },
-        { u"martele", PlayingTechniqueType::Martele },
-        { u"legno", PlayingTechniqueType::ColLegno },
+        { u"distortion", PlayingTechniqueType::Distortion },
+        { u"senza sord", PlayingTechniqueType::Open },
+        { u"harmonics", PlayingTechniqueType::Harmonics },
+        { u"overdrive", PlayingTechniqueType::Overdrive },
         { u"sul pont", PlayingTechniqueType::SulPonticello },
         { u"sul tast", PlayingTechniqueType::SulTasto },
+        { u"con sord", PlayingTechniqueType::Mute },
+        { u"detache", PlayingTechniqueType::Detache },
+        { u"martele", PlayingTechniqueType::Martele },
+        { u"natural", PlayingTechniqueType::Natural },
+        { u"no mute", PlayingTechniqueType::Open },
+        { u"unmuted", PlayingTechniqueType::Open },
         { u"vibrato", PlayingTechniqueType::Vibrato },
         { u"legato", PlayingTechniqueType::Legato },
-        { u"distortion", PlayingTechniqueType::Distortion },
-        { u"overdrive", PlayingTechniqueType::Overdrive },
-        { u"harmonics", PlayingTechniqueType::Harmonics },
+        { u"normal", PlayingTechniqueType::Natural },
+        { u"legno", PlayingTechniqueType::ColLegno },
+        { u"open", PlayingTechniqueType::Open },
+        { u"arco", PlayingTechniqueType::Natural },
         { u"jazz", PlayingTechniqueType::JazzTone },
+        { u"mute", PlayingTechniqueType::Mute },
+        { u"pizz", PlayingTechniqueType::Pizzicato },
+        { u"sord", PlayingTechniqueType::Mute },
+        { u"trem", PlayingTechniqueType::Tremolo },
+        { u"ord", PlayingTechniqueType::Natural },
     };
 
-    // Prefer the most specific phrase: "without mute" must win over "mute",
-    // and "senza sord" over "sord", independently of the standard library.
-    PlayingTechniqueType result = PlayingTechniqueType::Undefined;
-    size_t longestMatch = 0;
     for (const auto& technique : textToPlayTechniqueType) {
-        if (technique.first.size() > longestMatch && plainWords.contains(technique.first)) {
-            longestMatch = technique.first.size();
-            result = technique.second;
+        if (plainWords.contains(technique.first)) {
+            return technique.second;
         }
     }
 
-    return result;
+    return PlayingTechniqueType::Undefined;
 }
 
 void MusicXmlParserDirection::handleDrumInstrument(bool isPerc, Fraction tick) const
@@ -5237,7 +5327,7 @@ void MusicXmlParserDirection::dashes(const String& type, const int number,
             // TextLine supports only limited formatting, remove all (compatible with 1.3)
             String simplifiedText = MScoreTextToMusicXml::toPlainText(m_wordsText).simplified();
             if (isLikelyTempoLine(m_track)) {
-                b = Factory::createGradualTempoChange(m_score->dummy()->segment());
+                b = Factory::createGradualTempoChange(m_score->dummy());
                 GradualTempoChangeType gtc = getTempoChangeTypeFromString(simplifiedText);
                 toGradualTempoChange(b)->setTempoChangeType(gtc);
             }
@@ -5475,7 +5565,7 @@ void MusicXmlParserDirection::wedge(const String& type, const int number,
             m_e.skipCurrentElement();
             return;
         }
-        Hairpin* h = spdesc.isStopped ? toHairpin(spdesc.sp) : Factory::createHairpin(m_score->dummy()->segment());
+        Hairpin* h = spdesc.isStopped ? toHairpin(spdesc.sp) : Factory::createHairpin(m_score->dummy());
         h->setHairpinType(type == "crescendo"
                           ? HairpinType::CRESC_HAIRPIN : HairpinType::DIM_HAIRPIN);
         if (niente == "yes") {
@@ -5500,7 +5590,7 @@ void MusicXmlParserDirection::wedge(const String& type, const int number,
             m_e.skipCurrentElement();
             return;
         }
-        Hairpin* h = spdesc.isStarted ? toHairpin(spdesc.sp) : Factory::createHairpin(m_score->dummy()->segment());
+        Hairpin* h = spdesc.isStarted ? toHairpin(spdesc.sp) : Factory::createHairpin(m_score->dummy());
         if (niente == "yes") {
             h->setHairpinCircledTip(true);
         }
@@ -5802,8 +5892,7 @@ void MusicXmlParserPass2::barline(const String& partId, Measure* measure, const 
             if (segnoColor.isValid()) {
                 colorItem(m, segnoColor);
             }
-            const track_idx_t track = m_pass1.trackForPart(partId);
-            addElemOffset(m, track, u"above", markedMeasure, markedMeasure->tick());
+            addElemOffset(m, 0, u"above", markedMeasure, markedMeasure->tick());
             m_e.skipCurrentElement();
         } else if (m_e.name() == "coda") {
             const Color codaColor = Color::fromString(m_e.asciiAttribute("color").ascii());
@@ -5825,8 +5914,7 @@ void MusicXmlParserPass2::barline(const String& partId, Measure* measure, const 
             if (codaColor.isValid()) {
                 colorItem(m, codaColor);
             }
-            const track_idx_t track = m_pass1.trackForPart(partId);
-            addElemOffset(m, track, u"above", markedMeasure, markedMeasure->tick());
+            addElemOffset(m, 0, u"above", markedMeasure, markedMeasure->tick());
             m_e.skipCurrentElement();
         } else if (m_e.name() == "fermata") {
             const Color fermataColor = Color::fromString(m_e.asciiAttribute("color").ascii());
@@ -6148,31 +6236,7 @@ void MusicXmlParserPass2::key(const String& partId, Measure* measure, const Frac
             key.setConcertKey(cKey);
             key.setKey(tKey);
         } else if (m_e.name() == "mode") {
-            String m = m_e.readText();
-            if (m == u"none") {
-                key.setCustom(true);
-                key.setMode(KeyMode::NONE);
-            } else if (m == u"major") {
-                key.setMode(KeyMode::MAJOR);
-            } else if (m == u"minor") {
-                key.setMode(KeyMode::MINOR);
-            } else if (m == u"dorian") {
-                key.setMode(KeyMode::DORIAN);
-            } else if (m == u"phrygian") {
-                key.setMode(KeyMode::PHRYGIAN);
-            } else if (m == u"lydian") {
-                key.setMode(KeyMode::LYDIAN);
-            } else if (m == u"mixolydian") {
-                key.setMode(KeyMode::MIXOLYDIAN);
-            } else if (m == u"aeolian") {
-                key.setMode(KeyMode::AEOLIAN);
-            } else if (m == u"ionian") {
-                key.setMode(KeyMode::IONIAN);
-            } else if (m == u"locrian") {
-                key.setMode(KeyMode::LOCRIAN);
-            } else {
-                m_logger->logError(String(u"Unsupported mode '%1'").arg(m), &m_e);
-            }
+            key.setMode(TConv::fromXml(m_e.readText().toAscii().constChar(), KeyMode::UNKNOWN));
         } else if (m_e.name() == "cancel") {
             skipLogCurrElem();        // TODO ??
         } else if (m_e.name() == "key-step") {
@@ -6623,7 +6687,7 @@ NoteType graceNoteType(const TDuration duration, const bool slash)
 static Chord* createGraceChord(Score* score, const int track,
                                const TDuration duration, const bool slash, const bool small)
 {
-    Chord* c = Factory::createChord(score->dummy()->segment());
+    Chord* c = Factory::createChord(score->dummy());
     c->setNoteType(graceNoteType(duration, slash));
     c->setTrack(track);
     // Chord is initialized with the smallness of its first note.
@@ -6766,7 +6830,7 @@ static void addTremolo(ChordRest* cr, const int tremoloNr, const String& tremolo
     }
     if (tremoloNr) {
         //LOGD("tremolo %d type '%s' ticks %d tremStart %p", tremoloNr, muPrintable(tremoloType), ticks, _tremStart);
-        if (tremoloNr == 1 || tremoloNr == 2 || tremoloNr == 3 || tremoloNr == 4) {
+        if (tremoloNr >= 1 && tremoloNr <= 6) {
             if (tremoloType.empty() || tremoloType == u"single") {
                 TremoloType type = TremoloType::INVALID_TREMOLO;
                 switch (tremoloNr) {
@@ -6777,6 +6841,10 @@ static void addTremolo(ChordRest* cr, const int tremoloNr, const String& tremolo
                 case 3: type = TremoloType::R32;
                     break;
                 case 4: type = TremoloType::R64;
+                    break;
+                case 5: type = TremoloType::R128;
+                    break;
+                case 6: type = TremoloType::R256;
                     break;
                 }
 
@@ -6806,6 +6874,10 @@ static void addTremolo(ChordRest* cr, const int tremoloNr, const String& tremolo
                     case 3: type = TremoloType::C32;
                         break;
                     case 4: type = TremoloType::C64;
+                        break;
+                    case 5: type = TremoloType::C128;
+                        break;
+                    case 6: type = TremoloType::C256;
                         break;
                     }
 
@@ -6955,8 +7027,10 @@ void MusicXmlParserPass2::xmlSetDrumsetPitch(Note* note, const Chord* chord, con
             ds->drum(newPitch) = DrumInstrument();
 
             newPitch = instr.pitch;
-            ds->drum(newPitch) = ds->drum(newPitch) = DrumInstrument(
-                instr.name, headGroup, line, stemDir, static_cast<int>(chord->voice()));
+            if (stemDir == DirectionV::AUTO) {
+                stemDir = chord->voice() & 1 ? DirectionV::DOWN : DirectionV::UP;
+            }
+            ds->drum(newPitch) = DrumInstrument(instr.name, headGroup, line, stemDir, static_cast<int>(chord->voice()));
         }
     }
 
@@ -6973,7 +7047,11 @@ void MusicXmlParserPass2::xmlSetDrumsetPitch(Note* note, const Chord* chord, con
 
         ds->drum(newPitch) = DrumInstrument(u"drum", headGroup, line, stemDir, static_cast<int>(chord->voice()));
     } else if (stemDir == DirectionV::AUTO) {
-        stemDir = ds->stemDirection(newPitch);
+        if (ds->voice(newPitch) != static_cast<int>(chord->voice())) {
+            stemDir = chord->voice() & 1 ? DirectionV::DOWN : DirectionV::UP;
+        } else {
+            stemDir = ds->stemDirection(newPitch);
+        }
     }
 
     note->setPitch(newPitch);
@@ -7029,7 +7107,11 @@ Note* MusicXmlParserPass2::note(const String& partId,
     Color beamColor;
     bool noteheadParentheses = false;
     String noteheadFilled;
-    int velocity = round(m_e.doubleAttribute("dynamics") * 0.9);
+    // velocity as a percentage of the MIDI 1.0 default forte value of 90;
+    // an explicit dynamics="0" means a silent note, which the score model can
+    // only represent as velocity 1 (velocity 0 means "unset")
+    const bool hasDynamics = m_e.hasAttribute("dynamics");
+    const int velocity = std::clamp(int(round(m_e.doubleAttribute("dynamics") * 0.9)), 1, 127);
     bool graceSlash = false;
     double graceStealFollowing = -1.0;
     double graceStealPrevious  = -1.0;
@@ -7307,7 +7389,7 @@ Note* MusicXmlParserPass2::note(const String& partId,
         handleSmallness(cue || isSmall, note, c);
         note->setPlay(!cue);          // cue notes don't play
         note->setHeadGroup(headGroup);
-        if (headScheme != NoteHeadScheme::HEAD_AUTO) {
+        if (headScheme != NoteHeadScheme::HEAD_AUTO && !mnp.unpitched()) {
             note->setHeadScheme(headScheme);
         }
         colorItem(note, noteColor);
@@ -7364,7 +7446,7 @@ Note* MusicXmlParserPass2::note(const String& partId,
             }
         }
 
-        if (velocity > 0) {
+        if (hasDynamics) {
             note->setUserVelocity(velocity);
         }
 
@@ -7687,7 +7769,7 @@ FiguredBassItem* MusicXmlParserPass2::figure(const int idx, const bool paren, Fi
 
 FiguredBass* MusicXmlParserPass2::figuredBass()
 {
-    FiguredBass* fb = Factory::createFiguredBass(m_score->dummy()->segment());
+    FiguredBass* fb = Factory::createFiguredBass(m_score->dummy());
 
     const bool parentheses = m_e.asciiAttribute("parentheses") == "yes";
     const bool printObject = m_e.asciiAttribute("print-object") != "no";
@@ -7708,7 +7790,7 @@ FiguredBass* MusicXmlParserPass2::figuredBass()
         } else if (m_e.name() == "figure") {
             FiguredBassItem* pItem = figure(idx++, parentheses, fb);
             pItem->setTrack(0 /* TODO fb->track() */);
-            pItem->setParent(fb);
+            pItem->setOwnershipParent(fb);
             fb->appendItem(pItem);
             // add item normalized text
             if (!normalizedText.empty()) {
@@ -7752,7 +7834,7 @@ FiguredBass* MusicXmlParserPass2::figuredBass()
 
 FretDiagram* MusicXmlParserPass2::frame()
 {
-    FretDiagram* fd = Factory::createFretDiagram(m_score->dummy()->segment());
+    FretDiagram* fd = Factory::createFretDiagram(m_score->dummy());
 
     colorItem(fd, Color::fromString(m_e.asciiAttribute("color").ascii()));
 
@@ -7876,7 +7958,7 @@ void MusicXmlParserPass2::harmony(const String& partId, Measure* measure, const 
     std::vector<HDegree> degreeList;
 
     FretDiagram* fd = nullptr;
-    Harmony* ha = Factory::createHarmony(m_score->dummy()->segment());
+    Harmony* ha = Factory::createHarmony(m_score->dummy());
     HarmonyInfo* info = new HarmonyInfo(m_score);
     Fraction offset;
     if (!placement.empty()) {
@@ -8262,9 +8344,9 @@ void MusicXmlParserLyric::parse(bool visibility)
 
     TextBase* item = nullptr;
     if (isLikelySticking(formattedText, syllabic, hasExtend)) {
-        item = Factory::createSticking(m_score->dummy()->segment());
+        item = Factory::createSticking(m_score->dummy());
     } else {
-        item = Factory::createLyrics(m_score->dummy()->chord());
+        item = Factory::createLyrics(m_score->dummy());
     }
 
     //LOGD("formatted lyric '%s'", muPrintable(formattedText));
@@ -8383,7 +8465,6 @@ static void addSlur(const Notation& notation, SlurStack& slurs, ChordRest* cr, N
 
                 // Slur starts & ends on same chord - add lv instead
                 LaissezVib* lvTie = Factory::createLaissezVib(note);
-                lvTie->setParent(note);
                 note->score()->undoAddElement(lvTie);
                 return;
             }
@@ -8403,9 +8484,6 @@ static void addSlur(const Notation& notation, SlurStack& slurs, ChordRest* cr, N
             Slur* newSlur = notation.name() == "slur"
                             ? Factory::createSlur(score->dummy())
                             : toSlur(Factory::createHammerOnPullOff(score->dummy()));
-            if (cr->isGrace()) {
-                newSlur->setAnchor(Spanner::Anchor::CHORD);
-            }
             const String lineType = notation.attribute(u"line-type");
             if (lineType == u"dashed") {
                 newSlur->setStyleType(SlurStyleType::Dashed);
@@ -8444,7 +8522,6 @@ static void addSlur(const Notation& notation, SlurStack& slurs, ChordRest* cr, N
 
                 // Slur starts & ends on same chord - add lv instead
                 LaissezVib* lvTie = Factory::createLaissezVib(note);
-                lvTie->setParent(note);
                 note->score()->undoAddElement(lvTie);
                 return;
             }
@@ -8513,14 +8590,7 @@ void MusicXmlParserNotations::dynamics()
     m_dynamicsColor = Color::fromString(m_e.attribute("color"));
     m_dynamicsPlacement = m_e.attribute("placement");
 
-    while (m_e.readNextStartElement()) {
-        if (m_e.name() == "other-dynamics") {
-            m_dynamicsList.push_back(m_e.readText());
-        } else {
-            m_dynamicsList.push_back(String::fromAscii(m_e.name().ascii()));
-            m_e.skipCurrentElement();  // skip but don't log
-        }
-    }
+    parseDynamicsChildren(m_e, m_dynamicsList, m_logger);
 }
 
 //---------------------------------------------------------
@@ -8994,11 +9064,9 @@ static void addGlissandoSlide(const Notation& notation, Note* note,
             logger->logError(String(u"no note for glissando/slide number %1 start").arg(glissandoNumber + 1), xmlreader);
         } else {
             gliss = Factory::createGlissando(note);
-            gliss->setAnchor(Spanner::Anchor::NOTE);
             gliss->setStartElement(note);
             gliss->setTick(tick);
             gliss->setTrack(track);
-            gliss->setParent(note);
             gliss->setVisible(notation.visible());
             colorItem(gliss, Color::fromString(notation.attribute(u"color")));
             if (lineType == u"dashed") {
@@ -9010,7 +9078,12 @@ static void addGlissandoSlide(const Notation& notation, Note* note,
             }
             gliss->setText(glissandoText);
             gliss->setGlissandoType(glissandoTag || (lineType == u"wavy") ? GlissandoType::WAVY : GlissandoType::STRAIGHT);
-            gliss->setGlissandoStyle(note->part()->instrument(tick)->glissandoStyle());
+            const GlissandoStyle instrumentStyle = note->part()->instrument(tick)->glissandoStyle();
+            if (instrumentStyle != gliss->glissandoStyle()) {
+                gliss->setGlissandoStyle(instrumentStyle);
+                // the instrument's style, not the score's: keep it when the score is saved
+                gliss->setPropertyFlags(Pid::GLISS_STYLE, PropertyFlags::UNSTYLED);
+            }
             spanners[gliss] = std::pair<int, int>(tick.ticks(), -1);
             // LOGD("glissando/slide=%p inserted at first tick %d", gliss, tick);
         }
@@ -9025,7 +9098,6 @@ static void addGlissandoSlide(const Notation& notation, Note* note,
             cl->setChordLineType(ChordLineType::FALL);
             cl->setWavy(gliss->glissandoType() == GlissandoType::WAVY ? true : false);
             cl->setStraight(true);
-            cl->setParent(note);
             note->chord()->add(cl);
             spanners.erase(gliss);
             delete gliss;
@@ -9189,7 +9261,6 @@ static void addTie(const Notation& notation, Note* note, const track_idx_t track
         }
     } else if (type == "let-ring") {
         LaissezVib* lvTie = Factory::createLaissezVib(note);
-        lvTie->setParent(note);
         lvTie->setVisible(notation.visible());
         colorItem(lvTie, Color::fromString(notation.attribute(u"color")));
 
@@ -9551,13 +9622,8 @@ void MusicXmlParserNotations::addToScore(ChordRest* const cr, Note* const note, 
         }
     }
 
-    // more than one dynamic ???
-    // LVIFIX: check import/export of <other-dynamics>unknown_text</...>
-    // TODO: remove duplicate code (see MusicXml::direction)
     for (const String& d : std::as_const(m_dynamicsList)) {
-        Dynamic* dynamic = Factory::createDynamic(m_score->dummy()->segment());
-        dynamic->setDynamicType(d);
-        colorItem(dynamic, m_dynamicsColor);
+        Dynamic* dynamic = createDynamicElement(m_score, d, m_dynamicsColor, u"", m_visible);
         m_pass2.addElemOffset(dynamic, cr->track(), m_dynamicsPlacement, cr->measure(), tick);
     }
 }

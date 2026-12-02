@@ -22,10 +22,15 @@
 
 #pragma once
 
+#include <unordered_map>
+
 #include "async/asyncable.h"
 #include "async/notifylist.h"
 
+#include "engraving/dom/score.h"
+
 #include "inotationparts.h"
+#include "inotationstyle.h"
 #include "inotationundostack.h"
 #include "inotationinteraction.h"
 
@@ -34,7 +39,7 @@ class IGetScore;
 class NotationParts : public INotationParts, public muse::async::Asyncable
 {
 public:
-    NotationParts(IGetScore* getScore, INotationInteractionPtr interaction, INotationUndoStackPtr undoStack);
+    NotationParts(IGetScore* getScore, INotationInteractionPtr interaction, INotationUndoStackPtr undoStack, INotationStylePtr style);
 
     muse::async::NotifyList<const Part*> partList() const override;
     muse::async::NotifyList<const Staff*> staffList(const muse::ID& partId) const override;
@@ -47,7 +52,7 @@ public:
     const Staff* staff(const muse::ID& staffId) const override;
     bool staffExists(const muse::ID& staffId) const override;
 
-    StaffConfig staffConfig(const muse::ID& staffId) const override;
+    StaffConfig staffConfig(const muse::ID& staffId, Fraction tick = Fraction(0, 1)) const override;
     ScoreOrder scoreOrder() const override;
 
     void setParts(const PartInstrumentList& parts, const ScoreOrder& order) override;
@@ -58,8 +63,12 @@ public:
     void setPartSharpFlat(const muse::ID& partId, const SharpFlat& sharpFlat) override;
     void setInstrumentName(const InstrumentKey& instrumentKey, const QString& name) override;
     void setInstrumentAbbreviature(const InstrumentKey& instrumentKey, const QString& abbreviature) override;
+    void setInstrumentGroupNameOptions(const std::vector<InstrumentKey>& instruments, bool useCustom, const QString& longName,
+                                       const QString& shortName) override;
+    void setInstrumentNumber(const InstrumentKey& instrumentKey, int v) override;
     void setStaffType(const muse::ID& staffId, StaffTypeId type) override;
-    void setStaffConfig(const muse::ID& staffId, const StaffConfig& config) override;
+    void setStaffConfig(const muse::ID& staffId, const StaffConfig& config, Fraction tick = Fraction(0, 1)) override;
+    void setSharedPartEnabled(const muse::ID& partId, bool enable) override;
 
     void removeParts(const muse::IDList& partsIds) override;
     void removeStaves(const muse::IDList& stavesIds) override;
@@ -87,8 +96,12 @@ public:
     void moveSystemObjectLayerBelowBottomStaff() override;
     void moveSystemObjectLayerAboveBottomStaff() override;
 
+    void toggleStaveSharing(bool on) override;
+
     muse::async::Notification partsChanged() const override;
     muse::async::Notification scoreOrderChanged() const override;
+
+    muse::async::Notification sharedPartsChanged() const override;
 
 protected:
     mu::engraving::Score* score() const;
@@ -107,11 +120,12 @@ private:
 
     void listenUndoStackChanges();
     void updatePartsAndSystemObjectStaves(const mu::engraving::ScoreChanges& changes = {});
+    void listenStyleChanges();
 
     void doSetScoreOrder(const ScoreOrder& order);
     void doRemoveParts(const std::vector<Part*>& parts);
     void doAppendStaff(Staff* staff, Part* destinationPart, bool createRests=true);
-    void doSetStaffConfig(Staff* staff, const StaffConfig& config);
+    void doSetStaffConfig(Staff* staff, const StaffConfig& config, Fraction tick = Fraction(0, 1));
     void doInsertPart(Part* part, size_t index);
 
     Staff* staffModifiable(const muse::ID& staffId) const;
@@ -121,7 +135,6 @@ private:
 
     void appendStaves(Part* part, const InstrumentTemplate& templ, const mu::engraving::KeyList& keyList);
     void insertStaff(Staff* staff, engraving::staff_idx_t destinationStaffIndex, bool createRests=true);
-    void initStaff(Staff* staff, const InstrumentTemplate& templ, const mu::engraving::StaffType* staffType, size_t cleffIndex);
 
     void removeMissingParts(const PartInstrumentList& newParts);
     void insertNewParts(const PartInstrumentList& parts, const mu::engraving::KeyList& keyList);
@@ -129,7 +142,10 @@ private:
     void updateSoloist(const PartInstrumentList& parts);
     void sortParts(const PartInstrumentList& parts);
 
-    int resolveNewInstrumentNumber(const InstrumentTemplate& instrument, const PartInstrumentList& allNewInstruments) const;
+    using PartByIdMap = std::unordered_map<uint64_t /*ID*/, Part*>;
+    PartByIdMap partsById() const;
+
+    std::vector<int> resolveInstrumentNumbers(const PartInstrumentList& parts, const PartByIdMap& existingParts) const;
 
     void setBracketsAndBarlines();
 
@@ -146,12 +162,14 @@ private:
     IGetScore* m_getScore = nullptr;
     INotationUndoStackPtr m_undoStack;
     INotationInteractionPtr m_interaction;
+    INotationStylePtr m_style;
     muse::async::Notification m_partsChanged;
     muse::async::Notification m_scoreOrderChanged;
 
     std::vector<Part*> m_parts;
     std::vector<Staff*> m_systemObjectStaves;
     muse::async::Notification m_systemObjectStavesChanged;
+    muse::async::Notification m_sharedPartsChanged;
 
     bool m_ignoreUndoStackChanges = false;
 

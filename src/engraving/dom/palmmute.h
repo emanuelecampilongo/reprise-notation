@@ -37,10 +37,8 @@ class PalmMuteSegment final : public TextLineBaseSegment
     OBJECT_ALLOCATOR(engraving, PalmMuteSegment)
     DECLARE_CLASSOF(ElementType::PALM_MUTE_SEGMENT)
 
-    Sid getPropertyStyle(Pid) const override;
-
 public:
-    PalmMuteSegment(PalmMute* sp, System* parent);
+    PalmMuteSegment(PalmMute* sp);
 
     PalmMuteSegment* clone() const override { return new PalmMuteSegment(*this); }
 
@@ -58,19 +56,21 @@ class PalmMute final : public ChordTextLineBase
     OBJECT_ALLOCATOR(engraving, PalmMute)
     DECLARE_CLASSOF(ElementType::PALM_MUTE)
 
-    Sid getPropertyStyle(Pid) const override;
-
 public:
-    PalmMute(EngravingItem* parent);
+    PalmMute(DummyParent* parent);
 
     PalmMute* clone() const override { return new PalmMute(*this); }
+    void setOwnershipParent(EngravingObject*) = delete;
 
 //      virtual void write(XmlWriter& xml) const override;
 
-    LineSegment* createLineSegment(System* parent) override;
+    LineSegment* createLineSegment() override;
     PropertyValue propertyDefault(Pid propertyId) const override;
 
     void setChannel();
+
+protected:
+    Sid defaultPosSid() const override;
 
     friend class PalmMuteLine;
 };

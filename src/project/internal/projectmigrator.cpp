@@ -29,6 +29,8 @@
 #include "engraving/dom/excerpt.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/editing/editscoreproperties.h"
+#include "engraving/editing/editstyle.h"
+#include "engraving/editing/transaction/transaction.h"
 #include "engraving/rw/compat/readstyle.h"
 #include "engraving/types/constants.h"
 
@@ -71,7 +73,6 @@ Ret ProjectMigrator::migrateEngravingProjectIfNeed(engraving::EngravingProjectPt
     //! When migrating, the version becomes the current one, so remember the version of the default style before migrating
     project->masterScore()->style().setDefaultStyleVersion(ReadStyleHook::styleDefaultByMscVersion(project->mscVersion()));
     MigrationType migrationType = migrationTypeFromMscVersion(project->mscVersion());
-    m_resetStyleSettings = true;
 
     MigrationOptions migrationOptions = configuration()->migrationOptions(migrationType);
     if (migrationOptions.isAskAgain) {
@@ -107,7 +108,7 @@ Ret ProjectMigrator::askAboutMigration(MigrationOptions& out, const QString& app
     query.addParam("isApplyEdwin", Val(out.isApplyEdwin));
     query.addParam("isRemapPercussion", Val(out.isRemapPercussion));
 
-#ifndef MUSE_MODULE_UI_SYNCINTERACTIVE_SUPPORTED
+#ifndef MUSE_MODULE_INTERACTIVE_SYNC_SUPPORTED
     //! NOTE If there is no support for synchronous interactivity (web)
     //! Then we will migrate without questions
 
@@ -135,33 +136,6 @@ Ret ProjectMigrator::askAboutMigration(MigrationOptions& out, const QString& app
     return true;
 }
 
-void ProjectMigrator::resetStyleSettings(mu::engraving::MasterScore* score)
-{
-    // there are a few things that need to be updated no matter which version the score is from (#10499)
-    // primarily, the differences made concerning barline thickness and distance
-    // these updates take place no matter whether or not the other migration options are checked
-    qreal sp = score->style().spatium();
-    mu::engraving::MStyle* style = &score->style();
-    style->set(mu::engraving::Sid::dynamicsFontSize, 10.0);
-    qreal doubleBarDistance = style->styleMM(mu::engraving::Sid::doubleBarDistance);
-    doubleBarDistance -= style->styleMM(mu::engraving::Sid::doubleBarWidth);
-    style->set(mu::engraving::Sid::doubleBarDistance, doubleBarDistance / sp);
-    qreal endBarDistance = style->styleMM(mu::engraving::Sid::endBarDistance);
-    endBarDistance -= (style->styleMM(mu::engraving::Sid::barWidth) + style->styleMM(mu::engraving::Sid::endBarWidth)) / 2;
-    style->set(mu::engraving::Sid::endBarDistance, endBarDistance / sp);
-    qreal repeatBarlineDotSeparation = style->styleMM(mu::engraving::Sid::repeatBarlineDotSeparation);
-    qreal dotWidth = score->engravingFont()->width(mu::engraving::SymId::repeatDot, 1.0);
-    repeatBarlineDotSeparation -= (style->styleMM(mu::engraving::Sid::barWidth) + dotWidth) / 2;
-    style->set(mu::engraving::Sid::repeatBarlineDotSeparation, repeatBarlineDotSeparation / sp);
-    score->resetStyleValue(mu::engraving::Sid::measureSpacing);
-}
-
-bool ProjectMigrator::resetCrossBeams(engraving::MasterScore* score)
-{
-    score->setResetCrossBeams();
-    return true;
-}
-
 Ret ProjectMigrator::migrateProject(engraving::EngravingProjectPtr project, const MigrationOptions& opt)
 {
     TRACEFUNC;
@@ -176,34 +150,16 @@ Ret ProjectMigrator::migrateProject(engraving::EngravingProjectPtr project, cons
     bool ok = true;
     if (opt.isApplyLeland) {
         ok = applyLelandStyle(score);
-        m_resetStyleSettings = false;
     }
 
     if (ok && opt.isApplyEdwin) {
         ok = applyEdwinStyle(score);
-        m_resetStyleSettings = false;
     }
 
     if (ok && opt.isRemapPercussion) {
         MdlMigrator(score).remapPercussion();
     }
 
-    if (ok && score->mscVersion() < 300) {
-        ok = resetAllElementsPositions(score);
-    }
-
-    if (ok && score->mscVersion() <= 206) {
-        ok = resetCrossBeams(score);
-    }
-
-    if (ok && score->mscVersion() != mu::engraving::Constants::MSC_VERSION) {
-        score->undo(new mu::engraving::ChangeMetaText(score, u"mscVersion", String::fromAscii(mu::engraving::Constants::MSC_VERSION_STR)));
-    }
-
-    if (ok && m_resetStyleSettings) {
-        resetStyleSettings(score);
-        score->setLayoutAll();
-    }
     score->endCmd();
 
     return ok ? make_ret(Ret::Code::Ok) : make_ret(Ret::Code::InternalError);
@@ -212,29 +168,25 @@ Ret ProjectMigrator::migrateProject(engraving::EngravingProjectPtr project, cons
 bool ProjectMigrator::applyLelandStyle(mu::engraving::MasterScore* score)
 {
     muse::io::File styleFile(LELAND_STYLE_PATH);
+    mu::engraving::Transaction& tx = score->transactionManager()->currentOrDummyTransaction();
     for (mu::engraving::Excerpt* excerpt : score->excerpts()) {
-        if (!excerpt->excerptScore()->loadStyle(styleFile, /*ign*/ false, /*overlap*/ true)) {
+        if (!mu::engraving::EditStyle::loadStyle(tx, excerpt->excerptScore(), styleFile, /*ign*/ false, /*overlap*/ true)) {
             return false;
         }
     }
 
-    return score->loadStyle(styleFile, /*ign*/ false, /*overlap*/ true);
+    return mu::engraving::EditStyle::loadStyle(tx, score, styleFile, /*ign*/ false, /*overlap*/ true);
 }
 
 bool ProjectMigrator::applyEdwinStyle(mu::engraving::MasterScore* score)
 {
     muse::io::File styleFile(EDWIN_STYLE_PATH);
+    mu::engraving::Transaction& tx = score->transactionManager()->currentOrDummyTransaction();
     for (mu::engraving::Excerpt* excerpt : score->excerpts()) {
-        if (!excerpt->excerptScore()->loadStyle(styleFile, /*ign*/ false, /*overlap*/ true)) {
+        if (!mu::engraving::EditStyle::loadStyle(tx, excerpt->excerptScore(), styleFile, /*ign*/ false, /*overlap*/ true)) {
             return false;
         }
     }
 
-    return score->loadStyle(styleFile, /*ign*/ false, /*overlap*/ true);
-}
-
-bool ProjectMigrator::resetAllElementsPositions(mu::engraving::MasterScore* score)
-{
-    score->setResetAutoplace();
-    return true;
+    return mu::engraving::EditStyle::loadStyle(tx, score, styleFile, /*ign*/ false, /*overlap*/ true);
 }

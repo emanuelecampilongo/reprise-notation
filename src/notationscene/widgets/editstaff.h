@@ -22,26 +22,25 @@
 
 #pragma once
 
-#include <QDialog>
+#include "ui/view/widgetdialog.h"
 
 #include "ui_editstaff.h"
-#include "engraving/dom/stafftype.h"
 
 #include "global/async/asyncable.h"
 
 #include "modularity/ioc.h"
-#include "context/iglobalcontext.h"
-#include "global/iinteractive.h"
+#include "project/iprojectsession.h"
+#include "interactive/iinteractive.h"
 #include "iselectinstrumentscenario.h"
 
 namespace mu::notation {
 class EditStaffType;
 
-class EditStaff : public QDialog, private Ui::EditStaffBase, public muse::Contextable, public muse::async::Asyncable
+class EditStaff : public muse::ui::WidgetDialog, private Ui::EditStaffBase, public muse::async::Asyncable
 {
     Q_OBJECT
 
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
     muse::ContextInject<muse::IInteractive> interactive = { this };
     muse::ContextInject<ISelectInstrumentsScenario> selectInstrumentsScenario = { this };
 
@@ -49,6 +48,7 @@ public:
     EditStaff(QWidget* parent = nullptr);
 
 private:
+    void componentComplete() override;
     void showEvent(QShowEvent*) override;
     void hideEvent(QHideEvent*) override;
     void apply();
@@ -72,12 +72,19 @@ private slots:
     void showClefChanged();
     void showTimeSigChanged();
     void showBarlinesChanged();
+    void instrumentLabelVisibilityChanged(int index);
     void gotoNextStaff();
     void gotoPreviousStaff();
     void invisibleChanged();
     void colorChanged();
     void magChanged(double newValue);
     void transpositionChanged();
+    void longNameChanged();
+    void shortNameChanged();
+
+    void useCustomNameChanged(bool useCustom);
+    void useCustomGroupNameChanged(bool useCustomGroup);
+    void useCustomIndividualNameChanged(bool useCustomIndividual);
 
 signals:
     void instrumentChanged();
@@ -90,21 +97,22 @@ private:
 
     void initStaff();
 
-    Staff* staff(int staffIndex) const;
+    engraving::Staff* staff(int staffIndex) const;
     Instrument instrument() const;
+
+    std::vector<InstrumentKey> otherInstrumentsInSameGroup() const;
 
     void applyStaffProperties();
     void applyPartProperties();
 
     QString midiCodeToStr(int midiCode);
 
-    mu::engraving::Staff* m_staff = nullptr;
-    mu::engraving::Staff* m_orgStaff = nullptr;
+    engraving::Staff* m_staff = nullptr;
+    engraving::Staff* m_orgStaff = nullptr;
     Instrument m_instrument;
-    Instrument m_orgInstrument;
     InstrumentKey m_instrumentKey;
     int m_minPitchA, m_maxPitchA, m_minPitchP, m_maxPitchP;
-    mu::engraving::Fraction m_tickStart, m_tickEnd;
+    engraving::Fraction m_tick;
 
     EditStaffType* editStaffTypeDialog = nullptr;
 };

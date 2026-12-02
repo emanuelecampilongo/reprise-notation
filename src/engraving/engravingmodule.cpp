@@ -28,15 +28,12 @@
 #include "draw/internal/ifontsdatabase.h"
 
 #include "infrastructure/smufl.h"
-#include "infrastructure/localfileinfoprovider.h"
 
 #ifndef ENGRAVING_NO_INTERNAL
 #include "internal/engravingconfiguration.h"
+#include "internal/engravingcontextconfiguration.h"
 #include "internal/engravingfontsprovider.h"
-#endif
-
-#ifndef ENGRAVING_NO_ACCESSIBILITY
-#include "engraving/accessibility/accessibleitem.h"
+#include "internal/palettescoreprovider.h"
 #endif
 
 #include "engraving/style/defaultstyle.h"
@@ -46,13 +43,10 @@
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/drumset.h"
 #include "engraving/dom/figuredbass.h"
-#include "engraving/dom/fret.h"
 
 #include "rendering/score/scorerenderer.h"
 #include "rendering/single/singlerenderer.h"
 #include "rendering/editmode/editmoderenderer.h"
-
-#include "compat/scoreaccess.h"
 
 #ifndef ENGRAVING_NO_API
 #include "global/api/iapiregister.h"
@@ -61,7 +55,7 @@
 #endif
 
 #ifdef MUE_BUILD_ENGRAVING_DEVTOOLS
-#include "ui/iinteractiveuriregister.h"
+#include "interactive/iinteractiveuriregister.h"
 #include "devtools/engravingelementsprovider.h"
 #include "devtools/drawdata/diagnosticdrawprovider.h"
 #endif
@@ -74,6 +68,8 @@ using namespace mu::engraving;
 using namespace muse;
 using namespace muse::modularity;
 using namespace muse::draw;
+
+static const std::string mname("engraving");
 
 static void engraving_init_qrc()
 {
@@ -99,35 +95,34 @@ static void engraving_init_qrc()
 
 std::string EngravingModule::moduleName() const
 {
-    return "engraving";
+    return mname;
 }
 
 void EngravingModule::registerExports()
 {
 #ifndef ENGRAVING_NO_INTERNAL
 
-    m_configuration = std::make_shared<EngravingConfiguration>(iocContext());
-    m_engravingfonts = std::make_shared<EngravingFontsProvider>(iocContext());
+    m_configuration = std::make_shared<EngravingConfiguration>();
+    m_engravingfonts = std::make_shared<EngravingFontsProvider>();
 
-    ioc()->registerExport<IEngravingConfiguration>(moduleName(), m_configuration);
-    ioc()->registerExport<IEngravingFontsProvider>(moduleName(), m_engravingfonts);
+    globalIoc()->registerExport<IEngravingConfiguration>(mname, m_configuration);
+    globalIoc()->registerExport<IEngravingFontsProvider>(mname, m_engravingfonts);
 #endif
 
     // internal
-    ioc()->registerExport<rendering::IScoreRenderer>(moduleName(), new rendering::score::ScoreRenderer());
-    ioc()->registerExport<rendering::ISingleRenderer>(moduleName(), new rendering::single::SingleRenderer());
-    ioc()->registerExport<rendering::IEditModeRenderer>(moduleName(), new rendering::editmode::EditModeRenderer());
+    globalIoc()->registerExport<rendering::IScoreRenderer>(mname, new rendering::score::ScoreRenderer());
+    globalIoc()->registerExport<rendering::ISingleRenderer>(mname, new rendering::single::SingleRenderer());
+    globalIoc()->registerExport<rendering::IEditModeRenderer>(mname, new rendering::editmode::EditModeRenderer());
 
 #ifdef MUE_BUILD_ENGRAVING_DEVTOOLS
-    ioc()->registerExport<IEngravingElementsProvider>(moduleName(), new EngravingElementsProvider());
-    ioc()->registerExport<IDiagnosticDrawProvider>(moduleName(), new DiagnosticDrawProvider(iocContext()));
+    globalIoc()->registerExport<IDiagnosticDrawProvider>(mname, new DiagnosticDrawProvider());
 #endif
 }
 
 void EngravingModule::resolveImports()
 {
 #ifdef MUE_BUILD_ENGRAVING_DEVTOOLS
-    auto ir = ioc()->resolve<muse::ui::IInteractiveUriRegister>(moduleName());
+    auto ir = globalIoc()->resolve<muse::interactive::IInteractiveUriRegister>(mname);
     if (ir) {
         ir->registerQmlUri(Uri("musescore://diagnostics/engraving/elements"), "MuseScore.Engraving", "EngravingElementsDialog");
         ir->registerQmlUri(Uri("musescore://diagnostics/engraving/undostack"), "MuseScore.Engraving", "EngravingUndoStackDialog");
@@ -141,9 +136,9 @@ void EngravingModule::registerApi()
 #ifndef ENGRAVING_NO_API
     apiv1::PluginAPI::registerQmlTypes();
 
-    auto api = ioc()->resolve<muse::api::IApiRegister>(moduleName());
+    auto api = globalIoc()->resolve<muse::api::IApiRegister>(mname);
     if (api) {
-        api->regApiCreator(moduleName(), "MuseApi.Engraving", new muse::api::ApiCreator<apiv1::EngravingApiV1>());
+        api->regApiCreator(mname, "MuseApi.Engraving", new muse::api::ApiCreator<apiv1::EngravingApiV1>());
 
         //! TODO remove me
         const char* uri = "MuseApi.Engraving";
@@ -170,7 +165,7 @@ void EngravingModule::onInit(const IApplication::RunMode&)
     {
         using namespace muse::draw;
 
-        std::shared_ptr<IFontsDatabase> fdb = ioc()->resolve<IFontsDatabase>(moduleName());
+        std::shared_ptr<IFontsDatabase> fdb = globalIoc()->resolve<IFontsDatabase>(mname);
 
         // Text
         fdb->addFont(FontDataKey(u"Edwin", false, false), ":/fonts/edwin/Edwin-Roman.otf");
@@ -207,7 +202,17 @@ void EngravingModule::onInit(const IApplication::RunMode&)
         fdb->addFont(FontDataKey(u"FreeSerif", false, true), ":/fonts/FreeSerifItalic.ttf");
         fdb->addFont(FontDataKey(u"FreeSerif", true, true), ":/fonts/FreeSerifBoldItalic.ttf");
         fdb->addFont(FontDataKey(u"FreeSans"), ":/fonts/FreeSans.ttf");
-        fdb->addFont(FontDataKey(u"MScoreTabulature"), ":/fonts/mscoreTab.ttf");
+        fdb->addFont(FontDataKey(u"MuseScoreTabRenaiss"), ":/fonts/MuseScoreTabRenaiss.ttf");
+        fdb->addFont(FontDataKey(u"MuseScoreTabPhalese"), ":/fonts/MuseScoreTabPhalese.ttf");
+        fdb->addFont(FontDataKey(u"MuseScoreTabBonneuilDeVisee"), ":/fonts/MuseScoreTabBonneuilDeVisee.ttf");
+        fdb->addFont(FontDataKey(u"MuseScoreTabBonneuilGaultier"), ":/fonts/MuseScoreTabBonneuilGaultier.ttf");
+        fdb->addFont(FontDataKey(u"MuseScoreTabDowland"), ":/fonts/MuseScoreTabDowland.ttf");
+        fdb->addFont(FontDataKey(u"MuseScoreTabLuteDidactic"), ":/fonts/MuseScoreTabLuteDidactic.ttf");
+        fdb->addFont(FontDataKey(u"MuseScoreTabModern"), ":/fonts/MuseScoreTabModern.ttf");
+        fdb->addFont(FontDataKey(u"MuseScoreTabItalian"), ":/fonts/MuseScoreTabItalian.ttf");
+        fdb->addFont(FontDataKey(u"MuseScoreTabFrench"), ":/fonts/MuseScoreTabFrench.ttf");
+        fdb->addFont(FontDataKey(u"MuseScoreTabFrenchBaroqueHeadless"), ":/fonts/MuseScoreTabFrenchBaroqueHeadless.ttf");
+        fdb->addFont(FontDataKey(u"MuseScoreTabFrenchBaroque"), ":/fonts/MuseScoreTabFrenchBaroque.ttf");
 
         // Figured Bass
         fdb->addFont(FontDataKey(u"MscoreBC"), ":/fonts/mscore-BC.ttf");
@@ -266,37 +271,41 @@ void EngravingModule::onInit(const IApplication::RunMode&)
     MScore::setNudgeStep10(1.0);     // Ctrl + cursor key (default 1.0)
     MScore::setNudgeStep50(0.01);     // Alt  + cursor key (default 0.01)
 
-    // Palette
-    {
-#ifndef ENGRAVING_NO_ACCESSIBILITY
-        AccessibleItem::enabled = false;
-#endif
-        gpaletteScore = compat::ScoreAccess::createMasterScore(iocContext());
-        gpaletteScore->setFileInfoProvider(std::make_shared<LocalFileInfoProvider>(""));
-
-#ifndef ENGRAVING_NO_ACCESSIBILITY
-        AccessibleItem::enabled = true;
-#endif
-
-        if (gpaletteScore->elementsProvider()) {
-            gpaletteScore->elementsProvider()->unreg(gpaletteScore);
-        }
-
-#ifndef ENGRAVING_NO_INTERNAL
-        gpaletteScore->setStyle(DefaultStyle::baseStyle());
-        gpaletteScore->style().set(Sid::musicalTextFont, String(u"Leland Text"));
-        IEngravingFontPtr scoreFont = m_engravingfonts->fontByName("Leland");
-        gpaletteScore->setEngravingFont(scoreFont);
-        gpaletteScore->setNoteHeadWidth(scoreFont->width(SymId::noteheadBlack,
-                                                         gpaletteScore->style().spatium()) / gpaletteScore->style().defaultSpatium());
-#endif
-    }
-
     //! NOTE And some initialization in the `Notation::init()`
 }
 
-void EngravingModule::onDestroy()
+void EngravingModule::onDeinit()
 {
-    delete gpaletteScore;
-    gpaletteScore = nullptr;
+#ifndef ENGRAVING_NO_INTERNAL
+    m_engravingfonts->deinit();
+#endif
+}
+
+IContextSetup* EngravingModule::newContext(const muse::modularity::ContextPtr& ctx) const
+{
+    return new EngravingContext(ctx);
+}
+
+void EngravingContext::registerExports()
+{
+#ifndef ENGRAVING_NO_INTERNAL
+    m_paletteScoreProvider = std::make_shared<PaletteScoreProvider>(iocContext());
+    ioc()->registerExport<IPaletteScoreProvider>(mname, m_paletteScoreProvider);
+    ioc()->registerExport<IEngravingElementsProvider>(mname, new EngravingElementsProvider());
+    ioc()->registerExport<IEngravingContextConfiguration>(mname, new EngravingContextConfiguration(iocContext()));
+#endif
+}
+
+void EngravingContext::onInit(const muse::IApplication::RunMode&)
+{
+#ifndef ENGRAVING_NO_INTERNAL
+    m_paletteScoreProvider->init();
+#endif
+}
+
+void EngravingContext::onDestroy()
+{
+#ifndef ENGRAVING_NO_INTERNAL
+    m_paletteScoreProvider->deinit();
+#endif
 }

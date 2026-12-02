@@ -113,7 +113,7 @@
 #include "engraving/dom/stem.h"
 #include "engraving/dom/stringdata.h"
 #include "engraving/dom/system.h"
-#include "engraving/dom/tempo.h"
+#include "engraving/dom/tapping.h"
 #include "engraving/dom/tempotext.h"
 #include "engraving/dom/text.h"
 #include "engraving/dom/textlinebase.h"
@@ -126,7 +126,6 @@
 #include "engraving/dom/utils.h"
 #include "engraving/dom/volta.h"
 #include "engraving/dom/whammybar.h"
-#include "engraving/editing/undo.h"
 
 #include "../shared/musicxmlfonthandler.h"
 #include "../shared/musicxmlsupport.h"
@@ -294,11 +293,11 @@ public:
     bool isFirstActualMeasure() const;
 private:
     void init();
-    int m_measureNo = 0;                             // number of next regular measure
-    int m_measureNoOffset = 0;                       // measure number offset
-    int m_irregularMeasureNo = 0;                    // number of next irregular measure
-    int m_pickupMeasureNo = 0;                       // number of next pickup measure
-    String m_cachedAttributes;                  // attributes calculated by updateForMeasure()
+    int m_measureNumber = 0;          // number of next regular measure
+    int m_measureNumberOffset = 0;    // measure number offset
+    int m_irregularMeasureNumber = 0; // number of next irregular measure
+    int m_pickupMeasureNumber = 0;    // number of next pickup measure
+    String m_cachedAttributes;        // attributes calculated by updateForMeasure()
 };
 
 //---------------------------------------------------------
@@ -329,7 +328,7 @@ class ExportMusicXml : public muse::Contextable
 {
 public:
     static inline muse::GlobalInject<mu::iex::musicxml::IMusicXmlConfiguration> configuration;
-    muse::Inject<muse::IApplication> application  = { this };
+    muse::GlobalInject<muse::IApplication> application;
 
 public:
     ExportMusicXml(Score* s)
@@ -440,7 +439,7 @@ private:
     TrillHash m_trillStart;
     TrillHash m_trillStop;
     MusicXmlInstrumentMap m_instrMap;
-    PlayingTechniqueType m_currPlayTechnique;
+    PlayingTechniqueType m_currPlayTechnique = PlayingTechniqueType::Undefined;
     bool m_isMxl = false;
 };
 
@@ -546,8 +545,8 @@ String ExportMusicXml::positioningAttributes(EngravingItem const* const el, bool
             //       seg, p.x(), p.y(), seg->offset().x(), seg->offset().y(), seg->spatium());
         } else {
             const LineSegment* seg = span->backSegment();
-            const PointF userOff = seg->offset();       // This is the offset accessible from the inspector
-            const PointF userOff2 = seg->userOff2();       // Offset of the actual dragged anchor, which doesn't affect the inspector offset
+            const PointF userOff = seg->offset();       // This is the offset accessible from the Properties panel
+            const PointF userOff2 = seg->userOff2();       // Offset of the actual dragged anchor, which doesn't affect the Properties panel offset
             //auto pos = seg->pos();
             //auto pos2 = seg->pos2();
 
@@ -668,7 +667,7 @@ static String frame2xml(const TextBase* el)
     switch (el->frameType()) {
     case FrameType::CIRCLE:
         return u" enclosure=\"circle\"";
-    case FrameType::SQUARE:
+    case FrameType::RECTANGLE:
         return u" enclosure=\"rectangle\"";
     default:
         return String();
@@ -1484,7 +1483,7 @@ static void creditWords(XmlWriter& xml, const MStyle& s, const page_idx_t pageNr
 
 static double parentHeight(const EngravingItem* element)
 {
-    const EngravingItem* parent = element->parentItem();
+    const EngravingItem* parent = element->layoutParent();
 
     if (!parent) {
         return 0;
@@ -2483,7 +2482,7 @@ void ExportMusicXml::keysig(const KeySig* ks, ClefType ct, staff_idx_t staff)
         // first put the KeySyms in a map
         std::map<double, KeySym> map;
         for (const KeySym& ksym : keysyms) {
-            map.insert({ ksym.xPos, ksym });
+            map.insert({ ksym.xPos.val(), ksym });
         }
         // then write them (automatically sorted on key)
         for (const auto& [_, ksym] : map) {
@@ -2501,32 +2500,8 @@ void ExportMusicXml::keysig(const KeySig* ks, ClefType ct, staff_idx_t staff)
     } else {
         // traditional key signature
         m_xml.tag("fifths", static_cast<int>(ks->key()));
-        switch (ks->mode()) {
-        case KeyMode::NONE:       m_xml.tag("mode", "none");
-            break;
-        case KeyMode::MAJOR:      m_xml.tag("mode", "major");
-            break;
-        case KeyMode::MINOR:      m_xml.tag("mode", "minor");
-            break;
-        case KeyMode::DORIAN:     m_xml.tag("mode", "dorian");
-            break;
-        case KeyMode::PHRYGIAN:   m_xml.tag("mode", "phrygian");
-            break;
-        case KeyMode::LYDIAN:     m_xml.tag("mode", "lydian");
-            break;
-        case KeyMode::MIXOLYDIAN: m_xml.tag("mode", "mixolydian");
-            break;
-        case KeyMode::AEOLIAN:    m_xml.tag("mode", "aeolian");
-            break;
-        case KeyMode::IONIAN:     m_xml.tag("mode", "ionian");
-            break;
-        case KeyMode::LOCRIAN:    m_xml.tag("mode", "locrian");
-            break;
-        case KeyMode::UNKNOWN:              // fall thru
-        default:
-            if (ks->isCustom()) {
-                m_xml.tag("mode", "none");
-            }
+        if (ks->mode() != KeyMode::UNKNOWN) {
+            m_xml.tag("mode", String::fromAscii(TConv::toXml(ks->mode()).ascii()));
         }
     }
     m_xml.endElement();
@@ -3079,6 +3054,10 @@ static void tremoloSingleStartStop(Chord* chord, Notations& notations, XmlWriter
                     break;
                 case TremoloType::R64: count = 4;
                     break;
+                case TremoloType::R128: count = 5;
+                    break;
+                case TremoloType::R256: count = 6;
+                    break;
                 default: LOGD("unknown tremolo single %d", int(st));
                     break;
                 }
@@ -3094,6 +3073,10 @@ static void tremoloSingleStartStop(Chord* chord, Notations& notations, XmlWriter
                 break;
             case TremoloType::C64: count = 4;
                 break;
+            case TremoloType::C128: count = 5;
+                break;
+            case TremoloType::C256: count = 6;
+                break;
             default: LOGD("unknown tremolo double %d", int(st));
                 break;
             }
@@ -3107,6 +3090,10 @@ static void tremoloSingleStartStop(Chord* chord, Notations& notations, XmlWriter
             case TremoloType::C32: count = 3;
                 break;
             case TremoloType::C64: count = 4;
+                break;
+            case TremoloType::C128: count = 5;
+                break;
+            case TremoloType::C256: count = 6;
                 break;
             default: LOGD("unknown tremolo double %d", int(st));
                 break;
@@ -4308,25 +4295,11 @@ static void writePitch(XmlWriter& xml, const Note* const note, const bool useDru
     xml.startElement(useDrumset ? "unpitched" : "pitch");
     xml.tag(useDrumset ? "display-step" : "step", step);
     // Check for microtonal accidentals and overwrite "alter" tag
-    const Accidental* acc = note->accidental();
-    double microtonalAlter = 0.0;
-    if (acc) {
-        switch (acc->accidentalType()) {
-        case AccidentalType::MIRRORED_FLAT:  microtonalAlter = -0.5;
-            break;
-        case AccidentalType::SHARP_SLASH:    microtonalAlter = 0.5;
-            break;
-        case AccidentalType::MIRRORED_FLAT2: microtonalAlter = -1.5;
-            break;
-        case AccidentalType::SHARP_SLASH4:   microtonalAlter = 1.5;
-            break;
-        default:                                             break;
-        }
-    }
-    // Override accidental with explicit note tuning
+    double microtonalAlter = note->centOffset() / 100.0;
+    // Explicit note tuning
     double tuning = note->tuning();
     if (!muse::RealIsNull(tuning)) {
-        microtonalAlter = tuning / 100.0;
+        microtonalAlter += tuning / 100.0;
     }
     if (alter || microtonalAlter) {
         xml.tag("alter", alter + microtonalAlter);
@@ -4475,7 +4448,9 @@ void ExportMusicXml::chord(Chord* chord, staff_idx_t staff, const std::vector<Ly
             dotTag += elementPosition(this, dot);
             m_xml.tagRaw(dotTag);
         }
-        writeAccidental(m_xml, u"accidental", note->accidental());
+        if (note->staff() && !note->staff()->isTabStaff(Fraction(0, 1))) {
+            writeAccidental(m_xml, u"accidental", note->accidental());
+        }
         writeTimeModification(m_xml, note->chord()->tuplet(), tremoloCorrection(note));
 
         // no stem for whole notes and beyond
@@ -5034,7 +5009,7 @@ void ExportMusicXml::tempoSound(TempoText const* const text)
     // imprecisely and this could cause rounding errors (e.g. 92 BPM would be saved as 91.9998).
     BeatsPerMinute bpm = text->tempo().toBPM();
     if (text->isATempo() || text->isTempoPrimo()) {
-        bpm = m_score->tempomap()->tempo(text->tick().ticks()).toBPM();
+        bpm = m_score->tempo(text->tick()).toBPM();
     }
     double bpmRounded = round(bpm.val * 100) / 100;
     m_xml.tag("sound", { { "tempo", bpmRounded } });
@@ -6007,12 +5982,13 @@ inline std::set<String>& operator<<(std::set<String>& s, const T& v)
 void ExportMusicXml::dynamic(Dynamic const* const dyn, staff_idx_t staff)
 {
     static const std::set<String> validMusicXmlDynamics {
-        u"f", u"ff", u"fff", u"ffff", u"fffff", u"ffffff",
-        u"fp", u"fz",
-        u"mf", u"mp",
         u"p", u"pp", u"ppp", u"pppp", u"ppppp", u"pppppp",
-        u"rf", u"rfz",
-        u"sf", u"sffz", u"sfp", u"sfpp", u"sfz"
+        u"f", u"ff", u"fff", u"ffff", u"fffff", u"ffffff",
+        u"mp", u"mf",
+        u"sf", u"sfp", u"sfpp",
+        u"fp", u"rf", u"rfz",
+        u"sfz", u"sffz", u"fz",
+        u"n", u"pf", u"sfzp"
     };
 
     directionTag(m_xml, m_attr, dyn);
@@ -6730,7 +6706,7 @@ static void segmentHarmonies(ExportMusicXml* exp, track_idx_t track, Segment* se
  * and fretboard diagrams.
  *
  * In MuseScore, the Harmony element is now a child of FretboardDiagram BUT in previous versions,
- * both elements were independant siblings so we have to handle both cases.
+ * both elements were independent siblings so we have to handle both cases.
  * In MusicXML, fretboard diagram is always contained in a harmony element.
  *
  * In MuseScore, Harmony elements are not always linked to notes, and each Harmony will be contained
@@ -7112,9 +7088,7 @@ static void spannerStop(ExportMusicXml* exp, track_idx_t strack, track_idx_t etr
 
 void ExportMusicXml::keysigTimesig(const Measure* m, const Part* p)
 {
-    track_idx_t strack = p->startTrack();
-    track_idx_t etrack = p->endTrack();
-    //LOGD("keysigTimesig m %p strack %zu etrack %zu", m, strack, etrack);
+    const TrackRange trackRange = p->trackRange();
 
     // search all staves for non-generated time and key signatures
     std::map<staff_idx_t, KeySig*> keysigs;     // map staff to key signature
@@ -7123,14 +7097,14 @@ void ExportMusicXml::keysigTimesig(const Measure* m, const Part* p)
         if (seg->tick() > m->tick()) {
             break;
         }
-        for (track_idx_t t = strack; t < etrack; t += VOICES) {
+        for (track_idx_t t = trackRange.startTrack; t < trackRange.endTrack; t += VOICES) {
             EngravingItem* el = seg->element(t);
             if (!el) {
                 continue;
             }
             if (el->isKeySig()) {
                 //LOGD(" found keysig %p track %d", el, el->track());
-                staff_idx_t st = (t - strack) / VOICES;
+                staff_idx_t st = (t - trackRange.startTrack) / VOICES;
                 if (!el->generated()) {
                     keysigs[st] = toKeySig(el);
                 }
@@ -7138,7 +7112,7 @@ void ExportMusicXml::keysigTimesig(const Measure* m, const Part* p)
 
             if (el->isTimeSig()) {
                 LOGN(" found timesig %p tick %d track %zu", el, el->tick().ticks(), el->track());
-                staff_idx_t st = (t - strack) / VOICES;
+                staff_idx_t st = (t - trackRange.startTrack) / VOICES;
                 if (!el->generated()) {
                     timesigs[st] = toTimeSig(el);
                 }
@@ -7194,7 +7168,7 @@ void ExportMusicXml::keysigTimesig(const Measure* m, const Part* p)
         if (m->tick().isZero()) {
             //KeySigEvent kse;
             //kse.setKey(Key::C);
-            KeySig* ks = Factory::createKeySig(m_score->dummy()->segment());
+            KeySig* ks = Factory::createKeySig(m_score->dummy());
             if (p->staff(0)->isTabStaff(Fraction(0, 1))) {
                 ks->setVisible(false);
             }
@@ -7483,7 +7457,14 @@ static bool hasPageBreak(const System* const system)
 void ExportMusicXml::print(const Measure* const m, const int partNr, const int firstStaffOfPart,
                            const size_t nrStavesInPart, const MeasurePrintContext& mpc)
 {
-    const MeasureBase* const prevSysMB = lastMeasureBase(mpc.prevSystem);
+    const MeasureBase* prevSysMB = lastMeasureBase(mpc.prevSystem);
+
+    if (prevSysMB && prevSysMB->isMeasure()) {
+        const Measure* mmRest = toMeasure(prevSysMB)->coveringMMRestOrThis();
+        if (mmRest->isMMRest() && mmRest->mmRestLast() == prevSysMB) {
+            prevSysMB = mmRest;
+        }
+    }
 
     const bool prevMeasLineBreak = prevSysMB ? prevSysMB->lineBreak() : false;
     const bool prevMeasSectionBreak = prevSysMB ? prevSysMB->sectionBreak() : false;
@@ -7637,6 +7618,7 @@ void ExportMusicXml::exportDefaultClef(const Part* const part, const Measure* co
         const Segment* clefSeg = m->findSegment(SegmentType::HeaderClef, Fraction(0, 1));
 
         if (clefSeg) {
+            const track_idx_t partStartTrack = part->trackRange().startTrack;
             for (size_t i = 0; i < staves; ++i) {
                 // sstaff - xml staff number, counting from 1 for this
                 // instrument
@@ -7644,7 +7626,7 @@ void ExportMusicXml::exportDefaultClef(const Part* const part, const Measure* co
                 // xml output (because there is only one staff)
 
                 size_t sstaff = (staves > 1) ? i + 1 : 0;
-                track_idx_t track = part->startTrack() + VOICES * i;
+                track_idx_t track = partStartTrack + VOICES * i;
 
                 if (clefSeg->element(track) == nullptr) {
                     ClefType ct { ClefType::G };
@@ -7657,6 +7639,10 @@ void ExportMusicXml::exportDefaultClef(const Part* const part, const Measure* co
                     case StaffGroup::STANDARD:
                         ct = ClefType::G;
                         stafftype = u"std";
+                        break;
+                    case StaffGroup::JIANPU:
+                        ct = ClefType::G;
+                        stafftype = u"jianpu";
                         break;
                     case StaffGroup::PERCUSSION:
                         ct = ClefType::PERC;
@@ -7772,8 +7758,7 @@ static void addChordPitchesToSet(const Chord* c, pitchSet& set)
 
 static void findPitchesUsed(const Part* part, pitchSet& set)
 {
-    track_idx_t strack = part->startTrack();
-    track_idx_t etrack = part->endTrack();
+    const TrackRange trackRange = part->trackRange();
 
     // loop over all chords in the part
     for (const MeasureBase* mb = part->score()->measures()->first(); mb; mb = mb->next()) {
@@ -7781,7 +7766,7 @@ static void findPitchesUsed(const Part* part, pitchSet& set)
             continue;
         }
         const Measure* m = toMeasure(mb);
-        for (track_idx_t st = strack; st < etrack; ++st) {
+        for (track_idx_t st = trackRange.startTrack; st < trackRange.endTrack; ++st) {
             for (Segment* seg = m->first(); seg; seg = seg->next()) {
                 const EngravingItem* el = seg->element(st);
                 if (!el) {
@@ -7831,31 +7816,35 @@ static void partList(XmlWriter& xml, Score* score, MusicXmlInstrumentMap& instrM
         // handle brackets
         for (size_t i = 0; i < part->nstaves(); i++) {
             Staff* st = part->staff(i);
-            if (st) {
-                for (size_t j = 0; j < st->bracketLevels() + 1; j++) {
-                    if (st->bracketType(j) != BracketType::NO_BRACKET) {
-                        bracketFound = true;
-                        if (i == 0) {
-                            // OK, found bracket in first staff of part
-                            // filter out implicit brackets
-                            if (!(st->bracketSpan(j) == part->nstaves()
-                                  && st->bracketType(j) == BracketType::BRACE)) {
-                                // filter out brackets starting in the last part
-                                // as they cannot span multiple parts
-                                if (idx < parts.size() - 1) {
-                                    // add others
-                                    int number = findPartGroupNumber(partGroupEnd);
-                                    if (number < MAX_PART_GROUPS) {
-                                        const BracketItem* bi = st->brackets().at(j);
-                                        partGroupStart(xml, number + 1, bi, st->barLineSpan(), groupTime);
-                                        partGroupEnd[number] = static_cast<int>(staffCount + st->bracketSpan(j));
-                                    }
-                                }
-                            }
-                        } else {
-                            // bracket in other staff not supported in MusicXML
-                            LOGD("bracket starting in staff %zu not supported", i + 1);
-                        }
+            if (!st) {
+                continue;
+            }
+            const staff_idx_t staffIdx = st->idx();
+            for (size_t j = 0; j < score->bracketLevels(staffIdx) + 1; j++) {
+                if (score->bracketType(staffIdx, j) == BracketType::NO_BRACKET) {
+                    continue;
+                }
+                bracketFound = true;
+                if (i != 0) {
+                    // bracket in other staff not supported in MusicXML
+                    LOGD("bracket starting in staff %zu not supported", i + 1);
+                    continue;
+                }
+                // OK, found bracket in first staff of part
+                // filter out implicit brackets
+                if (score->bracketSpan(staffIdx, j) == part->nstaves()
+                    && score->bracketType(staffIdx, j) == BracketType::BRACE) {
+                    continue;
+                }
+                // filter out brackets starting in the last part
+                // as they cannot span multiple parts
+                if (idx < parts.size() - 1) {
+                    // add others
+                    int number = findPartGroupNumber(partGroupEnd);
+                    if (number < MAX_PART_GROUPS) {
+                        const BracketItem* bi = score->brackets(staffIdx).at(j);
+                        partGroupStart(xml, number + 1, bi, st->barLineSpan(), groupTime);
+                        partGroupEnd[number] = static_cast<int>(staffCount + score->bracketSpan(staffIdx, j));
                     }
                 }
             }
@@ -8274,10 +8263,10 @@ MeasureNumberStateHandler::MeasureNumberStateHandler()
 
 void MeasureNumberStateHandler::init()
 {
-    m_measureNo = 1;
-    m_measureNoOffset = 0;
-    m_irregularMeasureNo = 1;
-    m_pickupMeasureNo = 1;
+    m_measureNumber = 1;
+    m_measureNumberOffset = 0;
+    m_irregularMeasureNumber = 1;
+    m_pickupMeasureNumber = 1;
 }
 
 void MeasureNumberStateHandler::updateForMeasure(const Measure* const m)
@@ -8297,16 +8286,16 @@ void MeasureNumberStateHandler::updateForMeasure(const Measure* const m)
     }
 
     // update measure numbers and cache result
-    m_measureNoOffset = m->noOffset();
-    m_measureNo += m_measureNoOffset;
+    m_measureNumberOffset = m->measureNumberOffset();
+    m_measureNumber += m_measureNumberOffset;
     m_cachedAttributes = u" number=";
-    if ((m_irregularMeasureNo + m_measureNo) == 2 && m->irregular()) {
+    if ((m_irregularMeasureNumber + m_measureNumber) == 2 && m->excludeFromNumbering()) {
         m_cachedAttributes += u"\"0\" implicit=\"yes\"";
-        m_pickupMeasureNo++;
-    } else if (m->irregular()) {
-        m_cachedAttributes += String(u"\"X%1\" implicit=\"yes\"").arg(m_irregularMeasureNo++);
+        m_pickupMeasureNumber++;
+    } else if (m->excludeFromNumbering()) {
+        m_cachedAttributes += String(u"\"X%1\" implicit=\"yes\"").arg(m_irregularMeasureNumber++);
     } else {
-        m_cachedAttributes += String(u"\"%1\"").arg(m_measureNo++);
+        m_cachedAttributes += String(u"\"%1\"").arg(m_measureNumber++);
     }
 }
 
@@ -8317,7 +8306,7 @@ String MeasureNumberStateHandler::measureNumber() const
 
 bool MeasureNumberStateHandler::isFirstActualMeasure() const
 {
-    return (m_irregularMeasureNo + (m_measureNo - m_measureNoOffset) + m_pickupMeasureNo) == 4;
+    return (m_irregularMeasureNumber + (m_measureNumber - m_measureNumberOffset) + m_pickupMeasureNumber) == 4;
 }
 
 //---------------------------------------------------------
@@ -8486,6 +8475,7 @@ void ExportMusicXml::writeMeasureTracks(const Measure* const m,
                     }
                     // Just to include them
                     annotations(this, strack, etrack, track, partRelStaffNo, seg);
+                    break;
                 }
                 continue;
             }
@@ -8639,8 +8629,15 @@ void ExportMusicXml::writeMeasure(const Measure* const m,
 {
     const Part* part = m_score->parts().at(partIndex);
     const size_t staves = part->nstaves();
-    const track_idx_t strack = part->startTrack();
-    const track_idx_t etrack = part->endTrack();
+    const TrackRange trackRange = part->trackRange();
+    const track_idx_t strack = trackRange.startTrack;
+    const track_idx_t etrack = trackRange.endTrack;
+
+    // If MMRests are enabled, elements are moved from the underlying measure to the convering MMRest measure
+    // Make sure we find these elements in the correct measure
+    const Measure* mmRest = m->coveringMMRestOrThis();
+    const Measure* startMeasure = mmRest->isMMRest() && mmRest->mmRestFirst() == m ? mmRest : m;
+    const Measure* endMeasure = mmRest->isMMRest() && mmRest->mmRestLast() == m ? mmRest : m;
 
     // pickup and other irregular measures need special care
     String measureTag = u"measure";
@@ -8661,7 +8658,7 @@ void ExportMusicXml::writeMeasure(const Measure* const m,
     findTrills(m, strack, etrack, m_trillStart, m_trillStop);
 
     // barline left must be the first element in a measure
-    barlineLeft(m, strack);
+    barlineLeft(startMeasure, strack);
 
     // output attributes with the first actual measure (pickup or regular)
     if (isFirstActualMeasure) {
@@ -8670,7 +8667,7 @@ void ExportMusicXml::writeMeasure(const Measure* const m,
     }
 
     // output attributes at start of measure: key, time
-    keysigTimesig(m, part);
+    keysigTimesig(startMeasure, part);
 
     // output attributes with the first actual measure (pickup or regular) only
     if (isFirstActualMeasure) {
@@ -8684,10 +8681,10 @@ void ExportMusicXml::writeMeasure(const Measure* const m,
     }
 
     // make sure clefs at end of measure get exported at start of next measure
-    findAndExportClef(m, static_cast<int>(staves), strack, etrack);
+    findAndExportClef(startMeasure, static_cast<int>(staves), strack, etrack);
 
     // make sure a clef gets exported if none is found
-    exportDefaultClef(part, m);
+    exportDefaultClef(part, startMeasure);
 
     // output attributes with the first actual measure (pickup or regular) only
     if (isFirstActualMeasure) {
@@ -8716,14 +8713,28 @@ void ExportMusicXml::writeMeasure(const Measure* const m,
     // MuseScore limitation: repeats are always in the first part
     // and are implicitly placed at either measure start or stop
     if (partIndex == 0) {
-        repeatAtMeasureStart(m_attr, m, strack, etrack, strack);
+        repeatAtMeasureStart(m_attr, startMeasure, strack, etrack, strack);
+    }
+
+    if (startMeasure->isMMRest()) {
+        // Write annotations on first chordrest
+        // rehearsal marks etc.
+        Segment* annotationSeg = startMeasure->findSegmentR(SegmentType::ChordRest, Fraction(0, 1));
+        if (annotationSeg) {
+            for (track_idx_t track = strack; track < etrack; ++track) {
+                const staff_idx_t xmlStaff = staves > 1
+                                             ? (track2staff(track) - track2staff(strack) + 1)
+                                             : 0;
+                annotations(this, strack, etrack, track, xmlStaff, annotationSeg);
+            }
+        }
     }
 
     // write data in the staves
     writeMeasureStaves(m, partIndex, track2staff(strack), staves, part->instrument()->useDrumset(), fbMap, spannersStopped);
 
     // write the annotations that could not be attached to notes
-    annotationsWithoutNote(this, strack, static_cast<int>(staves), m);
+    annotationsWithoutNote(this, strack, static_cast<int>(staves), startMeasure);
 
     // move to end of measure (in case of incomplete last voice)
 #ifdef DEBUG_TICK
@@ -8731,11 +8742,11 @@ void ExportMusicXml::writeMeasure(const Measure* const m,
 #endif
     moveToTick(m->endTick(), stretch(m_score, etrack - 1, m->tick()));
     if (partIndex == 0) {
-        repeatAtMeasureStop(m, strack, etrack, strack);
+        repeatAtMeasureStop(endMeasure, strack, etrack, strack);
     }
     // note: don't use "m->repeatFlags() & Repeat::END" here, because more
     // barline types need to be handled besides repeat end ("light-heavy")
-    barlineRight(m, strack, etrack);
+    barlineRight(endMeasure, strack, etrack);
     m_xml.endElement();
 }
 
@@ -8956,24 +8967,22 @@ void ExportMusicXml::write(muse::io::IODevice* dev)
 
 bool saveXml(Score* score, IODevice* device)
 {
-    muse::io::Buffer buf;
-    buf.open(muse::io::IODevice::WriteOnly);
     ExportMusicXml em(score);
-    em.write(&buf);
-    device->write(buf.data());
+    em.write(device);
     return true;
 }
 
 bool saveXml(Score* score, const String& name)
 {
-    File f(name);
-    if (!f.open(IODevice::WriteOnly)) {
-        return false;
-    }
+    auto buf = Buffer::opened(IODevice::WriteOnly);
 
-    bool res = saveXml(score, &f) && !f.hasError();
-    f.close();
-    return res;
+    bool res = saveXml(score, &buf) && !buf.hasError();
+    if (!res) {
+        return res;
+    }
+    buf.close();
+
+    return File::writeFile(name, buf.data());
 }
 
 //---------------------------------------------------------
@@ -8997,8 +9006,7 @@ bool saveXml(Score* score, const String& name)
 
 static void writeMxlArchive(Score* score, muse::ZipWriter& zip, const String& filename)
 {
-    muse::io::Buffer cbuf;
-    cbuf.open(muse::io::IODevice::ReadWrite);
+    auto cbuf = Buffer::opened(IODevice::ReadWrite);
 
     XmlWriter xml(&cbuf);
     xml.startDocument();
@@ -9013,8 +9021,7 @@ static void writeMxlArchive(Score* score, muse::ZipWriter& zip, const String& fi
 
     zip.addFile("META-INF/container.xml", cbuf.data());
 
-    muse::io::Buffer dbuf;
-    dbuf.open(muse::io::IODevice::ReadWrite);
+    auto dbuf = Buffer::opened(IODevice::ReadWrite);
     ExportMusicXml em(score);
     em.setMxl(true);
     em.write(&dbuf);
@@ -9045,14 +9052,15 @@ bool saveMxl(Score* score, IODevice* device)
 
 bool saveMxl(Score* score, const String& name)
 {
-    muse::ZipWriter zip(name);
+    auto outBuf = Buffer::opened(IODevice::WriteOnly);
+    muse::ZipWriter zip(&outBuf);
 
     FileInfo fi(name);
     String fn = fi.completeBaseName() + u".xml";
     writeMxlArchive(score, zip, fn);
     zip.close();
 
-    return true;
+    return File::writeFile(name, outBuf.data());
 }
 
 double ExportMusicXml::getTenthsFromInches(double inches) const

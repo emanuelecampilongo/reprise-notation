@@ -21,27 +21,33 @@
  */
 #pragma once
 
-#include <QDialog>
+#include "ui/view/widgetdialog.h"
 
 #include "ui_editstringdata.h"
 #include "engraving/dom/stringdata.h"
 
 #include "modularity/ioc.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
+
+namespace mu::engraving {
+class Instrument;
+}
 
 namespace mu::notation {
 //---------------------------------------------------------
 //   EditStringData
 //---------------------------------------------------------
 
-class EditStringData : public QDialog, private Ui::EditStringDataBase, public muse::Contextable
+class EditStringData : public muse::ui::WidgetDialog, private Ui::EditStringDataBase
 {
     Q_OBJECT
 
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
 
 public:
     EditStringData(QWidget* parent = nullptr, const std::vector<engraving::instrString>& strings = {}, int frets = 0);
+
+    void componentComplete() override;
 
     std::vector<mu::engraving::instrString> strings() const;
     int frets() const;
@@ -74,6 +80,6 @@ private:
     std::vector<mu::engraving::instrString> _stringsLoc;         // local working copy of string list
 
     bool m_updateOnExit = false;
-    Instrument* m_instrument = nullptr;
+    engraving::Instrument* m_instrument = nullptr;
 };
 }

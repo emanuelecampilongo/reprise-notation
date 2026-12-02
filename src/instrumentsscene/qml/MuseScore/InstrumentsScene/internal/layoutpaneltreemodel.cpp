@@ -27,23 +27,31 @@
 #include "async/notifylist.h"
 
 #include "translation.h"
+#include "defer.h"
+
+#include "engraving/dom/score.h"
+
+#include "notation/inotationinteraction.h" // IWYU pragma: keep
+#include "notation/inotationselection.h" // IWYU pragma: keep
+#include "notation/inotationstyle.h" // IWYU pragma: keep
+#include "notation/inotationundostack.h" // IWYU pragma: keep
+
 #include "roottreeitem.h"
 #include "parttreeitem.h"
+#include "sharedparttreeitem.h"
 #include "stafftreeitem.h"
 #include "staffcontroltreeitem.h"
 #include "systemobjectslayertreeitem.h"
+#include "instrumentscommands.h"
 
 #include "uicomponents/qml/Muse/UiComponents/itemmultiselectionmodel.h"
 
-#include "defer.h"
 #include "log.h"
 
 using namespace mu::instrumentsscene;
 using namespace mu::notation;
 using namespace muse;
 using namespace muse::uicomponents;
-
-static const muse::actions::ActionCode ADD_INSTRUMENTS_ACTIONCODE("instruments");
 
 LayoutPanelTreeModel::LayoutPanelTreeModel(QObject* parent)
     : QAbstractItemModel(parent), muse::Contextable(muse::iocCtxForQmlObject(this))
@@ -78,7 +86,7 @@ void LayoutPanelTreeModel::init()
     });
 
     onMasterNotationChanged();
-    context()->currentMasterNotationChanged().onNotify(this, [this]() {
+    context()->masterNotationChanged().onNotify(this, [this]() {
         onMasterNotationChanged();
     });
 
@@ -87,14 +95,14 @@ void LayoutPanelTreeModel::init()
         onNotationChanged();
     });
 
-    shortcutsRegister()->shortcutsChanged().onNotify(this, [this]() {
+    commandShortcutsRegister()->shortcutsChanged().onNotify(this, [this]() {
         emit addInstrumentsKeyboardShortcutChanged();
     });
 }
 
 void LayoutPanelTreeModel::onMasterNotationChanged()
 {
-    m_masterNotation = context()->currentMasterNotation();
+    m_masterNotation = context()->masterNotation();
 }
 
 void LayoutPanelTreeModel::onNotationChanged()
@@ -225,6 +233,10 @@ void LayoutPanelTreeModel::setupPartsConnections()
             load();
         }
     }, Mode::SetReplace);
+
+    m_notation->parts()->sharedPartsChanged().onNotify(this, [this]() {
+        updateIsStaveSharingEnabled();
+    }, Mode::SetReplace);
 }
 
 void LayoutPanelTreeModel::setupStavesConnections(const muse::ID& partId)
@@ -347,6 +359,8 @@ void LayoutPanelTreeModel::onScoreChanged(const mu::engraving::ScoreChanges& cha
         return;
     }
 
+    updateIsStaveSharingEnabled();
+
     for (AbstractLayoutPanelTreeItem* item : m_rootItem->childItems()) {
         item->onScoreChanged(changes);
     }
@@ -410,7 +424,7 @@ void LayoutPanelTreeModel::load()
             }
         }
 
-        m_rootItem->appendChild(buildMasterPartItem(part));
+        m_rootItem->appendChild(part->isSharedPart() ? buildSharedPartItem(part) : buildMasterPartItem(part));
 
         if (showSystemObjectLayers) {
             for (Staff* staff : part->staves()) {
@@ -428,16 +442,24 @@ void LayoutPanelTreeModel::load()
 
     updateIsAddingSystemMarkingsAvailable();
 
+    updateIsStaveSharingEnabled();
+
     emit isEmptyChanged();
     emit isAddingAvailableChanged(true);
 }
 
-void LayoutPanelTreeModel::sortParts(notation::PartList& parts, notation::PartList& referenceParts)
+void LayoutPanelTreeModel::toggleStaveSharing(bool on)
+{
+    m_notation->parts()->toggleStaveSharing(on);
+    updateIsStaveSharingEnabled();
+}
+
+void LayoutPanelTreeModel::sortParts(PartList& parts, const PartList& referenceParts)
 {
     // First collect ids of referenceParts to use in sorting further
 
     std::vector<ID> referenceIdOrder;
-    referenceParts.reserve(referenceParts.size());
+    referenceIdOrder.reserve(referenceParts.size());
 
     for (const Part* part : referenceParts) {
         referenceIdOrder.push_back(part->id());
@@ -472,7 +494,7 @@ void LayoutPanelTreeModel::setLayoutPanelVisible(bool visible)
         updateSelectedRows();
 
         if (m_scoreChanged) {
-            onScoreChanged();
+            onScoreChanged({});
             m_shouldUpdateSystemObjectLayers = true;
             updateSystemObjectLayers();
         }
@@ -491,7 +513,7 @@ void LayoutPanelTreeModel::clearSelection()
 
 void LayoutPanelTreeModel::addInstruments()
 {
-    dispatcher()->dispatch(ADD_INSTRUMENTS_ACTIONCODE);
+    commandDispatcher()->dispatch(INSTRUMENTS_SELECT_COMMAND);
 }
 
 void LayoutPanelTreeModel::addSystemMarkings()
@@ -673,9 +695,22 @@ void LayoutPanelTreeModel::changeVisibility(const QModelIndex& index, bool visib
     setLoadingBlocked(false);
 }
 
-QItemSelectionModel* LayoutPanelTreeModel::selectionModel() const
+void LayoutPanelTreeModel::changeEnabledOfSelectedRows(bool enable)
 {
-    return m_selectionModel;
+    const QModelIndexList selectedIndices = m_selectionModel->selectedIndexes();
+    for (const QModelIndex& index : selectedIndices) {
+        changeEnabled(index, enable);
+    }
+}
+
+void LayoutPanelTreeModel::changeEnabled(const QModelIndex& index, bool enable)
+{
+    setLoadingBlocked(true);
+
+    AbstractLayoutPanelTreeItem* item = modelIndexToItem(index);
+    item->setIsEnabled(enable);
+
+    setLoadingBlocked(false);
 }
 
 QModelIndex LayoutPanelTreeModel::index(int row, int column, const QModelIndex& parent) const
@@ -807,10 +842,14 @@ int LayoutPanelTreeModel::selectedItemsType() const
     return static_cast<int>(m_selectedItemsType);
 }
 
+bool LayoutPanelTreeModel::isStaveSharingEnabled() const
+{
+    return m_isStaveSharingEnabled;
+}
+
 QString LayoutPanelTreeModel::addInstrumentsKeyboardShortcut() const
 {
-    const muse::shortcuts::Shortcut& shortcut = shortcutsRegister()->shortcut(ADD_INSTRUMENTS_ACTIONCODE);
-
+    muse::shortcuts::Shortcut shortcut = commandShortcutsRegister()->shortcut(INSTRUMENTS_SELECT_COMMAND);
     if (shortcut.sequences.empty()) {
         return {};
     }
@@ -1001,6 +1040,17 @@ void LayoutPanelTreeModel::updateIsAddingSystemMarkingsAvailable()
     }
 }
 
+void LayoutPanelTreeModel::updateIsStaveSharingEnabled()
+{
+    bool enabled = m_notation->style()->styleValue(StyleId::enableStaveSharing).toBool();
+    if (enabled == m_isStaveSharingEnabled) {
+        return;
+    }
+
+    m_isStaveSharingEnabled = enabled;
+    emit isStaveSharingEnabledChanged(enabled);
+}
+
 void LayoutPanelTreeModel::setItemsSelected(const QModelIndexList& indexes, bool selected)
 {
     for (const QModelIndex& index : indexes) {
@@ -1037,6 +1087,14 @@ bool LayoutPanelTreeModel::warnAboutRemovingInstrumentsIfNecessary(int count)
         { IInteractive::Button::No, IInteractive::Button::Yes }
         )
            .standardButton() == IInteractive::Button::Yes;
+}
+
+AbstractLayoutPanelTreeItem* LayoutPanelTreeModel::buildSharedPartItem(const Part* part)
+{
+    auto sharedPartItem = new SharedPartTreeItem(m_masterNotation, m_notation, m_rootItem);
+    sharedPartItem->init(part);
+
+    return sharedPartItem;
 }
 
 AbstractLayoutPanelTreeItem* LayoutPanelTreeModel::buildMasterPartItem(const Part* masterPart)
@@ -1114,7 +1172,7 @@ void LayoutPanelTreeModel::updateSystemObjectLayers()
 
     for (AbstractLayoutPanelTreeItem* item : children) {
         if (item->type() != LayoutPanelItemType::SYSTEM_OBJECTS_LAYER) {
-            if (item->type() == LayoutPanelItemType::PART) {
+            if (item->type() == LayoutPanelItemType::PART || item->type() == LayoutPanelItemType::SHARED_PART) {
                 partItems.push_back(static_cast<const PartTreeItem*>(item));
             }
             continue;
@@ -1183,7 +1241,7 @@ void LayoutPanelTreeModel::updateSystemObjectLayers()
 const PartTreeItem* LayoutPanelTreeModel::findPartItemByStaff(const Staff* staff) const
 {
     for (const AbstractLayoutPanelTreeItem* item : m_rootItem->childItems()) {
-        if (item->type() != LayoutPanelItemType::PART) {
+        if (item->type() != LayoutPanelItemType::PART && item->type() != LayoutPanelItemType::SHARED_PART) {
             continue;
         }
 

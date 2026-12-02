@@ -5,7 +5,7 @@
  * MuseScore Studio
  * Music Composition & Notation
  *
- * Copyright (C) 2025 MuseScore Limited and others
+ * Copyright (C) 2025 MuseScore Limited
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -36,7 +36,7 @@ class VideoPreferencesModel : public QObject, public muse::Contextable, public m
     Q_OBJECT
     QML_ELEMENT;
 
-    muse::ContextInject<muse::media::IVideoEncoderResolver> videoEncoderResolver = { this };
+    muse::GlobalInject<muse::media::IVideoEncoderResolver> videoEncoderResolver;
 
     Q_PROPERTY(int ffmpegVersion READ ffmpegVersion NOTIFY ffmpegVersionChanged FINAL)
     Q_PROPERTY(QString ffmpegDir READ ffmpegDir WRITE setFFmpegDir NOTIFY ffmpegDirChanged FINAL)

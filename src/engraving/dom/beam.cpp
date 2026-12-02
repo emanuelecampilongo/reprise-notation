@@ -34,6 +34,7 @@
 #include "chord.h"
 #include "groups.h"
 #include "measure.h"
+#include "rootitem.h"
 #include "score.h"
 #include "segment.h"
 #include "staff.h"
@@ -56,11 +57,32 @@ static const ElementStyle beamStyle {
 //   Beam
 //---------------------------------------------------------
 
-Beam::Beam(System* parent)
-    : BeamBase(ElementType::BEAM, parent)
+Beam::Beam(Score* parent)
+    : BeamBase(ElementType::BEAM, parent->dummy())
 {
     initElementStyle(&beamStyle);
     resetProperty(Pid::BEAM_CROSS_STAFF_MOVE);
+}
+
+System* Beam::system() const
+{
+    if (m_elements.empty()) {
+        return nullptr;
+    }
+    Measure* measure = m_elements.front()->measure();
+    return measure ? measure->system() : nullptr;
+}
+
+EngravingItem* Beam::layoutParent() const
+{
+    return system();
+}
+
+EngravingItem* Beam::accessibleParentItem() const
+{
+    // The system a beam is drawn on does not own it and cannot list it, so in the
+    // accessibility tree the beam stays where it is parked: on the dummy.
+    return score()->dummy()->rootItem();
 }
 
 //---------------------------------------------------------
@@ -71,10 +93,10 @@ Beam::Beam(const Beam& b)
     : BeamBase(b)
 {
     m_elements     = b.m_elements;
-    m_id           = b.m_id;
     m_growLeft           = b.m_growLeft;
     m_growRight           = b.m_growRight;
     m_beamDist        = b.m_beamDist;
+    m_fragments.reserve(b.m_fragments.size());
     for (const BeamFragment* f : b.m_fragments) {
         m_fragments.push_back(new BeamFragment(*f));
     }
@@ -261,17 +283,18 @@ void Beam::calcBeamBreaks(const ChordRest* cr, const ChordRest* prevCr, int leve
     // deal with beam-embedded triplets by breaking beams as if they are their underlying durations
     // note that we use max(hooks, 1) here because otherwise we'd end up breaking the main (level 0) beam for
     // tuplets that take up non-beamed amounts of space (eg. 16th note quintuplets)
+    // a tuplet's total duration needn't be a single note value, so truncate it
     if (level > 0 && prevCr && cr->beamMode() == BeamMode::AUTO) {
         if (cr->tuplet() && cr->tuplet() != prevCr->tuplet()) {
             // this cr starts a tuplet
-            int beams = std::max(TDuration(cr->tuplet()->ticks()).hooks(), 1);
+            int beams = std::max(TDuration(cr->tuplet()->ticks(), /*truncate*/ true).hooks(), 1);
             if (beams <= level) {
                 isBroken16 = level == 1;
                 isBroken32 = level >= 2;
             }
         } else if (prevCr->tuplet() && prevCr->tuplet() != cr->tuplet()) {
             // this is a non-tuplet cr that is first after a tuplet
-            int beams = std::max(TDuration(prevCr->tuplet()->ticks()).hooks(), 1);
+            int beams = std::max(TDuration(prevCr->tuplet()->ticks(), /*truncate*/ true).hooks(), 1);
             if (beams <= level) {
                 isBroken16 = level == 1;
                 isBroken32 = level >= 2;
@@ -491,7 +514,7 @@ bool Beam::acceptDrop(EditData& data) const
 //   drop
 //---------------------------------------------------------
 
-EngravingItem* Beam::drop(EditData& data)
+EngravingItem* Beam::drop(Transaction&, EditData& data)
 {
     if (!data.dropElement->isActionIcon()) {
         return nullptr;
@@ -843,6 +866,7 @@ Shape BeamSegment::shape() const
     double horizontalStep = beamHorizontalLength / subBoxesCount;
     double verticalStep = beamHeightDiff / subBoxesCount;
     std::vector<PointF> pointsOnBeamLine;
+    pointsOnBeamLine.reserve(subBoxesCount);
     pointsOnBeamLine.push_back(startPoint);
     for (int i = 0; i < subBoxesCount - 1; ++i) {
         PointF nextPoint = pointsOnBeamLine.back() + PointF(horizontalStep, verticalStep);

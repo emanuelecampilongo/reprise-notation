@@ -24,30 +24,36 @@
 
 #include "engraving/dom/instrchange.h"
 
+#include "notation/imasternotation.h"
+#include "notation/inotation.h"
+#include "notation/inotationinteraction.h"
+#include "notation/inotationparts.h" // IWYU pragma: keep
+#include "notation/inotationselection.h" // IWYU pragma: keep
+
+#include "../instrumentscommands.h"
+#include "types/ret.h"
+
 using namespace mu::instrumentsscene;
 using namespace mu::notation;
 using namespace muse;
-using namespace muse::actions;
+
+static const muse::Uri NOTATION_REVIEW_PAGE_URI("musescore://notation/review");
 
 void InstrumentsActionsController::init()
 {
-    dispatcher()->reg(this, "instruments", this, &InstrumentsActionsController::selectInstruments);
-    dispatcher()->reg(this, "change-instrument", this, &InstrumentsActionsController::changeInstrument);
-}
-
-bool InstrumentsActionsController::canReceiveAction(const ActionCode&) const
-{
-    return context()->currentMasterNotation() != nullptr;
+    commandDispatcher()->onRequest(this, INSTRUMENTS_SELECT_COMMAND, [this]() { selectInstruments(); return muse::make_ok(); });
+    commandDispatcher()->onRequest(this, INSTRUMENTS_CHANGE_COMMAND, [this]() { changeInstrument(); return muse::make_ok(); });
 }
 
 void InstrumentsActionsController::selectInstruments()
 {
-    IMasterNotationPtr master = context()->currentMasterNotation();
+    IMasterNotationPtr master = context()->masterNotation();
     IF_ASSERT_FAILED(master) {
         return;
     }
 
-    async::Promise<PartInstrumentListScoreOrder> selectedInstruments = selectInstrumentsScenario()->selectInstruments();
+    const ScoreOrder& currentOrder = master->parts()->scoreOrder();
+    async::Promise<PartInstrumentListScoreOrder> selectedInstruments = selectInstrumentsScenario()->selectInstruments(currentOrder);
     selectedInstruments.onResolve(this, [master](const PartInstrumentListScoreOrder& sel) {
         master->parts()->setParts(sel.instruments, sel.scoreOrder);
     });
@@ -55,7 +61,7 @@ void InstrumentsActionsController::selectInstruments()
 
 void InstrumentsActionsController::changeInstrument()
 {
-    IMasterNotationPtr master = context()->currentMasterNotation();
+    IMasterNotationPtr master = context()->masterNotation();
     IF_ASSERT_FAILED(master) {
         return;
     }

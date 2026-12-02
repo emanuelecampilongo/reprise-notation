@@ -28,7 +28,7 @@
 using namespace mu::notation;
 
 PaintedEngravingItem::PaintedEngravingItem(QQuickItem* parent)
-    : QQuickPaintedItem(parent), muse::Contextable(muse::iocCtxForQmlObject(this))
+    : QQuickPaintedItem(parent)
 {
 }
 
@@ -81,16 +81,6 @@ void PaintedEngravingItem::setSpatium(double spatium)
     emit spatiumChanged();
 }
 
-void PaintedEngravingItem::setPreviewColor(const QColor& color)
-{
-    if (m_previewColor == color) {
-        return;
-    }
-    m_previewColor = color;
-    update();
-    emit previewColorChanged();
-}
-
 void PaintedEngravingItem::paint(QPainter* painter)
 {
     muse::draw::Painter p(painter, "paintedengravingitem");
@@ -108,7 +98,7 @@ void PaintedEngravingItem::paintNotationPreview(muse::draw::Painter& painter) co
 
     EngravingItemPreviewPainter::PaintParams params;
     params.painter = &painter;
-    params.color = m_previewColor.isValid() ? muse::draw::Color::fromQColor(m_previewColor) : configuration()->defaultColor();
+    params.color = configuration()->defaultColor();
     params.rect = muse::RectF(0, 0, parentItem()->width(), parentItem()->height());
     params.spatium = m_spatium;
     params.numStaffLines = m_numStaffLines;

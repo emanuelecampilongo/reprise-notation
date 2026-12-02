@@ -50,7 +50,7 @@ class RepeatList;
 class PlaybackModel : public muse::Contextable, public muse::async::Asyncable
 {
 public:
-    muse::ContextInject<muse::mpe::IArticulationProfilesRepository> profilesRepository = { this };
+    muse::GlobalInject<muse::mpe::IArticulationProfilesRepository> profilesRepository;
 
 public:
     PlaybackModel(const muse::modularity::ContextPtr& iocCtx)
@@ -85,8 +85,7 @@ public:
     muse::mpe::PlaybackData& resolveTrackPlaybackData(const InstrumentTrackId& trackId);
     muse::mpe::PlaybackData& resolveTrackPlaybackData(const ID& partId, const String& instrumentId);
 
-    void triggerEventsForItems(const std::vector<const EngravingItem*>& items, muse::mpe::duration_t duration, bool flushSound,
-                                       bool isScrubbing = false);
+    void triggerEventsForItems(const std::vector<const EngravingItem*>& items, muse::mpe::duration_t duration, bool flushSound);
     void triggerMetronome(int tick);
     void triggerCountIn(int tick, muse::mpe::duration_t& countInDuration);
 
@@ -112,16 +111,23 @@ private:
         track_idx_t trackTo = muse::nidx;
     };
 
+    struct PartData
+    {
+        muse::mpe::DynamicAutomationLayers dynamics;
+        std::map<muse::mpe::timestamp_t, muse::mpe::SoundPresetChangeEventList> soundPresets;
+        std::map<muse::mpe::timestamp_t, muse::mpe::TextArticulationEventList> textArticulations;
+        std::map<muse::mpe::timestamp_t, muse::mpe::SyllableEventList> syllables;
+    };
+
     InstrumentTrackId idKey(const EngravingItem* item) const;
-    void triggerEventsForTrack(const InstrumentTrackId& trackId, const std::vector<const EngravingItem*>& items,
-                               muse::mpe::duration_t duration, bool flushSound, bool isScrubbing);
+    InstrumentTrackId idKey(const std::vector<const EngravingItem*>& items) const;
     InstrumentTrackId idKey(const ID& partId, const String& instrumentId) const;
 
     void update(const int tickFrom, const int tickTo, const track_idx_t trackFrom, const track_idx_t trackTo,
                 ChangedTrackIdSet* trackChanges = nullptr);
     void updateSetupData();
-    void updateContext(const track_idx_t trackFrom, const track_idx_t trackTo);
-    void updateContext(const InstrumentTrackId& trackId);
+    void updateContext(const track_idx_t trackFrom, const track_idx_t trackTo, const int tickFrom, const int tickTo);
+    void applyContextToTrackData(const InstrumentTrackId& trackId, const PartData& data);
     void updateEvents(const int tickFrom, const int tickTo, const track_idx_t trackFrom, const track_idx_t trackTo,
                       ChangedTrackIdSet* trackChanges = nullptr);
 
@@ -134,9 +140,9 @@ private:
 
     bool hasToReloadTracks(const ScoreChanges& changes) const;
     bool hasToReloadScore(const ScoreChanges& changes) const;
+    bool hasAutomationChange(const ScoreChanges& changes) const;
 
     void clearExpiredTracks();
-    void clearExpiredContexts(const track_idx_t trackFrom, const track_idx_t trackTo);
     void clearExpiredEvents(const int tickFrom, const int tickTo, const track_idx_t trackFrom, const track_idx_t trackTo,
                             ChangedTrackIdSet* trackChanges = nullptr);
     void collectChangesTracks(const InstrumentTrackId& trackId, ChangedTrackIdSet* result);
@@ -158,8 +164,6 @@ private:
 
     muse::mpe::ArticulationsProfilePtr defaultActiculationProfile(const InstrumentTrackId& trackId) const;
 
-    PlaybackContextPtr playbackCtx(const InstrumentTrackId& trackId);
-
     static void applyTiedNotesTickBoundaries(const Note* note, TickBoundaries& tickBoundaries);
     static void applyTieTickBoundaries(const Tie* tie, TickBoundaries& tickBoundaries);
 
@@ -172,12 +176,11 @@ private:
     PlaybackEventsRenderer m_renderer;
     PlaybackSetupDataResolver m_setupResolver;
 
-    std::unordered_map<InstrumentTrackId, PlaybackContextPtr> m_playbackCtxMap;
+    PlaybackContextPtr m_playbackCtx;
     std::unordered_map<InstrumentTrackId, muse::mpe::PlaybackData> m_playbackDataMap;
     std::unordered_map<InstrumentTrackId, bool> m_sendEventsOnScoreChangeMap;
 
     InstrumentTrackIdSet m_changedTrackIdSet;
-    InstrumentTrackIdSet m_scrubTracks;
 
     muse::async::Channel<InstrumentTrackIdSet> m_tracksDataChanged;
     muse::async::Channel<InstrumentTrackId> m_trackAdded;

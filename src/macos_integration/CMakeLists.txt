@@ -35,14 +35,11 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/modules")
 # Set up swiftrt.o and runtime library search paths
 include(InitializeSwift)
 
-# set(MACOSX_DEPLOYMENT_TARGET 12.0)
-# set(CMAKE_OSX_DEPLOYMENT_TARGET 12.0)
-
 add_executable(MuseScoreQuickLookPreviewExtension
     MACOSX_BUNDLE
     PreviewProvider.swift
     previewprovider.cpp
-    previewprovider.h
+    previewprovider.hpp
 )
 
 target_link_libraries(MuseScoreQuickLookPreviewExtension PRIVATE
@@ -88,8 +85,8 @@ set_target_properties(MuseScoreQuickLookPreviewExtension PROPERTIES
     MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist"
     MACOSX_BUNDLE_BUNDLE_NAME "MuseScoreQuickLookPreviewExtension"
     MACOSX_BUNDLE_BUNDLE_VERSION "${CMAKE_BUILD_NUMBER}"
-    MACOSX_BUNDLE_COPYRIGHT "Copyright © 1999-2026 MuseScore Limited. Published under the GNU General Public License version 3."
-    MACOSX_BUNDLE_GUI_IDENTIFIER "org.musescore.MuseScore.QuickLookPreviewExtension"
+    MACOSX_BUNDLE_COPYRIGHT "Copyright © 1999-2026 MuseScore Limited and others. Published under the GNU General Public License version 3."
+    MACOSX_BUNDLE_GUI_IDENTIFIER "${MUSE_APP_GUI_IDENTIFIER}.QuickLookPreviewExtension"
     MACOSX_BUNDLE_LONG_VERSION_STRING "${MUSE_APP_VERSION}"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${MUSE_APP_VERSION}"
     OSX_ARCHITECTURES ""
@@ -116,6 +113,7 @@ install(FILES ${QT_INSTALL_PLUGINS}/platforms/libqcocoa.dylib
 install(CODE "
     execute_process(COMMAND rm -f \"${the_appex_path}/Contents/MacOS/MuseScoreQuickLookPreviewExtension.emit-module.d\")
     execute_process(COMMAND rm -f \"${the_appex_path}/Contents/MacOS/MuseScoreQuickLookPreviewExtension.d\")
+    execute_process(COMMAND rm -rf \"${the_appex_path}/Contents/MacOS/MuseScoreQuickLookPreviewExtension.dSYM\")
     execute_process(COMMAND codesign --force --sign - --timestamp=none --options runtime --entitlements \"${CMAKE_CURRENT_SOURCE_DIR}/entitlements.plist\" \"${the_appex_path}\")
 ")
 

@@ -66,7 +66,7 @@ const std::vector<JumpTypeTableItem> jumpTypeTable {
 //   Jump
 //---------------------------------------------------------
 
-Jump::Jump(Measure* parent)
+Jump::Jump(DummyParentOr<Measure> parent)
     : TextBase(ElementType::JUMP, parent, TextStyleType::REPEAT_RIGHT, ElementFlag::MOVABLE | ElementFlag::SYSTEM | ElementFlag::ON_STAFF)
 {
     initElementStyle(&jumpStyle);
@@ -157,7 +157,7 @@ bool Jump::setProperty(Pid propertyId, const PropertyValue& v)
         break;
     }
     triggerLayout();
-    score()->setPlaylistDirty();
+    score()->invalidateRepeatList();
     return true;
 }
 

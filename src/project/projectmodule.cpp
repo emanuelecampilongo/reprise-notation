@@ -22,24 +22,29 @@
 #include "projectmodule.h"
 
 #include "modularity/ioc.h"
+#include "global/api/ifilesystemapirestriction.h"
+
 #include "internal/projectcreator.h"
 #include "internal/projectautosaver.h"
 #include "internal/projectactionscontroller.h"
 #include "internal/engravingpluginapihelper.h"
-#include "internal/projectuiactions.h"
 #include "internal/projectconfiguration.h"
-#include "internal/opensaveprojectscenario.h"
+#include "internal/openprojectscenario.h"
+#include "internal/saveprojectscenario.h"
+#include "internal/closeprojectscenario.h"
 #include "internal/exportprojectscenario.h"
 #include "internal/mscmetareader.h"
 #include "internal/templatesrepository.h"
 #include "internal/projectmigrator.h"
 #include "internal/projectautosaver.h"
-#include "internal/convertfiletoscorescenario.h"
 #include "internal/convertfiletoscoreservice.h"
-
+#include "internal/convertfiletoscorescenario.h"
+#include "internal/deletecloudscorescenario.h"
+#include "internal/projectsession.h"
 #include "internal/notationreadersregister.h"
 #include "internal/notationwritersregister.h"
-#include "internal/projectrwregister.h"
+#include "internal/projectcommandsregister.h"
+#include "internal/projectcommandsstate.h"
 
 #ifdef Q_OS_MAC
 #include "internal/platform/macos/macosrecentfilescontroller.h"
@@ -49,23 +54,88 @@
 #include "internal/recentfilescontroller.h"
 #endif
 
-#include "ui/iuiactionsregister.h"
-#include "ui/iinteractiveuriregister.h"
-#include "extensions/iextensionsexecpointsregister.h"
-#include "projectextensionpoints.h"
+#include "rcommand/icommandsstate.h"
+#include "interactive/iinteractiveuriregister.h"
 
 using namespace mu::project;
 using namespace muse;
 using namespace muse::modularity;
 
+static const std::string mname("project");
+
 std::string ProjectModule::moduleName() const
 {
-    return "project";
+    return mname;
 }
 
 void ProjectModule::registerExports()
 {
-    m_configuration = std::make_shared<ProjectConfiguration>(iocContext());
+    m_configuration = std::make_shared<ProjectConfiguration>(globalCtx());
+
+    globalIoc()->registerExport<IProjectConfiguration>(mname, m_configuration);
+    globalIoc()->registerExport<IProjectCreator>(mname, new ProjectCreator());
+    globalIoc()->registerExport<IMscMetaReader>(mname, new MscMetaReader());
+
+    globalIoc()->registerExport<INotationReadersRegister>(mname, new NotationReadersRegister());
+    globalIoc()->registerExport<INotationWritersRegister>(mname, new NotationWritersRegister());
+}
+
+void ProjectModule::resolveImports()
+{
+    auto ir = globalIoc()->resolve<muse::interactive::IInteractiveUriRegister>(mname);
+    if (ir) {
+        ir->registerQmlUri(Uri("musescore://project/newscore"), "MuseScore.Project", "NewScoreDialog");
+        ir->registerQmlUri(Uri("musescore://project/asksavelocationtype"), "MuseScore.Project", "AskSaveLocationTypeDialog");
+        ir->registerQmlUri(Uri("musescore://project/savetocloud"), "MuseScore.Project", "SaveToCloudDialog");
+        ir->registerQmlUri(Uri("musescore://project/alsoshareaudiocom"), "MuseScore.Project", "AlsoShareAudioComDialog");
+        ir->registerQmlUri(Uri("musescore://project/export"), "MuseScore.Project", "ExportDialog");
+        ir->registerQmlUri(Uri("musescore://project/migration"), "MuseScore.Project", "MigrationDialog");
+        ir->registerQmlUri(Uri("musescore://project/properties"), "MuseScore.Project", "ProjectPropertiesDialog");
+        ir->registerQmlUri(Uri("musescore://project/upload/progress"), "MuseScore.Project", "UploadProgressDialog");
+        ir->registerQmlUri(Uri("musescore://project/upload/success"), "MuseScore.Project", "ProjectUploadedDialog");
+        ir->registerQmlUri(Uri("musescore://project/audiogenerationsettings"), "MuseScore.Project", "AudioGenerationSettingsDialog");
+        ir->registerQmlUri(Uri("musescore://project/convert/selectfiles"), "MuseScore.Project", "ConvertFileToScoreDialog");
+        ir->registerQmlUri(Uri("musescore://project/convert/processing"), "MuseScore.Project", "ConvertFileProcessingDialog");
+        ir->registerQmlUri(Uri("musescore://project/deletecloudscore"), "MuseScore.Project", "DeleteCloudScoreDialog");
+    }
+
+    auto cr = globalIoc()->resolve<muse::rcommand::ICommandsRegister>(mname);
+    if (cr) {
+        cr->reg(std::make_shared<ProjectCommandsRegister>());
+    }
+}
+
+void ProjectModule::registerApi()
+{
+    auto fsRestriction = globalIoc()->resolve<muse::api::IFileSystemApiRestriction>(moduleName());
+    if (fsRestriction) {
+        fsRestriction->addAllowedPathBase("userProjectsPath", m_configuration->userProjectsPath());
+        fsRestriction->addAllowedPathBase("userTemplatesPath", m_configuration->userTemplatesPath());
+        m_configuration->userProjectsPathChanged().onReceive(this, [fsRestriction](const muse::io::path_t& path) {
+            fsRestriction->addAllowedPathBase("userProjectsPath", path);
+        });
+        m_configuration->userTemplatesPathChanged().onReceive(this, [fsRestriction](const muse::io::path_t& path) {
+            fsRestriction->addAllowedPathBase("userTemplatesPath", path);
+        });
+    }
+}
+
+void ProjectModule::onInit(const IApplication::RunMode& mode)
+{
+    if (IApplication::RunMode::GuiApp != mode) {
+        return;
+    }
+
+    m_configuration->init();
+}
+
+IContextSetup* ProjectModule::newContext(const muse::modularity::ContextPtr& ctx) const
+{
+    return new ProjectContext(ctx);
+}
+
+void ProjectContext::registerExports()
+{
     m_actionsController = std::make_shared<ProjectActionsController>(iocContext());
     m_projectAutoSaver = std::make_shared<ProjectAutoSaver>(iocContext());
     m_engravingPluginAPIHelper = std::make_shared<EngravingPluginAPIHelper>(iocContext());
@@ -80,80 +150,51 @@ void ProjectModule::registerExports()
     m_recentFilesController = std::make_shared<RecentFilesController>();
 #endif
 
-    ioc()->registerExport<IProjectConfiguration>(moduleName(), m_configuration);
-    ioc()->registerExport<IProjectCreator>(moduleName(), new ProjectCreator());
-    ioc()->registerExport<IProjectFilesController>(moduleName(), m_actionsController);
-    ioc()->registerExport<mi::IProjectProvider>(moduleName(), m_actionsController);
-    ioc()->registerExport<IOpenSaveProjectScenario>(moduleName(), new OpenSaveProjectScenario(iocContext()));
-    ioc()->registerExport<IExportProjectScenario>(moduleName(), new ExportProjectScenario(iocContext()));
-    ioc()->registerExport<IRecentFilesController>(moduleName(), m_recentFilesController);
-    ioc()->registerExport<IMscMetaReader>(moduleName(), new MscMetaReader());
-    ioc()->registerExport<ITemplatesRepository>(moduleName(), new TemplatesRepository());
-    ioc()->registerExport<IProjectMigrator>(moduleName(), new ProjectMigrator(iocContext()));
-    ioc()->registerExport<IProjectAutoSaver>(moduleName(), m_projectAutoSaver);
-    ioc()->registerExport<mu::engraving::IEngravingPluginAPIHelper>(moduleName(), m_engravingPluginAPIHelper);
-    ioc()->registerExport<IConvertFileToScoreService>(moduleName(), m_convertFileToScoreService);
-    ioc()->registerExport<IConvertFileToScoreScenario>(moduleName(), m_convertFileToScoreScenario);
-
-    //! TODO Should be replace INotationReaders/WritersRegister with IProjectRWRegister
-    ioc()->registerExport<INotationReadersRegister>(moduleName(), new NotationReadersRegister());
-    ioc()->registerExport<INotationWritersRegister>(moduleName(), new NotationWritersRegister());
-    ioc()->registerExport<IProjectRWRegister>(moduleName(), new ProjectRWRegister());
+    ioc()->registerExport<IProjectCommandsController>(mname, m_actionsController);
+    ioc()->registerExport<mi::IProjectProvider>(mname, m_actionsController);
+    ioc()->registerExport<IOpenProjectScenario>(mname, new OpenProjectScenario(iocContext()));
+    ioc()->registerExport<ISaveProjectScenario>(mname, new SaveProjectScenario(iocContext()));
+    ioc()->registerExport<ICloseProjectScenario>(mname, new CloseProjectScenario(iocContext()));
+    ioc()->registerExport<IExportProjectScenario>(mname, new ExportProjectScenario(iocContext()));
+    ioc()->registerExport<IRecentFilesController>(mname, m_recentFilesController);
+    ioc()->registerExport<ITemplatesRepository>(mname, new TemplatesRepository());
+    ioc()->registerExport<IProjectMigrator>(mname, new ProjectMigrator(iocContext()));
+    ioc()->registerExport<IProjectAutoSaver>(mname, m_projectAutoSaver);
+    ioc()->registerExport<mu::engraving::IEngravingPluginAPIHelper>(mname, m_engravingPluginAPIHelper);
+    ioc()->registerExport<IConvertFileToScoreService>(mname, m_convertFileToScoreService);
+    ioc()->registerExport<IConvertFileToScoreScenario>(mname, m_convertFileToScoreScenario);
+    ioc()->registerExport<IDeleteCloudScoreScenario>(mname, new DeleteCloudScoreScenario(iocContext()));
+    ioc()->registerExport<IProjectSession>(mname, new ProjectSession());
 }
 
-void ProjectModule::resolveImports()
+void ProjectContext::resolveImports()
 {
-    auto ar = ioc()->resolve<muse::ui::IUiActionsRegister>(moduleName());
-    if (ar) {
-        ar->reg(std::make_shared<ProjectUiActions>(m_actionsController, iocContext()));
-    }
-
-    auto ir = ioc()->resolve<muse::ui::IInteractiveUriRegister>(moduleName());
-    if (ir) {
-        ir->registerQmlUri(Uri("musescore://project/newscore"), "MuseScore.Project", "NewScoreDialog");
-        ir->registerQmlUri(Uri("musescore://project/asksavelocationtype"), "MuseScore.Project", "AskSaveLocationTypeDialog");
-        ir->registerQmlUri(Uri("musescore://project/savetocloud"), "MuseScore.Project", "SaveToCloudDialog");
-        ir->registerQmlUri(Uri("musescore://project/alsoshareaudiocom"), "MuseScore.Project", "AlsoShareAudioComDialog");
-        ir->registerQmlUri(Uri("musescore://project/export"), "MuseScore.Project", "ExportDialog");
-        ir->registerQmlUri(Uri("musescore://project/migration"), "MuseScore.Project", "MigrationDialog");
-        ir->registerQmlUri(Uri("musescore://project/properties"), "MuseScore.Project", "ProjectPropertiesDialog");
-        ir->registerQmlUri(Uri("musescore://project/convert/selectfiles"), "MuseScore.Project", "ConvertFileToScoreDialog");
-        ir->registerQmlUri(Uri("musescore://project/upload/progress"), "MuseScore.Project", "UploadProgressDialog");
-        ir->registerQmlUri(Uri("musescore://project/upload/success"), "MuseScore.Project", "ProjectUploadedDialog");
-        ir->registerQmlUri(Uri("musescore://project/audiogenerationsettings"), "MuseScore.Project", "AudioGenerationSettingsDialog");
-    }
-
-    auto er = ioc()->resolve<muse::extensions::IExtensionsExecPointsRegister>(moduleName());
-    if (er) {
-        er->reg(moduleName(), { EXEC_ONPOST_PROJECT_CREATED,
-                                TranslatableString::untranslatable("On post project created") });
-        er->reg(moduleName(), { EXEC_ONPOST_PROJECT_OPENED,
-                                TranslatableString::untranslatable("On post project opened") });
-        er->reg(moduleName(), { EXEC_ONPRE_PROJECT_SAVE,
-                                TranslatableString::untranslatable("On pre project save") });
-        er->reg(moduleName(), { EXEC_ONPOST_PROJECT_SAVED,
-                                TranslatableString::untranslatable("On post project saved") });
+    auto cs = ioc()->resolve<muse::rcommand::ICommandsState>(mname);
+    if (cs) {
+        cs->reg(std::make_shared<ProjectCommandsState>(iocContext()));
     }
 }
 
-void ProjectModule::onInit(const IApplication::RunMode& mode)
+void ProjectContext::onInit(const IApplication::RunMode& mode)
 {
     if (IApplication::RunMode::GuiApp != mode) {
         return;
     }
 
-    m_configuration->init();
     m_actionsController->init();
     m_recentFilesController->init();
     m_projectAutoSaver->init();
-
     m_convertFileToScoreService->init();
     m_convertFileToScoreScenario->init();
 }
 
-void ProjectModule::onDelayedInit()
+void ProjectContext::onAllInited(const IApplication::RunMode& mode)
 {
+    if (IApplication::RunMode::GuiApp != mode) {
+        return;
+    }
+
     //! NOTE: resuming polling can show dialogs (errors, review prompts), so it must wait
     //! until the main window is up rather than running during onInit()
-    // m_convertFileToScoreService->resumeConvert();
+    m_convertFileToScoreService->resumeConvert();
 }

@@ -25,9 +25,8 @@
 
 #include <QAbstractListModel>
 
-#include "async/asyncable.h"
-
 #include "modularity/ioc.h"
+#include "async/asyncable.h"
 #include "iglobalconfiguration.h"
 #include "project/iprojectconfiguration.h"
 #include "notation/inotationconfiguration.h"

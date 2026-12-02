@@ -19,8 +19,8 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef MU_APPSHELL_NOTATIONPAGEMODEL_H
-#define MU_APPSHELL_NOTATIONPAGEMODEL_H
+
+#pragma once
 
 #include <QQuickItem>
 
@@ -28,7 +28,7 @@
 #include "async/asyncable.h"
 #include "actions/actionable.h"
 #include "actions/iactionsdispatcher.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 #include "iappshellconfiguration.h"
 #include "notation/inotationconfiguration.h"
 #include "braille/ibrailleconfiguration.h"
@@ -46,8 +46,8 @@ class NotationPageModel : public QObject, public muse::Contextable, public muse:
     muse::GlobalInject<notation::INotationConfiguration> notationConfiguration;
     muse::GlobalInject<braille::IBrailleConfiguration> brailleConfiguration;
     muse::ContextInject<muse::actions::IActionsDispatcher> dispatcher = { this };
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
     muse::ContextInject<muse::dock::IDockWindowProvider> dockWindowProvider = { this };
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
 
 public:
     explicit NotationPageModel(QObject* parent = nullptr);
@@ -64,7 +64,7 @@ public:
 
     Q_INVOKABLE QString palettesPanelName() const;
     Q_INVOKABLE QString layoutPanelName() const;
-    Q_INVOKABLE QString inspectorPanelName() const;
+    Q_INVOKABLE QString propertiesPanelName() const;
     Q_INVOKABLE QString selectionFiltersPanelName() const;
     Q_INVOKABLE QString undoHistoryPanelName() const;
 
@@ -89,5 +89,3 @@ private:
     void updatePercussionPanelVisibility();
 };
 }
-
-#endif // MU_APPSHELL_NOTATIONPAGEMODEL_H

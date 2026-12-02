@@ -45,6 +45,9 @@ public:
     void init();
 
     QColor notationColor() const override;
+    void setNotationColor(const QColor& color) override;
+    muse::async::Notification notationColorChanged() const override;
+    void resetNotationColor() override;
 
     QColor backgroundColor() const override;
     void setBackgroundColor(const QColor& color) override;
@@ -95,6 +98,8 @@ public:
 
     bool thinNoteInputCursor() const override;
 
+    bool enableJianpu() const override;
+
     QColor selectionColor(engraving::voice_idx_t voiceIndex = 0) const override;
     QColor highlightSelectionColor(engraving::voice_idx_t voiceIndex = 0) const override;
 
@@ -117,10 +122,11 @@ public:
     void setDefaultZoom(int zoomPercentage) override;
     muse::async::Notification defaultZoomChanged() const override;
 
-    qreal scalingFromZoomPercentage(int zoomPercentage) const override;
-    int zoomPercentageFromScaling(qreal scaling) const override;
-
     QList<int> possibleZoomPercentageList() const override;
+
+    AutomationLane currentAutomationLane() const override;
+    void setCurrentAutomationLane(AutomationLane lane) override;
+    muse::async::Notification currentAutomationLaneChanged() const override;
 
     int mouseZoomPrecision() const override;
     void setMouseZoomPrecision(int precision) override;
@@ -148,6 +154,10 @@ public:
     bool addAccidentalDotsArticulationsToNextNoteEntered() const override;
     void setAddAccidentalDotsArticulationsToNextNoteEntered(bool value) override;
     muse::async::Notification addAccidentalDotsArticulationsToNextNoteEnteredChanged() const override;
+
+    engraving::TupletSelectedDuration tupletCommandsSelectedDurationAs() const override;
+    void setTupletCommandsSelectedDurationAs(engraving::TupletSelectedDuration selectedDurationAs) override;
+    muse::async::Notification tupletCommandsSelectedDurationAsChanged() const override;
 
     muse::io::path_t userMusicFontsPath() const override;
     void setUserMusicFontsPath(const muse::io::path_t& path) override;
@@ -187,9 +197,7 @@ public:
 
     bool isCountInEnabled() const override;
     void setIsCountInEnabled(bool enabled) override;
-
-    double guiScaling() const override;
-    double notationScaling() const override;
+    muse::async::Notification isCountInEnabledChanged() const override;
 
     muse::ValCh<muse::Orientation> canvasOrientation() const override;
     void setCanvasOrientation(muse::Orientation orientation) override;
@@ -244,6 +252,7 @@ public:
     muse::async::Channel<std::string> styleFileImportPathChanged() const override;
 
 private:
+    muse::async::Notification m_notationColorChanged;
     muse::async::Notification m_backgroundChanged;
     muse::async::Notification m_foregroundChanged;
     muse::async::Notification m_scoreInversionChanged;
@@ -251,12 +260,14 @@ private:
 
     muse::async::Notification m_defaultNoteInputMethodChanged;
     muse::async::Notification m_addAccidentalDotsArticulationsToNextNoteEnteredChanged;
+    muse::async::Notification m_tupletCommandsSelectedDurationAsChanged;
     muse::async::Notification m_useNoteInputCursorInInputByDurationChanged;
     muse::async::Notification m_isMidiInputEnabledChanged;
     muse::async::Notification m_startNoteInputAtSelectedNoteRestWhenPressingMidiKeyChanged;
 
     muse::async::Notification m_defaultZoomChanged;
     muse::async::Notification m_mouseZoomPrecisionChanged;
+    muse::async::Notification m_currentAutomationLaneChanged;
     muse::async::Channel<muse::Orientation> m_canvasOrientationChanged;
     muse::async::Channel<muse::io::path_t> m_userStylesPathChanged;
     muse::async::Channel<muse::io::path_t> m_userMusicFontsPathChanged;
@@ -277,5 +288,6 @@ private:
     muse::async::Channel<QColor> m_anchorColorChanged;
 
     muse::async::Notification m_isAutomaticallyPanEnabledChanged;
+    muse::async::Notification m_isCountInEnabledChanged;
 };
 }

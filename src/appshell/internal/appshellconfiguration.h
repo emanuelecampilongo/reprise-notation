@@ -34,6 +34,7 @@
 #include "notation/inotationconfiguration.h"
 #include "playback/iplaybackconfiguration.h"
 #include "languages/ilanguagesconfiguration.h"
+#include "update/iupdateconfiguration.h"
 
 #include "iappshellconfiguration.h"
 
@@ -48,7 +49,8 @@ class AppShellConfiguration : public IAppShellConfiguration, public muse::Contex
     muse::GlobalInject<notation::INotationConfiguration> notationConfiguration;
     muse::GlobalInject<playback::IPlaybackConfiguration> playbackConfiguration;
     muse::GlobalInject<muse::languages::ILanguagesConfiguration> languagesConfiguration;
-    muse::ContextInject<muse::IApplication> application = { this };
+    muse::GlobalInject<muse::IApplication> application;
+    muse::GlobalInject<muse::update::IUpdateConfiguration> updateConfiguration;
 
 public:
     AppShellConfiguration(const muse::modularity::ContextPtr& iocCtx)
@@ -89,10 +91,6 @@ public:
 
     std::string museScoreVersion() const override;
     std::string museScoreRevision() const override;
-
-    bool isNotationNavigatorVisible() const override;
-    void setIsNotationNavigatorVisible(bool visible) const override;
-    muse::async::Notification isNotationNavigatorVisibleChanged() const override;
 
     bool needShowSplashScreen() const override;
     void setNeedShowSplashScreen(bool show) override;

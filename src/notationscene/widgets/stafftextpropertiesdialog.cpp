@@ -19,12 +19,17 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "stafftextpropertiesdialog.h"
 
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/score.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/stafftextbase.h"
+
+#include "notation/inotation.h"
+#include "notation/inotationinteraction.h"
+#include "notation/inotationundostack.h"
 
 #include "ui/view/widgetstatestore.h"
 
@@ -36,12 +41,20 @@ using namespace mu::engraving;
 static const QString STAFF_TEXT_PROPERTIES_DIALOG_NAME("StaffTextPropertiesDialog");
 
 StaffTextPropertiesDialog::StaffTextPropertiesDialog(QWidget* parent)
-    : QDialog(parent), muse::Contextable(muse::iocCtxForQWidget(this))
+    : muse::ui::WidgetDialog(parent)
 {
     setObjectName(STAFF_TEXT_PROPERTIES_DIALOG_NAME);
     setupUi(this);
+}
 
-    const INotationPtr notation = globalContext()->currentNotation();
+StaffTextPropertiesDialog::~StaffTextPropertiesDialog()
+{
+    delete m_staffText;
+}
+
+void StaffTextPropertiesDialog::componentComplete()
+{
+    const INotationPtr notation = projectSession()->currentNotation();
     const INotationInteractionPtr interaction = notation ? notation->interaction() : nullptr;
     EngravingItem* element = interaction ? interaction->hitElementContext().element : nullptr;
     StaffTextBase* st = element && element->isStaffTextBase() ? toStaffTextBase(element) : nullptr;
@@ -83,11 +96,6 @@ StaffTextPropertiesDialog::StaffTextPropertiesDialog(QWidget* parent)
     connect(swingSixteenth, &QRadioButton::toggled, this, &StaffTextPropertiesDialog::setSwingControls);
 
     connect(this, &QDialog::accepted, this, &StaffTextPropertiesDialog::saveValues);
-}
-
-StaffTextPropertiesDialog::~StaffTextPropertiesDialog()
-{
-    delete m_staffText;
 }
 
 void StaffTextPropertiesDialog::showEvent(QShowEvent* event)
@@ -151,12 +159,11 @@ void StaffTextPropertiesDialog::saveValues()
     score->undoChangeElement(m_originStaffText, nt);
     score->masterScore()->updateChannel();
     score->updateSwing();
-    score->setPlaylistDirty();
     stack->commitChanges();
 }
 
 INotationUndoStackPtr StaffTextPropertiesDialog::undoStack() const
 {
-    INotationPtr notation = globalContext()->currentNotation();
+    INotationPtr notation = projectSession()->currentNotation();
     return notation ? notation->undoStack() : nullptr;
 }

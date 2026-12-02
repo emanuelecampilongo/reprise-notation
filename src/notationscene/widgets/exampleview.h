@@ -22,14 +22,15 @@
 
 #pragma once
 
-#include <QPaintEvent>
 #include <QFrame>
+#include <QPaintEvent>
+
+#include "draw/types/transform.h"
 
 #include "engraving/editing/mscoreview.h"
 
 #include "modularity/ioc.h"
 #include "notation/inotationconfiguration.h"
-#include "draw/types/transform.h"
 
 namespace mu::engraving {
 class EngravingItem;
@@ -37,7 +38,7 @@ class Score;
 }
 
 namespace mu::notation {
-class ExampleView : public QFrame, public engraving::MuseScoreView, public muse::Contextable
+class ExampleView : public QFrame, public engraving::MuseScoreView
 {
     Q_OBJECT
 
@@ -55,7 +56,6 @@ public:
     void removeScore() override;
 
     void changeEditElement(engraving::EngravingItem*) override;
-    void setDropRectangle(const muse::RectF&) override;
     void drawBackground(muse::draw::Painter*, const muse::RectF&) const override;
     void dragExampleView(QMouseEvent* ev);
 
@@ -67,7 +67,7 @@ protected:
     muse::PointF toLogical(const QPointF& point);
 
 private:
-    void drawElements(muse::draw::Painter& painter, const std::vector<EngravingItem*>& el);
+    void drawElements(muse::draw::Painter& painter, const std::vector<engraving::EngravingItem*>& el);
     void paintEvent(QPaintEvent*) override;
     void wheelEvent(QWheelEvent*) override;
     void constraintCanvas(int* dxx);

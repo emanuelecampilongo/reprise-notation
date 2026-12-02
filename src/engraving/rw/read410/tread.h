@@ -154,8 +154,6 @@ class TextLine;
 class TextLineBase;
 class Tie;
 class TimeSig;
-class TimeSigMap;
-class SigEvent;
 class TremoloSingleChord;
 class TremoloTwoChord;
 class TremoloBar;
@@ -214,7 +212,8 @@ public:
 
     static void read(Chord* ch, XmlReader& xml, ReadContext& ctx);
     static void read(ChordLine* l, XmlReader& xml, ReadContext& ctx);
-    static void read(Clef* c, XmlReader& xml, ReadContext& ctx);
+    /// @param isHeader receives whether the clef belongs in a header clef segment
+    static void read(Clef* c, XmlReader& xml, ReadContext& ctx, bool* isHeader = nullptr);
     static void read(Capo* c, XmlReader& xml, ReadContext& ctx);
 
     static void read(Excerpt* item, XmlReader& xml, ReadContext& ctx);
@@ -287,7 +286,6 @@ public:
     static void read(SlurTieSegment* s, XmlReader& xml, ReadContext& ctx);
     static void read(Spacer* s, XmlReader& xml, ReadContext& ctx);
     static void read(Staff* s, XmlReader& xml, ReadContext& ctx, StaffHideModes& staffHideModes);
-    static void read(StaffName* item, XmlReader& xml);
     static void read(StaffState* s, XmlReader& xml, ReadContext& ctx);
     static void read(StaffText* t, XmlReader& xml, ReadContext& ctx);
     static void read(StaffTextBase* t, XmlReader& xml, ReadContext& ctx);
@@ -309,7 +307,6 @@ public:
     static void read(TextLineBase* b, XmlReader& xml, ReadContext& ctx);
     static void read(Tie* t, XmlReader& xml, ReadContext& ctx);
     static void read(TimeSig* s, XmlReader& xml, ReadContext& ctx);
-    static void read(TimeSigMap* item, XmlReader& xml, ReadContext& ctx);
     static void read(TremoloTwoChord* t, XmlReader& xml, ReadContext& ctx);
     static void read(TremoloSingleChord* t, XmlReader& xml, ReadContext& ctx);
 
@@ -361,7 +358,6 @@ public:
 
     static bool readProperties(Part* p, XmlReader& xml, ReadContext& ctx, StaffHideModes& staffHideModes);
 
-    static int read(SigEvent* item, XmlReader& xml, int fileDivision);
     static bool readProperties(SLine* l, XmlReader& xml, ReadContext& ctx);
     static bool readProperties(Slur* s, XmlReader& xml, ReadContext& ctx);
     static bool readProperties(SlurTie* s, XmlReader& xml, ReadContext& ctx);

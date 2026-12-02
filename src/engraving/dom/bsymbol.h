@@ -20,14 +20,15 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#ifndef MU_ENGRAVING_BSYMBOL_H
-#define MU_ENGRAVING_BSYMBOL_H
+#pragma once
 
 #include <vector>
 
 #include "engravingitem.h"
 
 namespace mu::engraving {
+class Transaction;
+
 //---------------------------------------------------------
 //   @@ BSymbol
 ///    base class for Symbol and Image
@@ -38,7 +39,7 @@ class BSymbol : public EngravingItem
     OBJECT_ALLOCATOR(engraving, BSymbol)
 public:
 
-    Segment* segment() const { return (Segment*)explicitParent(); }
+    Segment* segment() const { return (Segment*)ownershipParent(); }
 
     void scanElements(std::function<void(EngravingItem*)> func) override;
 
@@ -47,7 +48,7 @@ public:
     void add(EngravingItem*) override;
     void remove(EngravingItem*) override;
     bool acceptDrop(EditData&) const override;
-    EngravingItem* drop(EditData&) override;
+    EngravingItem* drop(Transaction& tx, EditData&) override;
     RectF drag(EditData&) override;
 
     Align align() const { return m_align; }
@@ -59,7 +60,7 @@ public:
     std::vector<LineF> dragAnchorLines() const override;
 
 protected:
-    BSymbol(const ElementType& type, EngravingItem* parent, ElementFlags f = ElementFlag::NOTHING);
+    BSymbol(const ElementType& type, EngravingObject* parent, ElementFlags f = ElementFlag::NOTHING);
     BSymbol(const BSymbol&);
 
 private:
@@ -67,5 +68,4 @@ private:
     std::vector<EngravingItem*> m_leafs;
     Align m_align = { AlignH::LEFT, AlignV::BASELINE };
 };
-} // namespace mu::engraving
-#endif
+}

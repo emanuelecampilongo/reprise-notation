@@ -95,7 +95,7 @@ class TimeSig;
 }
 
 namespace mu::engraving::rendering {
-class IScoreRenderer : MODULE_CONTEXT_INTERFACE
+class IScoreRenderer : MODULE_GLOBAL_INTERFACE
 {
     INTERFACE_ID(IScoreRenderer)
 
@@ -118,7 +118,6 @@ public:
         int copyCount = 1;
         int trimMarginPixelSize = -1;
         int deviceDpi = -1;
-        int visibleVoice = -1;
 
         std::function<void(muse::draw::Painter* painter, const Page* page, const RectF& pageRect)> onPaintPageSheet;
         std::function<void()> onNewPage;

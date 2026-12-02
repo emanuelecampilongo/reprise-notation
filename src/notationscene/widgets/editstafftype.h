@@ -25,11 +25,14 @@
 #include "ui_editstafftype.h"
 
 #include "modularity/ioc.h"
-#include "iinteractive.h"
+#include "interactive/iinteractive.h"
 
 #include "engraving/dom/stafftype.h"
+#include "notation/inotationconfiguration.h"
 
-#include "notation/notationtypes.h"
+namespace mu::engraving {
+class Instrument;
+}
 
 namespace mu::notation {
 class EditStaffType : public QDialog, private Ui::EditStaffType, public muse::Contextable
@@ -37,6 +40,7 @@ class EditStaffType : public QDialog, private Ui::EditStaffType, public muse::Co
     Q_OBJECT
 
     muse::ContextInject<muse::IInteractive> interactive = { this };
+    muse::GlobalInject<INotationConfiguration> notationConfiguration;
 
     mu::engraving::StaffType staffType;
 
@@ -69,12 +73,12 @@ private slots:
     void addToTemplatesClicked();
 
 public:
-    EditStaffType(QWidget* parent = nullptr);
+    EditStaffType(const muse::modularity::ContextPtr& ctx, QWidget* parent = nullptr);
     ~EditStaffType() {}
     void setStaffType(const mu::engraving::StaffType* staffType);
     mu::engraving::StaffType getStaffType() const { return staffType; }
 
-    void setInstrument(const Instrument& instrument);
+    void setInstrument(const engraving::Instrument& instrument);
 
 private:
     muse::Ret loadScore(mu::engraving::MasterScore* score, const muse::io::path_t& path);

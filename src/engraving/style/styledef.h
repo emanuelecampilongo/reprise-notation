@@ -71,6 +71,41 @@ enum class Sid : short {
     maxSystemDistance,
     alignSystemToMargin,
 
+    instrumentNamesShowTranspositionLong,
+    instrumentNamesShowTranspositionShort,
+    instrumentNamesFormatLong,
+    instrumentNamesCustomFormatLong,
+    instrumentNamesFormatShort,
+    instrumentNamesCustomFormatShort,
+    instrumentNamesAlignLong,
+    instrumentNamesAlignShort,
+    instrumentNamesStackVertically,
+    instrumentNamesAlignIncludeGroupBrackets,
+
+    instrumentNumeralsTrailingDotSingle,
+    instrumentNumeralsTrailingDotMultiple,
+    instrumentNumeralsOrientation,
+    instrumentNumeralsVerticalThreshold,
+    instrumentNumeralsHorizontalThreshold,
+    instrumentNumeralsHyphenEnable,
+    instrumentNumeralsHyphenThreshold,
+
+    textForUnisonLabel,
+    unisonLabelRestateOnNewSystem,
+    sharedOnStaffNumeralsFollowInstrumentNumerals,
+    sharedOnStaffNumeralsTrailingDotSingle,
+    sharedOnStaffNumeralsTrailingDotMultiple,
+    sharedOnStaffNumeralsHyphenEnable,
+    sharedOnStaffNumeralsHyphenThreshold,
+    staveSharingInstrChangePlayerNum,
+
+    staveSharingChangeMinDistance,
+
+    windsNameByGroup,
+    vocalsNameByGroup,
+    stringsNameByGroup,
+    othersNameByGroup,
+
     enableVerticalSpread,
     spreadSystem,
     spreadSquareBracket,
@@ -107,6 +142,9 @@ enum class Sid : short {
     lyricsMelismaMinLength,
     lyricsDashPosAtStartOfSystem,
     lyricsAvoidBarlines,
+    lyricsAutoCenterOnGrandStaff,
+    lyricsAutoCenterOnVocalStaves,
+    lyricsStackingOrder,
     lyricsLimitDashCount,
     lyricsMaxDashCount,
     lyricsCenterDashedSyllables,
@@ -155,6 +193,9 @@ enum class Sid : short {
     barWidth,
     doubleBarWidth,
     endBarWidth,
+    dashBarWidth,
+    dashBarDash,
+    dashBarGap,
     doubleBarDistance,
     endBarDistance,
     repeatBarlineDotSeparation,
@@ -167,6 +208,13 @@ enum class Sid : short {
     bracketDistance,
     akkoladeWidth,
     akkoladeBarDistance,
+    groupBracketLineWidth,
+    groupBracketHookLen,
+    groupBracketTextOrientation,
+    groupBracketTextAlign,
+    groupBracketHangTextIntoMargin,
+    groupBracketDistanceToNames,
+    groupBracketDistanceToGroupBracket,
     dividerLeft,
     dividerLeftSym,
     dividerLeftX,
@@ -282,6 +330,9 @@ enum class Sid : short {
     articulationKeepTogether,
     trillAlwaysShowCueNote,
     lastSystemFillLimit,
+
+    enableStaveSharing,
+    allowVoiceCrossing,
 
     hairpinPlacement,
     hairpinPosAbove,
@@ -582,6 +633,8 @@ enum class Sid : short {
     minWigglyGlissandoLength,
     slurMinDistance,
     tieMinDistance,
+    maskSlurs,
+    maskTies,
     laissezVibMinDistance,
     headerToLineStartDistance,   // determines start point of "dangling" lines (ties, gliss, lyrics...) when preceded by header clefs/timesigs/keysigs
     lineEndToBarlineDistance,  // determines end point of "dangling" lines (ties, gliss, lyrics...) in relation to barlines
@@ -766,6 +819,7 @@ enum class Sid : short {
 
     dynamicsHairpinVoiceBasedPlacement,
     dynamicsHairpinsAutoCenterOnGrandStaff,
+    dynamicsHairpinsAutoCenterOnVocalStaves,
     dynamicsHairpinsAboveForVocalStaves,
 
     dynamicsOverrideFont,
@@ -1072,6 +1126,21 @@ enum class Sid : short {
     articulationOffset,
     articulationPosition,
 
+    jianpuNumberFontFace,
+    jianpuNumberFontSize,
+    jianpuNumberLineSpacing,
+    jianpuNumberFontSpatiumDependent,
+    jianpuNumberFontStyle,
+    jianpuNumberColor,
+    jianpuNumberAlign,
+    jianpuNumberOffset,
+    jianpuNumberFrameType,
+    jianpuNumberFramePadding,
+    jianpuNumberFrameWidth,
+    jianpuNumberFrameRound,
+    jianpuNumberFrameFgColor,
+    jianpuNumberFrameBgColor,
+
     longInstrumentFontFace,
     longInstrumentFontSize,
     longInstrumentLineSpacing,
@@ -1119,6 +1188,22 @@ enum class Sid : short {
     partInstrumentFrameFgColor,
     partInstrumentFrameBgColor,
     partInstrumentPosition,
+
+    groupBracketFontFace,
+    groupBracketFontSize,
+    groupBracketLineSpacing,
+    groupBracketFontSpatiumDependent,
+    groupBracketFontStyle,
+    groupBracketColor,
+    groupBracketAlign,
+    groupBracketOffset,
+    groupBracketFrameType,
+    groupBracketFramePadding,
+    groupBracketFrameWidth,
+    groupBracketFrameRound,
+    groupBracketFrameFgColor,
+    groupBracketFrameBgColor,
+    groupBracketPosition,
 
     dynamicsFontFace,
     dynamicsFontSize,
@@ -1335,6 +1420,26 @@ enum class Sid : short {
     staffTextFrameFgColor,
     staffTextFrameBgColor,
     staffTextPosition,
+
+    staveSharingLabelFontFace,
+    staveSharingLabelFontSize,
+    staveSharingLabelLineSpacing,
+    staveSharingLabelFontSpatiumDependent,
+    staveSharingLabelFontStyle,
+    staveSharingLabelColor,
+    staveSharingLabelAlign,
+    staveSharingLabelOffsetType,
+    staveSharingLabelPlacement,
+    staveSharingLabelPosAbove,
+    staveSharingLabelPosBelow,
+    staveSharingLabelMinDistance,
+    staveSharingLabelFrameType,
+    staveSharingLabelFramePadding,
+    staveSharingLabelFrameWidth,
+    staveSharingLabelFrameRound,
+    staveSharingLabelFrameFgColor,
+    staveSharingLabelFrameBgColor,
+    staveSharingLabelPosition,
 
     fretDiagramFingeringFontFace,
     fretDiagramFingeringFontSize,
@@ -2040,6 +2145,7 @@ enum class Sid : short {
     fretDiagramFingeringMusicalSymbolSize,
     fretDiagramFretNumberMusicalSymbolSize,
     glissandoMusicalSymbolSize,
+    groupBracketMusicalSymbolSize,
     hairpinMusicalSymbolSize,
     hammerOnPullOffTappingMusicalSymbolSize,
     harpPedalDiagramMusicalSymbolSize,
@@ -2188,6 +2294,14 @@ enum class Sid : short {
     palmMuteEndFilledArrowHeight,
     palmMuteEndFilledArrowWidth,
 
+    jianpuNumberVerticalDistance,
+    jianpuVoiceVerticalDistance,
+    jianpuOctaveDotRadius,
+    jianpuOctaveDotDistance,
+    jianpuDiminutionBeamThickness,
+    jianpuDiminutionBeamDistance,
+    jianpuDiminutionBeamPlacement,
+    jianpuDurationLineThickness,
     STYLES
 };
 
@@ -2197,6 +2311,7 @@ Q_ENUM_NS(Sid)
 using _Sid::Sid;
 #endif
 
+using StyleId = Sid;
 using StyleIdSet = std::unordered_set<Sid>;
 
 //---------------------------------------------------------

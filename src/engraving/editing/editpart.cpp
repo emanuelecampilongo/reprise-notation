@@ -23,6 +23,7 @@
 #include "editpart.h"
 #include "editscoreproperties.h"
 #include "editstaff.h"
+#include "transaction/transaction.h"
 #include "transpose.h"
 
 #include "../dom/excerpt.h"
@@ -52,19 +53,19 @@ InsertPart::InsertPart(Part* p, size_t targetPartIdx)
     m_targetPartIdx = targetPartIdx;
 }
 
-void InsertPart::undo(EditData*)
+void InsertPart::undo()
 {
     m_part->score()->removePart(m_part);
 }
 
-void InsertPart::redo(EditData*)
+void InsertPart::redo()
 {
     m_part->score()->insertPart(m_part, m_targetPartIdx);
 }
 
-void InsertPart::cleanup(bool undo)
+void InsertPart::cleanup(bool wasDone)
 {
-    if (!undo) {
+    if (!wasDone) {
         delete m_part;
         m_part = nullptr;
     }
@@ -84,19 +85,19 @@ RemovePart::RemovePart(Part* p, size_t partIdx)
     }
 }
 
-void RemovePart::undo(EditData*)
+void RemovePart::undo()
 {
     m_part->score()->insertPart(m_part, m_partIdx);
 }
 
-void RemovePart::redo(EditData*)
+void RemovePart::redo()
 {
     m_part->score()->removePart(m_part);
 }
 
-void RemovePart::cleanup(bool undo)
+void RemovePart::cleanup(bool wasDone)
 {
-    if (undo) {
+    if (wasDone) {
         delete m_part;
         m_part = nullptr;
     }
@@ -112,12 +113,12 @@ SetSoloist::SetSoloist(Part* p, bool b)
     soloist  = b;
 }
 
-void SetSoloist::undo(EditData*)
+void SetSoloist::undo()
 {
     part->setSoloist(!soloist);
 }
 
-void SetSoloist::redo(EditData*)
+void SetSoloist::redo()
 {
     part->setSoloist(soloist);
 }
@@ -126,33 +127,28 @@ void SetSoloist::redo(EditData*)
 //   ChangePart
 //---------------------------------------------------------
 
-ChangePart::ChangePart(Part* _part, Instrument* i, const String& s)
+ChangePart::ChangePart(Part* _part, Instrument* i)
 {
     instrument = i;
     part       = _part;
-    partName   = s;
 }
 
-void ChangePart::flip(EditData*)
+void ChangePart::flip()
 {
     Instrument* oi = part->instrument(); //tick?
-    String s      = part->partName();
     part->setInstrument(instrument);
-    part->setPartName(partName);
 
     part->updateHarmonyChannels(false);
 
     Score* score = part->score();
     score->masterScore()->rebuildMidiMapping();
     score->setInstrumentsChanged(true);
-    score->setPlaylistDirty();
 
     // check if notes need to be updated
     // true if changing into or away from TAB or from one TAB type to another
 
     score->setLayoutAll();
 
-    partName   = s;
     instrument = oi;
 }
 
@@ -166,16 +162,16 @@ void ChangePart::cleanup(bool)
 //   ChangeInstrumentLong
 //---------------------------------------------------------
 
-ChangeInstrumentLong::ChangeInstrumentLong(const Fraction& _tick, Part* p, const StaffNameList& t)
-    : part(p), tick(_tick), text(t)
+ChangeInstrumentLong::ChangeInstrumentLong(const Fraction& _tick, Part* p, const String& t)
+    : part(p), tick(_tick), longName(t)
 {
 }
 
-void ChangeInstrumentLong::flip(EditData*)
+void ChangeInstrumentLong::flip()
 {
-    StaffNameList s = part->longNames(tick);
-    part->setLongNames(text, tick);
-    text = s;
+    String s = part->longName(tick);
+    part->setLongName(longName, tick);
+    longName = s;
     part->score()->setLayoutAll();
 }
 
@@ -183,16 +179,58 @@ void ChangeInstrumentLong::flip(EditData*)
 //   ChangeInstrumentShort
 //---------------------------------------------------------
 
-ChangeInstrumentShort::ChangeInstrumentShort(const Fraction& _tick, Part* p, const StaffNameList& t)
-    : part(p), tick(_tick), text(t)
+ChangeInstrumentShort::ChangeInstrumentShort(const Fraction& _tick, Part* p, const String& t)
+    : part(p), tick(_tick), shortName(t)
 {
 }
 
-void ChangeInstrumentShort::flip(EditData*)
+void ChangeInstrumentShort::flip()
 {
-    StaffNameList s = part->shortNames(tick);
-    part->setShortNames(text, tick);
-    text = s;
+    String s = part->shortName(tick);
+    part->setShortName(shortName, tick);
+    shortName = s;
+    part->score()->setLayoutAll();
+}
+
+//---------------------------------------------------------
+//   ChangeInstrumentLong
+//---------------------------------------------------------
+
+ChangeInstrumentGroupOptions::ChangeInstrumentGroupOptions(const Fraction& _tick, Part* p, bool useCustom, const String& longName,
+                                                           const String& shortName)
+    : part(p), tick(_tick), useCustom(useCustom), longName(longName), shortName(shortName)
+{
+}
+
+void ChangeInstrumentGroupOptions::flip()
+{
+    InstrumentLabel& label = part->instrument(tick)->instrumentLabel();
+
+    bool curUseCustom = label.useCustomGroupName();
+    const String& curLong = label.customNameLongGroup();
+    const String& curShort = label.customNameShortGroup();
+
+    label.setUseCustomGroupName(useCustom);
+    label.setCustomNameLongGroup(longName);
+    label.setCustomNameShortGroup(shortName);
+
+    useCustom = curUseCustom;
+    longName = curLong;
+    shortName = curShort;
+
+    part->score()->setLayoutAll();
+}
+
+ChangeInstrumentNumber::ChangeInstrumentNumber(const Fraction& _tick, Part* p, int v)
+    : part(p), tick(_tick), number(v)
+{
+}
+
+void ChangeInstrumentNumber::flip()
+{
+    int v = part->number(tick);
+    part->setNumber(number, tick);
+    number = v;
     part->score()->setLayoutAll();
 }
 
@@ -200,7 +238,7 @@ void ChangeInstrumentShort::flip(EditData*)
 //   ChangeDrumset
 //---------------------------------------------------------
 
-void ChangeDrumset::flip(EditData*)
+void ChangeDrumset::flip()
 {
     Drumset d = instrument->drumset() ? *instrument->drumset() : Drumset();
     instrument->setDrumset(&drumset);
@@ -215,7 +253,7 @@ void ChangeDrumset::flip(EditData*)
 //   ChangeStringData
 //---------------------------------------------------------
 
-void ChangeStringData::flip(EditData*)
+void ChangeStringData::flip()
 {
     const StringData* stringData =  m_stringTunings ? m_stringTunings->stringData() : m_instrument->stringData();
     int frets = stringData->frets();
@@ -234,7 +272,7 @@ void ChangeStringData::flip(EditData*)
 //   ChangePatch
 //---------------------------------------------------------
 
-void ChangePatch::flip(EditData*)
+void ChangePatch::flip()
 {
     MidiPatch op;
     op.prog          = channel->program();
@@ -280,7 +318,7 @@ void ChangePatch::flip(EditData*)
 //   SetUserBankController
 //---------------------------------------------------------
 
-void SetUserBankController::flip(EditData*)
+void SetUserBankController::flip()
 {
     bool oldVal = channel->userBankController();
     channel->setUserBankController(val);
@@ -299,20 +337,19 @@ static InstrumentChange* findInstrumentChange(Score* score, const Part* part, co
         return nullptr;
     }
 
-    EngravingItem* item = segment->findAnnotation(ElementType::INSTRUMENT_CHANGE, part->startTrack(), part->endTrack() - 1);
+    const TrackRange trackRange = part->trackRange();
+    EngravingItem* item = segment->findAnnotation(ElementType::INSTRUMENT_CHANGE, trackRange.startTrack, trackRange.endTrack - 1);
     return item ? toInstrumentChange(item) : nullptr;
 }
 
 void EditPart::replacePartInstrument(Score* score, Part* part, const Instrument& newInstrument,
-                                     const StaffType* newStaffType, const String& partName)
+                                     const StaffType* newStaffType)
 {
     if (!score || !part) {
         return;
     }
 
-    // Change the part's instrument and name
-    String newPartName = partName.isEmpty() ? newInstrument.trackName() : partName;
-    score->undo(new ChangePart(part, new Instrument(newInstrument), newPartName));
+    score->undo(new ChangePart(part, new Instrument(newInstrument)));
 
     // Update clefs and staff type for all staves in the part
     for (staff_idx_t staffIdx = 0; staffIdx < part->nstaves(); ++staffIdx) {
@@ -390,7 +427,9 @@ void EditPart::setPartSharpFlat(Score* score, Part* part, PreferSharpFlat sharpF
     Interval oldTransposition = part->staff(0)->transpose(Fraction(0, 1));
 
     part->undoChangeProperty(Pid::PREFER_SHARP_FLAT, int(sharpFlat));
-    Transpose::transpositionChanged(score, part, oldTransposition);
+
+    Transaction& tx = score->transactionManager()->currentOrDummyTransaction();
+    Transpose::transpositionChanged(tx, score, part, oldTransposition);
 }
 
 void EditPart::setInstrumentName(Score* score, Part* part, const Fraction& tick, const String& name)
@@ -399,7 +438,7 @@ void EditPart::setInstrumentName(Score* score, Part* part, const Fraction& tick,
         return;
     }
 
-    score->undo(new ChangeInstrumentLong(tick, part, { StaffName(name, 0) }));
+    score->undo(new ChangeInstrumentLong(tick, part, name));
 }
 
 void EditPart::setInstrumentAbbreviature(Score* score, Part* part, const Fraction& tick, const String& abbreviature)
@@ -408,7 +447,17 @@ void EditPart::setInstrumentAbbreviature(Score* score, Part* part, const Fractio
         return;
     }
 
-    score->undo(new ChangeInstrumentShort(tick, part, { StaffName(abbreviature, 0) }));
+    score->undo(new ChangeInstrumentShort(tick, part, abbreviature));
+}
+
+void EditPart::setInstrumentGroupNameOptions(Score* score, Part* part, const Fraction& tick, bool useCustom, const String& longName,
+                                             const String& shortName)
+{
+    if (!score || !part) {
+        return;
+    }
+
+    score->undo(new ChangeInstrumentGroupOptions(tick, part, useCustom, longName, shortName));
 }
 
 void EditPart::setStaffType(Score* score, Staff* staff, StaffTypes typeId)
@@ -720,12 +769,11 @@ void EditPart::insertPart(Score* score, const InstrumentTemplate* templ, size_t 
     for (staff_idx_t i = 0; i < templ->staffCount; ++i) {
         Staff* staff = Factory::createStaff(part);
         StaffType* stt = staff->staffType(Fraction(0, 1));
-        staff->init(templ, stt, int(i));
         score->undoInsertStaff(staff, i);
+        staff->init(templ, stt, int(i));
     }
 
     score->undoInsertPart(part, index);
-    score->setUpTempoMapLater();
     score->masterScore()->rebuildMidiMapping();
 }
 

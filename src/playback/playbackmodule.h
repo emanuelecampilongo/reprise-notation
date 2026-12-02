@@ -29,8 +29,8 @@
 namespace mu::playback {
 class PlaybackConfiguration;
 class PlaybackController;
-class PlaybackUiActions;
 class SoundProfilesRepository;
+class PlaybackCommandsController;
 class PlaybackModule : public muse::modularity::IModuleSetup
 {
 public:
@@ -40,10 +40,26 @@ public:
     void resolveImports() override;
     void onInit(const muse::IApplication::RunMode& mode) override;
 
+    muse::modularity::IContextSetup* newContext(const muse::modularity::ContextPtr& ctx) const override;
+
 private:
     std::shared_ptr<PlaybackConfiguration> m_configuration;
+};
+
+class PlaybackContext : public muse::modularity::IContextSetup
+{
+public:
+    PlaybackContext(const muse::modularity::ContextPtr& ctx)
+        : muse::modularity::IContextSetup(ctx) {}
+
+    void registerExports() override;
+    void resolveImports() override;
+    void onInit(const muse::IApplication::RunMode& mode) override;
+    void onDeinit() override;
+
+private:
+    std::shared_ptr<PlaybackCommandsController> m_commandsController;
     std::shared_ptr<PlaybackController> m_playbackController;
-    std::shared_ptr<PlaybackUiActions> m_playbackUiActions;
     std::shared_ptr<SoundProfilesRepository> m_soundProfileRepo;
 };
 }

@@ -6,11 +6,12 @@ param(
     [string]$PackageName,
     [string]$Publisher,
     [string]$PublisherDisplayName,
-    [ValidatePattern('^\d+\.\d+\.\d+\.0$')][string]$PackageVersion,
+    [Parameter(Mandatory)][string]$BuiltVersionFile,
     [Parameter(Mandatory)][string]$MakeAppxPath,
     [ValidatePattern('^[a-f0-9]{40}$')][string]$SourceRevision,
     [string]$QtNoticesDirectory,
-    [string]$CertificateThumbprint
+    [string]$CertificateThumbprint,
+    [Parameter(Mandatory)][string]$WorkDirectory
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,7 +19,12 @@ $ErrorActionPreference = 'Stop'
 $identity = $manifest.Package.Identity
 if ($PackageName) { $identity.SetAttribute('Name', $PackageName) }
 if ($Publisher) { $identity.SetAttribute('Publisher', $Publisher) }
-if ($PackageVersion) { $identity.SetAttribute('Version', $PackageVersion) }
+$appVersion = (Get-Content -LiteralPath $BuiltVersionFile -Raw).Trim()
+if ($appVersion -notmatch '^[1-9]\d*\.(0|[1-9]\d*)\.(0|[1-9]\d*)$' -or
+    @($appVersion.Split('.') | Where-Object { [double]$_ -gt 65535 }).Count -gt 0) {
+    throw "Invalid Microsoft Store application version: $appVersion."
+}
+$identity.SetAttribute('Version', "$appVersion.0")
 if ($PublisherDisplayName) { $manifest.Package.Properties.PublisherDisplayName = $PublisherDisplayName }
 
 $repository = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\..')).Path
@@ -55,7 +61,7 @@ if ($CertificateThumbprint) {
     $signTool = (Resolve-Path -LiteralPath (Join-Path (Split-Path $makeAppx) 'signtool.exe')).Path
 }
 
-$temp = (Resolve-Path -LiteralPath ([IO.Path]::GetTempPath())).Path
+$temp = (Resolve-Path -LiteralPath $WorkDirectory).Path
 $stage = Join-Path $temp "RepriseMsix-$([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $stage | Out-Null
 try {
@@ -66,7 +72,7 @@ try {
     Get-ChildItem -LiteralPath (Join-Path $install 'bin') -Directory |
         Copy-Item -Destination (Join-Path $stage 'bin') -Recurse
 
-    foreach ($directory in @('extensions', 'fonts', 'locale', 'plugins', 'sound', 'styles', 'tables', 'templates',
+    foreach ($directory in @('extensions', 'fonts', 'licenses', 'locale', 'plugins', 'sound', 'styles', 'tables', 'templates',
                              'wallpapers', 'workspaces')) {
         $source = Join-Path $install $directory
         if (Test-Path -LiteralPath $source -PathType Container) {

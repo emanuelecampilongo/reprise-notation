@@ -31,6 +31,9 @@ public:
     NotationConfigurationStub() = default;
 
     QColor notationColor() const override;
+    void setNotationColor(const QColor& color) override;
+    muse::async::Notification notationColorChanged() const override;
+    void resetNotationColor() override;
 
     QColor backgroundColor() const override;
     void setBackgroundColor(const QColor& color)  override;
@@ -106,6 +109,10 @@ public:
 
     QList<int> possibleZoomPercentageList() const override;
 
+    AutomationLane currentAutomationLane() const override;
+    void setCurrentAutomationLane(AutomationLane lane) override;
+    muse::async::Notification currentAutomationLaneChanged() const override;
+
     qreal scalingFromZoomPercentage(int zoomPercentage) const override;
     int zoomPercentageFromScaling(qreal scaling) const override;
 
@@ -135,6 +142,10 @@ public:
     bool addAccidentalDotsArticulationsToNextNoteEntered() const override;
     void setAddAccidentalDotsArticulationsToNextNoteEntered(bool value) override;
     muse::async::Notification addAccidentalDotsArticulationsToNextNoteEnteredChanged() const override;
+
+    engraving::TupletSelectedDuration tupletCommandsSelectedDurationAs() const override;
+    void setTupletCommandsSelectedDurationAs(engraving::TupletSelectedDuration selectedDurationAs) override;
+    muse::async::Notification tupletCommandsSelectedDurationAsChanged() const override;
 
     muse::io::path_t userMusicFontsPath() const override;
     void setUserMusicFontsPath(const muse::io::path_t& path) override;
@@ -179,8 +190,8 @@ public:
     bool isCountInEnabled() const override;
     void setIsCountInEnabled(bool enabled)  override;
 
-    double guiScaling() const override;
-    double notationScaling() const override;
+    double guiScaling(const muse::modularity::ContextPtr& ctx) const override;
+    double notationScaling(const muse::modularity::ContextPtr& ctx) const override;
 
     muse::ValCh<muse::Orientation> canvasOrientation() const override;
     void setCanvasOrientation(muse::Orientation orientation)  override;

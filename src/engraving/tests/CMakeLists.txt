@@ -38,6 +38,7 @@ set(MODULE_TEST_SRC
     ${CMAKE_CURRENT_LIST_DIR}/breath_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/bsptree_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/capo_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/chordline_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/chordsymbol_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/clef_courtesy_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/clef_tests.cpp
@@ -59,6 +60,8 @@ set(MODULE_TEST_SRC
     ${CMAKE_CURRENT_LIST_DIR}/hideemptystaves_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/implodeexplode_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/instrumentchange_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/jianpudurationline_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/jianpuoctavedot_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/join_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/keysig_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/layoutelements_tests.cpp
@@ -68,6 +71,7 @@ set(MODULE_TEST_SRC
     ${CMAKE_CURRENT_LIST_DIR}/midi/midirenderer_bend_tests.cpp
     #${CMAKE_CURRENT_LIST_DIR}/midimapping_tests.cpp doesn't compile and needs actualization
     ${CMAKE_CURRENT_LIST_DIR}/note_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/parent_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/parts_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/partialtie_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/pitchwheelrender_tests.cpp
@@ -77,18 +81,23 @@ set(MODULE_TEST_SRC
     ${CMAKE_CURRENT_LIST_DIR}/rhythmicgrouping_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/selectionfilter_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/selectionrange_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/slur_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/spanners_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/split_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/splitstaff_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/staffmove_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/stavecentering_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/stavesharing_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/styledproperties_rw_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/system_locks_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/system_dividers_tests.cpp
-    ${CMAKE_CURRENT_LIST_DIR}/tempomap_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/tempotimeline_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/textbase_tests.cpp
     #${CMAKE_CURRENT_LIST_DIR}/textedit_tests.cpp doesn't compile and needs actualization
     ${CMAKE_CURRENT_LIST_DIR}/timesig_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/tools_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/transpose_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/tab_transpose_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/tuplet_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/unrollrepeats_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/changevisibility_tests.cpp
@@ -99,9 +108,16 @@ set(MODULE_TEST_SRC
     ${CMAKE_CURRENT_LIST_DIR}/engraving_xml_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/parentheses_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/lyrics_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/automation/utils/automationtestutils.h
+    ${CMAKE_CURRENT_LIST_DIR}/page_locks_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/savehiddenparts_tests.cpp
     ${CMAKE_CURRENT_LIST_DIR}/automation/automation_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/automation/automationrw_tests.cpp
+    ${CMAKE_CURRENT_LIST_DIR}/automation/scoreautomationcontroller_tests.cpp
 
     ${CMAKE_CURRENT_LIST_DIR}/mocks/engravingconfigurationmock.h
+
+    ${CMAKE_CURRENT_LIST_DIR}/lv_tests.cpp
 )
 
 if (MUE_BUILD_ENGRAVING_DEVTOOLS)

@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-CLA-applies
  *
- * MuseScore
+ * MuseScore Studio
  * Music Composition & Notation
  *
  * Copyright (C) 2023 MuseScore Limited and others
@@ -65,7 +65,7 @@ void AccidentalsLayout::AccidentalsLayoutContext::initConstants()
     m_naturalKerningOfFourth = -0.05 * m_spatium;
 
     const MStyle& style = allAccidentals.front()->style();
-    m_accidentalAccidentalDistance = style.styleMM(Sid::accidentalDistance);
+    m_accidentalAccidentalDistance = style.styleAbsolute(Sid::accidentalDistance);
     m_orderFollowNoteDisplacement = style.styleB(Sid::accidentalOrderFollowsNoteDisplacement);
     m_alignOctavesAcrossSubChords = style.styleB(Sid::alignAccidentalOctavesAcrossSubChords);
     m_keepSecondsTogether = style.styleB(Sid::keepAccidentalSecondsTogether);
@@ -804,7 +804,7 @@ double AccidentalsLayout::computePadding(Accidental* acc, const EngravingItem* c
         return ctx.reducedFlatToNotePadding();
     }
 
-    const PaddingTable& paddingTable = acc->score()->paddingTable();
+    const PaddingTable& paddingTable = acc->score()->paddingTables().horizontalPaddingTable();
 
     return paddingTable.at(ElementType::ACCIDENTAL).at(chordElement->type()) * 0.5 * (acc->mag() + chordElement->mag());
 }

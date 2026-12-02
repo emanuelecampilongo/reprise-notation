@@ -27,11 +27,12 @@
 #include "async/asyncable.h"
 
 #include "modularity/ioc.h"
-#include "iinteractive.h"
+#include "interactive/iinteractive.h"
 #include "ipaletteconfiguration.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 
 #include "ipaletteprovider.h"
+#include "ipalettevisibilityfilter.h"
 #include "palettemodel.h"
 
 namespace mu::palette {
@@ -142,7 +143,7 @@ class UserPaletteController : public AbstractPaletteController, public muse::asy
     Q_OBJECT
 
     muse::GlobalInject<IPaletteConfiguration> configuration;
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
     muse::ContextInject<muse::IInteractive> interactive = { this };
 
     QAbstractItemModel* _model;
@@ -215,15 +216,13 @@ class PaletteProvider : public QObject, public IPaletteProvider, public muse::as
     Q_PROPERTY(mu::palette::FilterPaletteTreeModel * customElementsPaletteModel READ customElementsPaletteModel CONSTANT)
     Q_PROPERTY(mu::palette::AbstractPaletteController * customElementsPaletteController READ customElementsPaletteController CONSTANT)
 
-    Q_PROPERTY(QAbstractItemModel * catalogPaletteModel READ catalogPaletteModel CONSTANT)
-    Q_PROPERTY(mu::palette::AbstractPaletteController * catalogPaletteController READ catalogPaletteController CONSTANT)
-
     Q_PROPERTY(bool isSinglePalette READ isSinglePalette NOTIFY isSinglePaletteChanged)
     Q_PROPERTY(bool isSingleClickToOpenPalette READ isSingleClickToOpenPalette NOTIFY isSingleClickToOpenPaletteChanged)
     Q_PROPERTY(bool isPaletteDragEnabled READ isPaletteDragEnabled NOTIFY isPaletteDragEnabledChanged)
 
     muse::GlobalInject<IPaletteConfiguration> configuration;
     muse::ContextInject<muse::IInteractive> interactive = { this };
+    muse::ContextInject<IPaletteVisibilityFilter> visibilityFilter = { this };
 public:
 
     PaletteProvider(const muse::modularity::ContextPtr& ctx, QObject* parent = nullptr)
@@ -244,10 +243,6 @@ public:
 
     Q_INVOKABLE QModelIndex poolPaletteIndex(const QModelIndex& index, mu::palette::FilterPaletteTreeModel* poolPalette) const;
     Q_INVOKABLE QModelIndex customElementsPaletteIndex(const QModelIndex& index);
-
-    QAbstractItemModel* catalogPaletteModel() const;
-    AbstractPaletteController* catalogPaletteController();
-    Q_INVOKABLE QModelIndex catalogPaletteIndex(const QString& catalogId) const;
 
     Q_INVOKABLE mu::palette::FilterPaletteTreeModel* poolPaletteModel(const QModelIndex& index) const;
     Q_INVOKABLE mu::palette::AbstractPaletteController* poolPaletteController(mu::palette::FilterPaletteTreeModel*,
@@ -330,7 +325,6 @@ private:
     UserPaletteController* m_mainPaletteController = nullptr;
     // PaletteController* m_masterPaletteController = nullptr;
     UserPaletteController* m_customElementsPaletteController = nullptr;
-    UserPaletteController* m_catalogPaletteController = nullptr;
 
     muse::async::Channel<engraving::ElementPtr> m_addCustomItemRequested;
 };

@@ -34,6 +34,9 @@
 
 #include "engraving/types/types.h"
 
+#include "inotation.h"
+#include "inotationelements.h" // IWYU pragma: keep
+
 #include "log.h"
 
 using namespace mu::project;
@@ -79,19 +82,14 @@ static void writeMeasureEvents(XmlStreamWriter& writer, Measure* m, int offset, 
          s = s->next(mu::engraving::SegmentType::ChordRest)) {
         int tick = s->tick().ticks() + offset;
         int id = segments[(void*)s];
-        int time = lrint(m->score()->repeatList().utick2utime(tick) * 1000);
+        int time = lrint(m->score()->utick2utime(tick) * 1000);
 
         writeEventPosition(writer, std::to_string(id), time);
     }
 }
 
-PositionsWriter::PositionsWriter(const muse::modularity::ContextPtr& ctx)
-    : muse::Contextable(ctx)
-{
-}
-
-PositionsWriter::PositionsWriter(PositionsWriter::ElementType elementType, const muse::modularity::ContextPtr& ctx)
-    : muse::Contextable(ctx), m_elementType(elementType)
+PositionsWriter::PositionsWriter(PositionsWriter::ElementType elementType)
+    : m_elementType(elementType)
 {
 }
 
@@ -118,11 +116,7 @@ Ret PositionsWriter::write(INotationPtr notation, io::IODevice& destinationDevic
         return make_ret(Ret::Code::UnknownError);
     }
 
-    Buffer buf;
-    if (!buf.open(IODevice::WriteOnly)) {
-        return make_ret(Ret::Code::InternalError);
-    }
-
+    auto buf = Buffer::opened(IODevice::WriteOnly);
     XmlStreamWriter writer(&buf);
 
     writer.startDocument();
@@ -244,9 +238,7 @@ void PositionsWriter::writeEventsPositions(XmlStreamWriter& writer, const mu::en
 
     writer.startElement(EVENTS_TAG);
 
-    score->masterScore()->setExpandRepeats(true);
-
-    for (const mu::engraving::RepeatSegment* repeatSegment : score->repeatList()) {
+    for (const mu::engraving::RepeatSegment* repeatSegment : score->expandedRepeatList()) {
         int startTick = repeatSegment->tick;
         int endTick = repeatSegment->endTick();
         int tickOffset = repeatSegment->utick - repeatSegment->tick;
@@ -256,7 +248,7 @@ void PositionsWriter::writeEventsPositions(XmlStreamWriter& writer, const mu::en
             } else {
                 int tick = measure->tick().ticks() + tickOffset;
                 int id = elementIds[(void*)measure];
-                int time = std::lrint(measure->score()->repeatList().utick2utime(tick) * 1000);
+                int time = std::lrint(measure->score()->utick2utime(tick) * 1000);
 
                 writeEventPosition(writer, std::to_string(id), time);
             }

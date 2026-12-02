@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-CLA-applies
  *
- * MuseScore
+ * MuseScore Studio
  * Music Composition & Notation
  *
  * Copyright (C) 2024 MuseScore Limited and others
@@ -44,12 +44,19 @@ public:
 
     virtual QUrl checkForMuseSoundsUpdateUrl() const = 0;
     virtual QUrl checkForMuseSamplerUpdateUrl() const = 0;
+    virtual QUrl museSoundsTroubleshootUrl() const = 0;
 
     virtual QString getMuseSamplerVersionQuery() const = 0;
 
     virtual std::string lastShownMuseSoundsReleaseVersion() const = 0;
     virtual void setLastShownMuseSoundsReleaseVersion(const std::string& version) = 0;
 
+    virtual bool showLoadingFailedWarning() const = 0;
+    virtual void setShowLoadingFailedWarning(bool show) = 0;
+
     virtual bool museSoundsCheckForUpdateTestMode() const = 0;
+
+    virtual bool getSoundsTestMode() const = 0;
+    virtual void setSoundsTestMode(bool enabled) = 0;
 };
 }

@@ -21,25 +21,29 @@
  */
 #pragma once
 
+#include "ui/view/widgetdialog.h"
+
 #include "ui_stafftextpropertiesdialog.h"
 
 #include "modularity/ioc.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 
 namespace mu::engraving {
 class StaffTextBase;
 }
 
 namespace mu::notation {
-class StaffTextPropertiesDialog : public QDialog, public Ui::StaffTextPropertiesDialog, public muse::Contextable
+class StaffTextPropertiesDialog : public muse::ui::WidgetDialog, private Ui::StaffTextPropertiesDialog
 {
     Q_OBJECT
 
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
 
 public:
     StaffTextPropertiesDialog(QWidget* parent = nullptr);
     ~StaffTextPropertiesDialog() override;
+
+    void componentComplete() override;
 
 private slots:
     void saveValues();

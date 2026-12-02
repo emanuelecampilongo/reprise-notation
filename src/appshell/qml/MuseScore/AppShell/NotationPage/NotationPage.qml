@@ -32,7 +32,7 @@ import MuseScore.AppShell
 
 import MuseScore.NotationScene
 import MuseScore.Palette
-import MuseScore.Inspector
+import MuseScore.PropertiesPanel
 import MuseScore.InstrumentsScene
 import MuseScore.Playback
 
@@ -112,28 +112,6 @@ DockPage {
     ]
 
     property var notationView: null
-    property var repriseScoreView: null
-
-    // One model per notation page. Controllers and docked toolbar both use it.
-    RepriseToolModel {
-        id: repriseSharedToolModel
-    }
-
-    // Make the optional collection palette accessible from the native View menu.
-    Connections {
-        target: root.pageModel
-        function onRepriseCollectionsRequested() {
-            const view = root.repriseScoreView
-            if (!view) {
-                return
-            }
-            if (view.showRepriseCollections) {
-                view.closeRepriseCollections()
-            } else {
-                view.showRepriseCollections = true
-            }
-        }
-    }
 
     mainToolBars: [
         DockToolBar {
@@ -150,9 +128,13 @@ DockPage {
             alignment: DockToolBarAlignment.Center
             contentBottomPadding: 2
 
+            compactPriorityOrder: 1
+
             navigationSection: root.topToolbarKeyNavSec
 
             NotationToolBar {
+                isCompactMode: notationToolBar.isCompact
+
                 navigationPanel.section: notationToolBar.navigationSection
                 navigationPanel.order: 2
             }
@@ -198,6 +180,9 @@ DockPage {
             contentBottomPadding: floating ? 8 : 2
             contentTopPadding: floating ? 8 : 0
 
+            //! NOTE: Opened by page model when there are extensions with toolbar actions
+            visible: false
+
             dropDestinations: [
                 { "dock": notationToolBar, "dropLocation": Location.Right },
                 { "dock": playbackToolBar, "dropLocation": Location.Right }
@@ -238,50 +223,6 @@ DockPage {
 
     toolBars: [
         DockToolBar {
-            id: repriseDockToolBar
-
-            objectName: "repriseHeaderToolBarFluidV5"
-            title: qsTrc("appshell", "Reprise tools")
-            location: Location.Top
-            orientation: Qt.Horizontal
-            floatable: false
-            closable: false
-            resizable: true
-            fillAvailableWidth: true
-            separatorsVisible: false
-            thickness: 64
-            gripButtonPadding: 0
-            visible: repriseSharedToolModel.enabled
-            navigationSection: root.topToolbarKeyNavSec
-
-            RepriseToolBar {
-                toolModel: repriseSharedToolModel
-                navigationSection: repriseDockToolBar.navigationSection
-
-                noteInputActive: root.repriseScoreView ? root.repriseScoreView.paintView.noteInputActive : false
-                onToolRequested: tool => root.repriseScoreView?.paintView.selectRepriseTool(tool)
-                speedyEntryActive: root.repriseScoreView?.paintView.speedyEntryActive ?? false
-                onSpeedyEntryRequested: {
-                    root.repriseScoreView?.focusRepriseScore()
-                    root.repriseScoreView?.paintView.toggleSpeedyEntry()
-                }
-                onNoteInputRequested: {
-                    if (root.repriseScoreView) {
-                        root.repriseScoreView.focusRepriseScore()
-                        root.pageModel.toggleRepriseSimpleEntry()
-                    }
-                }
-                showOnlyActiveVoice: root.repriseScoreView?.paintView.showOnlyActiveVoice ?? false
-                onShowOnlyActiveVoiceRequested: enabled => {
-                    if (root.repriseScoreView) {
-                        root.repriseScoreView.paintView.showOnlyActiveVoice = enabled
-                    }
-                }
-                onScoreFocusRequested: root.repriseScoreView?.focusRepriseScore()
-            }
-        },
-
-        DockToolBar {
             id: noteInputBar
 
             objectName: root.pageModel.noteInputBarName()
@@ -309,23 +250,111 @@ DockPage {
                 navigationPanel.section: noteInputBar.navigationSection
                 navigationPanel.order: 1
             }
-        }
+        },
 
+        DockToolBar {
+            id: contributedTools
+
+            objectName: "contributedToolsPrimaryToolBar"
+            title: root.pageModel.contributedToolPanelTitle
+            location: Location.Top
+            orientation: Qt.Horizontal
+            floatable: false
+            closable: false
+            resizable: false
+            separatorsVisible: false
+            thickness: 64
+            navigationSection: root.noteInputKeyNavSec
+
+            readonly property bool contributionVisible: root.pageModel.contributedToolPanelVisible
+            visible: contributionVisible
+
+            onContributionVisibleChanged: {
+                if (inited) {
+                    if (contributionVisible) {
+                        open()
+                    } else {
+                        close()
+                    }
+                }
+            }
+
+            Loader {
+                Component.onCompleted: {
+                    if (root.pageModel.contributedToolPanelSource.toString().length > 0) {
+                        setSource(root.pageModel.contributedToolPanelSource, {
+                            navigationSection: contributedTools.navigationSection,
+                            navigationOrderStart: contributedTools.contentNavigationPanelOrderStart
+                        })
+                    }
+                }
+            }
+        }
     ]
 
     panels: [
+        DockPanel {
+            id: contributedSidePanel
+            objectName: "contributedSidePanel"
+            title: root.pageModel.contributedSidePanelTitle
+            visible: false
+            width: root.verticalPanelDefaultWidth
+            minimumWidth: 150
+            maximumWidth: root.panelMaxDimension
+            minimumHeight: root.panelMinDimension
+            maximumHeight: root.panelMaxDimension
+            groupName: root.verticalPanelsGroup
+            dropDestinations: root.verticalPanelDropDestinations
+            navigationSection: root.navigationPanelSec(location)
+            readonly property bool requested: root.pageModel.contributedSidePanelVisible
+
+            function synchronize() {
+                if (inited && requested !== isOpen()) {
+                    if (requested) {
+                        root.pageModel.openContributedSidePanel(objectName);
+                    } else {
+                        close();
+                    }
+                }
+            }
+
+            onRequestedChanged: Qt.callLater(synchronize)
+            onInitedChanged: Qt.callLater(synchronize)
+            onVisibleChanged: {
+                if (!visible && inited && requested) {
+                    Qt.callLater(function() {
+                        if (inited && requested && !isOpen()) {
+                            root.pageModel.contributedSidePanelClosed();
+                        }
+                    });
+                }
+            }
+
+            Loader {
+                anchors.fill: parent
+                Component.onCompleted: {
+                    const source = root.pageModel.contributedSidePanelSource;
+                    if (source.toString().length > 0) {
+                        setSource(source, {
+                            navigationSection: contributedSidePanel.navigationSection,
+                            navigationOrderStart: contributedSidePanel.contentNavigationPanelOrderStart
+                        });
+                    }
+                }
+            }
+        },
+
         DockPanel {
             id: palettesPanel
 
             objectName: root.pageModel.palettesPanelName()
             title: qsTrc("appshell", "Palettes")
-            visible: false
 
             navigationSection: root.navigationPanelSec(palettesPanel.location)
 
             width: root.verticalPanelDefaultWidth
             minimumWidth: root.verticalPanelDefaultWidth
-            maximumWidth: root.panelMaxDimension
+            maximumWidth: root.verticalPanelDefaultWidth
 
             minimumHeight: root.panelMinDimension
             maximumHeight: root.panelMaxDimension
@@ -349,7 +378,6 @@ DockPage {
 
             objectName: root.pageModel.layoutPanelName()
             title: qsTrc("appshell", "Layout")
-            visible: false
 
             navigationSection: root.navigationPanelSec(layoutPanel.location)
 
@@ -375,13 +403,12 @@ DockPage {
         },
 
         DockPanel {
-            id: inspectorPanel
+            id: propertiesPanel
 
-            objectName: root.pageModel.inspectorPanelName()
+            objectName: root.pageModel.propertiesPanelName()
             title: qsTrc("appshell", "Properties")
-            visible: false
 
-            navigationSection: root.navigationPanelSec(inspectorPanel.location)
+            navigationSection: root.navigationPanelSec(propertiesPanel.location)
 
             width: root.verticalPanelDefaultWidth
             minimumWidth: root.verticalPanelDefaultWidth
@@ -394,9 +421,9 @@ DockPage {
 
             dropDestinations: root.verticalPanelDropDestinations
 
-            InspectorForm {
-                navigationSection: inspectorPanel.navigationSection
-                navigationOrderStart: inspectorPanel.contentNavigationPanelOrderStart
+            PropertiesPanel {
+                navigationSection: propertiesPanel.navigationSection
+                navigationOrderStart: propertiesPanel.contentNavigationPanelOrderStart
                 notationView: root.notationView
             }
         },
@@ -580,32 +607,6 @@ DockPage {
         },
 
         DockPanel {
-            id: drumsetPanel
-
-            objectName: root.pageModel.drumsetPanelName()
-            title: qsTrc("appshell", "Drumset tools")
-
-            height: 64
-            minimumHeight: 64
-            maximumHeight: 64
-
-            //! NOTE: hidden by default
-            visible: false
-
-            floatable: false
-            closable: false
-
-            location: Location.Bottom
-
-            navigationSection: root.navigationPanelSec(drumsetPanel.location)
-
-            DrumsetPanel {
-                navigationSection: drumsetPanel.navigationSection
-                contentNavigationPanelOrderStart: drumsetPanel.contentNavigationPanelOrderStart
-            }
-        },
-
-        DockPanel {
             id: percussionPanel
 
             objectName: root.pageModel.percussionPanelName()
@@ -657,68 +658,21 @@ DockPage {
         }
     ]
 
-    RepriseArticulationDialog {
-        id: repriseArticulationDialog
-    }
-
-    RepriseTimeSignatureDialog {
-        id: repriseTimeSignatureDialog
-    }
-
-    RepriseClefDialog {
-        id: repriseClefDialog
-    }
-
-    RepriseKeySignatureDialog {
-        id: repriseKeySignatureDialog
-    }
-
-    RepriseExpressionDialog {
-        id: repriseExpressionDialog
-    }
-
-    RepriseExpressionDialog {
-        id: repriseRepeatDialog
-        repeatMode: true
-        onMeasurePropertiesRequested: root.pageModel.openRepriseMeasureProperties()
-    }
-
     central: NotationView {
-        id: scoreViewItem
+        id: notationView
         name: "MainNotationView"
-        repriseToolModel: repriseSharedToolModel
-
-        onRepriseCatalogRequested: root.pageModel.toggleRepriseCatalog()
-        onRepriseMeasureRequested: root.pageModel.openRepriseMeasureProperties()
-        onRepriseStaffRequested: root.pageModel.openRepriseStaff()
-        onRepriseArticulationRequested: repriseArticulationDialog.showForCurrentSelection()
-        onRepriseTimeSignatureRequested: repriseTimeSignatureDialog.showForCurrentSelection()
-        onRepriseClefRequested: repriseClefDialog.showForCurrentSelection()
-        onRepriseKeySignatureRequested: repriseKeySignatureDialog.showForCurrentSelection()
-        onRepriseExpressionRequested: repriseExpressionDialog.showForCurrentSelection()
-        onRepriseRepeatRequested: repeatEnd => repriseRepeatDialog.showForCurrentSelection(repeatEnd)
-
-        repriseCollectionsComponent: Component {
-            RepriseCollectionsPanel {
-                navigationSection: scoreViewItem.navigationSection
-                navigationOrderStart: 90
-                onCloseRequested: scoreViewItem.closeRepriseCollections()
-            }
-        }
 
         isNavigatorVisible: root.pageModel.isNavigatorVisible
         isBraillePanelVisible: root.pageModel.isBraillePanelVisible
         isMainView: true
 
         Component.onCompleted: {
-            root.repriseScoreView = scoreViewItem
-            root.notationView = scoreViewItem.paintView
+            root.notationView = notationView.paintView
 
-            root.setDefaultNavigationControl(scoreViewItem.defaultNavigationControl)
+            root.setDefaultNavigationControl(notationView.defaultNavigationControl)
         }
 
         Component.onDestruction: {
-            root.repriseScoreView = null
             root.setDefaultNavigationControl(null)
         }
     }

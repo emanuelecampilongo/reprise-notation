@@ -822,7 +822,7 @@ bool Braille::write(QIODevice& device)
         // we write the measure number
         if (currentLineLength == 0) {
             TextToUEBBraille textToBraille;
-            QString measureNumber = textToBraille.braille(QString::number(m->no() + 1)).remove(0, 1) + " ";
+            QString measureNumber = textToBraille.braille(QString::number(m->measureNumber() + 1)).remove(0, 1) + " ";
             int measureNumberLen = measureNumber.size();
             line[0] += measureNumber;
             for (size_t i = 1; i < nrStaves; i++) {
@@ -836,7 +836,7 @@ bool Braille::write(QIODevice& device)
         }
 
         for (size_t i = 0; i < nrStaves; ++i) {
-            BRAILLE_TRACE() << "Measure " << mb->no() + 1 << " Staff " << i;
+            BRAILLE_TRACE() << "Measure " << m->measureNumber() + 1 << " Staff " << i;
 
             measureBraille[i] = brailleMeasure(m, static_cast<int>(i)).toUtf8();
 
@@ -1375,10 +1375,10 @@ void Braille::brailleMeasureItems(BrailleEngravingItemList* beiz, Measure* measu
             m_score->select(measure, SelectType::RANGE, staffCount);
             m_score->update();
             m_score->startCmd();
-            m_score->cmdExchangeVoice(0, static_cast<int>(i));
+            ExchangeVoices::exchangeVoicesInSelection(m_score, 0, static_cast<int>(i));
             m_score->endCmd();
             m_score->startCmd();
-            m_score->cmdExchangeVoice(0, static_cast<int>(i));
+            ExchangeVoices::exchangeVoicesInSelection(m_score, 0, static_cast<int>(i));
             m_score->endCmd();
 */
             resetOctave(staffCount);
@@ -2154,7 +2154,7 @@ QString Braille::brailleGraceNoteMarking(Chord* chord)
     // TODO: doubling the grace note sign where there are more than 4 grace notes.
     //       the book is not very clear how this doubling is done and how the user
     //       understands where do grace notes end.
-    if (!chord->isGrace() || !chord->explicitParent()->isChord()) {
+    if (!chord->isGrace() || !chord->ownershipParent()->isChord()) {
         return QString();
     }
 
@@ -2374,10 +2374,10 @@ QString Braille::brailleMeasure(Measure* measure, int staffCount)
             m_score->select(measure, SelectType::RANGE, staffCount);
             m_score->update();
             m_score->startCmd();
-            m_score->cmdExchangeVoice(0, static_cast<int>(i));
+            ExchangeVoices::exchangeVoicesInSelection(m_score, 0, static_cast<int>(i));
             m_score->endCmd();
             m_score->startCmd();
-            m_score->cmdExchangeVoice(0, static_cast<int>(i));
+            ExchangeVoices::exchangeVoicesInSelection(m_score, 0, static_cast<int>(i));
             m_score->endCmd();
 */
 
@@ -2402,8 +2402,10 @@ QString Braille::brailleMeasure(Measure* measure, int staffCount)
             resetOctave(staffCount);
 
             // Undo filling the missing beats with rests, so we don't have an altered score.
+/* see FIXME above
             m_score->undoRedo(true, nullptr);
             m_score->undoRedo(true, nullptr);
+*/
             m_score->deselectAll();
         }
     }
@@ -2821,10 +2823,14 @@ QString Braille::brailleTremolo(Chord* chord)
     case TremoloType::R16: return BRAILLE_TREMOLO_16THS;
     case TremoloType::R32: return BRAILLE_TREMOLO_32NDS;
     case TremoloType::R64: return BRAILLE_TREMOLO_64THS;
+    case TremoloType::R128: return BRAILLE_TREMOLO_128THS;
+    case TremoloType::R256: return QString(); // unsupported in braille
     case TremoloType::C8:  return BRAILLE_TREMOLO_8THS_ALT;
     case TremoloType::C16: return BRAILLE_TREMOLO_16THS_ALT;
     case TremoloType::C32: return BRAILLE_TREMOLO_32NDS_ALT;
     case TremoloType::C64: return BRAILLE_TREMOLO_64THS_ALT;
+    case TremoloType::C128: return BRAILLE_TREMOLO_128THS_ALT;
+    case TremoloType::C256: return QString(); // unsupported in braille
     case TremoloType::BUZZ_ROLL: return QString();     //TODO
     case TremoloType::INVALID_TREMOLO: return QString();
     }

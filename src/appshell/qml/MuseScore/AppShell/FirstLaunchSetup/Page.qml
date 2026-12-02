@@ -39,6 +39,9 @@ Item {
 
     property real titleContentSpacing: 24
 
+    property string extraButtonTitle: ""
+    signal extraButtonClicked()
+
     anchors.fill: parent
 
     function readInfo() {

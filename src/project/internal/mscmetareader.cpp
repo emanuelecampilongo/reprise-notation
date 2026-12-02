@@ -19,14 +19,19 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "mscmetareader.h"
+
+#include <QPixmap>
 
 #include "global/io/buffer.h"
 #include "global/serialization/xmlstreamreader.h"
+#include "log.h"
 
 #include "engraving/infrastructure/mscreader.h"
 
-#include "log.h"
+#include "types/projectmeta.h"
+#include "types/projecttypes.h"
 
 using namespace muse;
 using namespace muse::io;
@@ -60,6 +65,28 @@ static std::string readTextAndChildrenText(XmlStreamReader& reader)
     }
 }
 
+muse::RetVal<QPixmap> MscMetaReader::readThumbnail(const muse::io::path_t& filePath) const
+{
+    MscReader msczReader;
+    Ret ret = prepareReader(filePath, msczReader);
+    if (!ret) {
+        return ret;
+    }
+
+    RetVal<QPixmap> thumbnail;
+    thumbnail.ret = make_ok();
+    const ByteArray thumbnailData = msczReader.readThumbnailFile();
+    if (thumbnailData.empty()) {
+        LOGD() << "Can't find thumbnail";
+    } else {
+        if (!thumbnail.val.loadFromData(thumbnailData.toQByteArrayNoCopy(), "PNG")) {
+            thumbnail.ret = make_ret(Ret::Code::BadData);
+        }
+    }
+
+    return thumbnail;
+}
+
 RetVal<ProjectMeta> MscMetaReader::readMeta(const muse::io::path_t& filePath) const
 {
     MscReader msczReader;
@@ -69,11 +96,7 @@ RetVal<ProjectMeta> MscMetaReader::readMeta(const muse::io::path_t& filePath) co
     }
 
     // Read score meta
-    io::Buffer scoreData(msczReader.readScoreFile());
-    if (!scoreData.open(io::IODevice::ReadOnly)) {
-        return RetVal<ProjectMeta>::make_ret(Ret::Code::InternalError);
-    }
-
+    auto scoreData = Buffer::opened(IODevice::ReadOnly, msczReader.readScoreFile());
     XmlStreamReader xmlReader(&scoreData);
 
     RetVal<ProjectMeta> meta;
@@ -85,7 +108,9 @@ RetVal<ProjectMeta> MscMetaReader::readMeta(const muse::io::path_t& filePath) co
     if (thumbnailData.empty()) {
         LOGD() << "Can't find thumbnail";
     } else {
-        meta.val.thumbnail.loadFromData(thumbnailData.toQByteArray(), "PNG");
+        if (!meta.val.thumbnail.loadFromData(thumbnailData.toQByteArrayNoCopy(), "PNG")) {
+            meta.ret = make_ret(Ret::Code::BadData);
+        }
     }
 
     meta.val.filePath = filePath;
@@ -104,10 +129,7 @@ muse::RetVal<CloudProjectInfo> MscMetaReader::readCloudProjectInfo(const muse::i
     }
 
     // Read score meta
-    io::Buffer scoreData(msczReader.readScoreFile());
-    if (!scoreData.open(io::IODevice::ReadOnly)) {
-        return RetVal<CloudProjectInfo>::make_ret(Ret::Code::InternalError);
-    }
+    auto scoreData = Buffer::opened(IODevice::ReadOnly, msczReader.readScoreFile());
     XmlStreamReader xmlReader(&scoreData);
 
     ProjectMeta meta;

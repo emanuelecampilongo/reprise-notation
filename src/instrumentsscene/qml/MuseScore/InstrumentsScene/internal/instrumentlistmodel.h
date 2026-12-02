@@ -33,7 +33,7 @@
 #include "uicomponents/qml/Muse/UiComponents/itemmultiselectionmodel.h"
 
 namespace mu::instrumentsscene {
-class InstrumentListModel : public QAbstractListModel, public muse::async::Asyncable, public muse::Contextable
+class InstrumentListModel : public QAbstractListModel, public muse::async::Asyncable
 {
     Q_OBJECT
 
@@ -48,7 +48,7 @@ class InstrumentListModel : public QAbstractListModel, public muse::async::Async
 
     QML_ELEMENT
 
-    muse::ContextInject<notation::IInstrumentsRepository> repository = { this };
+    muse::GlobalInject<notation::IInstrumentsRepository> repository;
 
 public:
     InstrumentListModel(QObject* parent = nullptr);
@@ -69,7 +69,6 @@ public:
 
     Q_INVOKABLE void load(bool canSelectMultipleInstruments, const QString& currentInstrumentId);
 
-    Q_INVOKABLE void saveCurrentGroup();
     Q_INVOKABLE void setSearchText(const QString& text);
 
     Q_INVOKABLE void selectInstrument(int instrumentIndex);
@@ -144,6 +143,5 @@ private:
     notation::InstrumentGroupList m_groups;
 
     bool m_instrumentsLoadingAllowed = false;
-    bool m_saveCurrentGroup = false;
 };
 }

@@ -34,6 +34,8 @@ qt_add_qml_module(appshell_qml
         FirstLaunchSetup/firstlaunchsetupmodel.h
         FirstLaunchSetup/themespagemodel.cpp
         FirstLaunchSetup/themespagemodel.h
+        FirstLaunchSetup/tutorialspagemodel.cpp
+        FirstLaunchSetup/tutorialspagemodel.h
         maintoolbarmodel.cpp
         maintoolbarmodel.h
         mainwindowtitleprovider.cpp
@@ -48,7 +50,8 @@ qt_add_qml_module(appshell_qml
         welcomedialogmodel.h
     QML_FILES
         AboutDialog.qml
-        RepriseFeedbackDialog.qml
+        AboutRepriseDialog.qml
+        RepriseIntroduction.qml
         AboutMusicXMLDialog.qml
         AppWindow.qml
         DevTools/CorruptScore/CorruptScoreDevTools.qml
@@ -62,17 +65,21 @@ qt_add_qml_module(appshell_qml
         DevTools/KeyNav/KeyNavSection.qml
         DevTools/KeyNav/KeyNavSubSection.qml
         DevTools/MPE/ArticulationsProfileEditorView.qml
+        DevTools/MuseSounds/MuseSoundsDevTools.qml
         DevTools/Settings/SettingsPage.qml
         FirstLaunchSetup/FirstLaunchSetupDialog.qml
         FirstLaunchSetup/Page.qml
         FirstLaunchSetup/PlaybackPage.qml
         FirstLaunchSetup/ThemesPage.qml
+        FirstLaunchSetup/TutorialsPage.qml
         HomePage/HomeMenu.qml
         HomePage/HomePage.qml
         HomePage/PluginsPage.qml
         MainToolBar.qml
         NotationPage/NotationPage.qml
         NotationPage/NotationStatusBar.qml
+        NotationReviewPage/NotationReviewPage.qml
+        NotationReviewPage/ReviewNotationView.qml
         platform/AppButtonBackground.qml
         platform/AppMenuBar.qml
         platform/PlatformMenuBar.qml
@@ -84,7 +91,6 @@ qt_add_qml_module(appshell_qml
         FirstLaunchSetup/resources/MuseSounds.png
         FirstLaunchSetup/resources/VideoTutorials.png
         resources/mu_logo.svg
-        resources/reprise_logo.svg
     IMPORTS
         TARGET muse_ui_qml
         TARGET muse_uicomponents_qml
@@ -92,11 +98,14 @@ qt_add_qml_module(appshell_qml
         TARGET muse_dockwindow_qml
         TARGET muse_diagnostics_qml
         TARGET muse_extensions_qml
+        TARGET muse_interactive_qml
+        TARGET muse_learn_qml
         TARGET muse_mpe_qml
         TARGET muse_shortcuts_qml
+        TARGET muse_toast_qml
         TARGET muse_tours_qml
         TARGET engraving_qml
-        TARGET inspector_qml
+        TARGET propertiespanel_qml
         TARGET instrumentsscene_qml
         TARGET musesounds_qml
         TARGET notationscene_qml
@@ -139,6 +148,8 @@ if (NOT OS_IS_MAC)
 endif(NOT OS_IS_MAC)
 
 fixup_qml_module_dependencies(appshell_qml)
+
+target_link_libraries(appshell_qml PRIVATE muse::uicomponents_qml)
 
 # Not adding this to the QML module because it isn't really part of the QML code
 qt_add_resources(appshell_qml appshell_qml_resources

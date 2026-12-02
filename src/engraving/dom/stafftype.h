@@ -26,16 +26,17 @@
 
 #include "draw/types/font.h"
 
-#include "engravingitem.h"
-
+#include "stafflabel.h"
+#include "../style/styledef.h"
 #include "../types/types.h"
 
 #include "modularity/ioc.h"
-#include "../iengravingconfiguration.h"
 
 namespace mu::engraving {
 class Chord;
 class ChordRest;
+class MStyle;
+class Score;
 class Staff;
 
 //---------------------------------------------------------
@@ -49,9 +50,9 @@ constexpr int NUM_OF_BASSSTRING_SLASHES = 5; // the max number of slashes suppor
                                              // foreseen for future customizability)
 
 // default values for 'grid'-like beaming to use with value symbols in stemless TAB
-constexpr double GRID_BEAM_DEF_WIDTH  = 0.25; // all values in sp
-constexpr double GRID_STEM_DEF_HEIGHT = 1.75;
-constexpr double GRID_STEM_DEF_WIDTH  = 0.125;
+constexpr Spatium GRID_BEAM_DEF_WIDTH  = 0.25_sp; // all values in sp
+constexpr Spatium GRID_STEM_DEF_HEIGHT = 1.75_sp;
+constexpr Spatium GRID_STEM_DEF_WIDTH  = 0.125_sp;
 
 struct TablatureFretFont {
     TablatureFretFont();
@@ -64,8 +65,6 @@ struct TablatureFretFont {
     std::array<String, NUM_OF_BASSSTRING_SLASHES> slashChar;  // the char used to draw one or more '/' symbols
     std::array<String, NUM_OF_DIGITFRETS> displayDigit;       // the string to draw for digit frets
     std::array<Char, NUM_OF_LETTERFRETS> displayLetter;       // the char to use for letter frets
-
-    bool read(XmlReader&, int mscVersion);
 };
 
 enum class TabVal : char {
@@ -99,38 +98,19 @@ enum class TablatureSymbolRepeat : char {
 };
 
 struct TablatureDurationFont {
+    TablatureDurationFont();
+
     String family;                   // the family of the physical font to use
     String displayName;              // the name to display to the user
-    double defSize = 0.0;            // the default size of the font
+    double defSize = 15.0;           // the default size of the font
     double defYOffset = 0.0;         // the default Y displacement
-    double gridBeamWidth  = GRID_BEAM_DEF_WIDTH;       // the width of the 'grid'-style beam (in sp)
-    double gridStemHeight = GRID_STEM_DEF_HEIGHT;      // the height of the 'grid'-style stem (in sp)
-    double gridStemWidth  = GRID_STEM_DEF_WIDTH;       // the width of the 'grid'-style stem (in sp)
+    Spatium gridBeamWidth  = GRID_BEAM_DEF_WIDTH;       // the width of the 'grid'-style beam (in sp)
+    Spatium gridStemHeight = GRID_STEM_DEF_HEIGHT;      // the height of the 'grid'-style stem (in sp)
+    Spatium gridStemWidth  = GRID_STEM_DEF_WIDTH;       // the width of the 'grid'-style stem (in sp)
     // the note value with no beaming in 'grid'-style beaming
     DurationType zeroBeamLevel = DurationType::V_QUARTER;
-    Char displayDot;                 // the char to use to draw a dot
+    Char displayDot = u'l';                           // the char to use to draw a dot
     Char displayValue[int(TabVal::NUM_OF)];           // the char to use to draw a duration value
-
-    bool read(XmlReader&, int mscVersion);
-};
-
-// ready-made staff types
-// keep in sync with the _presets initialization in StaffType::initStaffTypes() and _defaultPreset
-
-enum class StaffTypes : signed char {
-    STANDARD,
-    PERC_1LINE, PERC_2LINE, PERC_3LINE, PERC_5LINE,
-    TAB_6SIMPLE, TAB_6COMMON, TAB_6FULL,
-    TAB_4SIMPLE, TAB_4COMMON, TAB_4FULL,
-    TAB_5SIMPLE, TAB_5COMMON, TAB_5FULL,
-    TAB_UKULELE, TAB_BALALAJKA, TAB_DULCIMER,
-    TAB_ITALIAN, TAB_FRENCH,
-    TAB_7COMMON, TAB_8COMMON, TAB_9COMMON, TAB_10COMMON,
-    TAB_7SIMPLE, TAB_8SIMPLE, TAB_9SIMPLE, TAB_10SIMPLE,
-    STAFF_TYPES,
-    // some useful shorthands:
-    PERC_DEFAULT = StaffTypes::PERC_5LINE,
-    TAB_DEFAULT = StaffTypes::TAB_6COMMON,
 };
 
 enum class ShowTiedFret : unsigned char {
@@ -151,17 +131,17 @@ enum class ParenthesizeTiedFret : unsigned char {
 
 class StaffType
 {
-    static inline muse::GlobalInject<IEngravingConfiguration> configuration;
+    static muse::GlobalInject<class IEngravingConfiguration> configuration;
+
 public:
     StaffType();
 
-    StaffType(StaffGroup sg, const String& xml, const String& name, int lines, int stpOff, double lineDist, bool genClef, bool showBarLines,
-              bool stemless, bool genTimeSig, bool genKeySig, bool showLedgerLiness, bool invisible, const Color& color);
+    StaffType(StaffGroup sg, StaffTypes staffType, int lines, int stpOff, double lineDist, bool genClef, bool showBarLines, bool stemless,
+              bool genTimeSig, bool genKeySig, bool showLedgerLiness, bool invisible, const Color& color);
 
-    StaffType(StaffGroup sg, const String& xml, const String& name, int lines, int stpOff, double lineDist, bool genClef, bool showBarLines,
-              bool stemless, bool genTimesig, bool invisible, const Color& color, const String& durFontName, double durFontSize,
-              double durFontUserY, double genDur, bool fretFontUseTextStyle, const String& fretFontName, double fretFontSize,
-              double fretFontUserY, TablatureSymbolRepeat symRepeat, bool linesThrough, TablatureMinimStyle minimStyle, bool onLines,
+    StaffType(StaffGroup sg, StaffTypes staffType, int lines, int stpOff, double lineDist, bool genClef, bool showBarLines, bool stemless,
+              bool genTimesig, bool invisible, const Color& color, const String& durFontName, double genDur, bool fretFontUseTextStyle,
+              const String& fretFontName, TablatureSymbolRepeat symRepeat, bool linesThrough, TablatureMinimStyle minimStyle, bool onLines,
               bool showRests, bool stemsDown, bool stemThrough, bool upsideDown, bool showTabFingering, bool useNumbers, bool showBackTied);
 
     virtual ~StaffType() = default;
@@ -174,11 +154,17 @@ public:
     StaffGroup group() const { return m_group; }
     void setGroup(StaffGroup g) { m_group = g; }
     StaffTypes type() const;
-    const String& name() const { return m_name; }
-    const String& xmlName() const { return m_xmlName; }
-    void setName(const String& val) { m_name = val; }
-    void setXmlName(const String& val) { m_xmlName = val; }
+    void setType(StaffTypes type) { m_staffType = type; }
+    String staffTypeName() const;
+    String xmlName() const;
     String translatedGroupName() const;
+
+    const StaffLabel& staffLabel() const { return m_staffLabel; }
+    StaffLabel& staffLabel() { return m_staffLabel; }
+    const String& longName() const { return m_staffLabel.longName(); }
+    const String& shortName() const { return m_staffLabel.shortName(); }
+    void setLongName(const String& s) { m_staffLabel.setLongName(s); }
+    void setShortName(const String& s) { m_staffLabel.setShortName(s); }
 
     void setLines(int val) { m_lines = val; }
     int lines() const { return m_lines; }
@@ -220,6 +206,8 @@ public:
     bool showLedgerLines() const { return m_showLedgerLines; }
     void setNoteHeadScheme(NoteHeadScheme s) { m_noteHeadScheme = s; }
     NoteHeadScheme noteHeadScheme() const { return m_noteHeadScheme; }
+    void setInstrumentLabelVisibility(InstrumentLabelVisibility v) { m_instrumentLabelVisibility = v; }
+    InstrumentLabelVisibility instrumentLabelVisibility() const { return m_instrumentLabelVisibility; }
 
     String fretString(int fret, int string, bool deadNote) const;     // returns a string with the text for fret
     String durationString(DurationType type, int dots) const;
@@ -227,7 +215,7 @@ public:
     // functions to cope with historic TAB's peculiarities, like upside-down, bass string notations
     int     physStringToVisual(int strg) const;                   // return the string in visual order from physical string
     int     visualStringToPhys(int line) const;                   // return the string in physical order from visual string
-    double   physStringToYOffset(int strg) const;                  // return the string Y offset (in sp, chord-relative)
+    Spatium physStringToYOffset(int strg) const;                  // return the string Y offset (in sp, chord-relative)
     String tabBassStringPrefix(int strg, bool* hasFret) const;   // return a string with the prefix, if any, identifying a bass string
     int     numOfTabLedgerLines(int string) const;
 
@@ -290,11 +278,18 @@ public:
     void  setShowTabFingering(bool val) { m_showTabFingering = val; }
     void  setUseNumbers(bool val);
     void  setShowBackTied(bool val) { m_showBackTied = val; }
-    void  setScore(Score* score) { m_score = score; }
+    void  setScore(Score* score);
     void  setFretUseTextStyle(bool val) { m_fretUseTextStyle = val; }
     void  setFretTextStyle(const TextStyleType& val);
     void  setFretPresetIdx(size_t idx);
     void  setFretPreset(const String& str);
+    void  setJianpuTextStyle(const TextStyleType& val);
+    void  setJianpuFontSize(double val);
+
+    TextStyleType jianpuTextStyle() const { return m_jianpuTextStyle; }
+    const muse::draw::Font& jianpuFont() const { return m_jianpuFont; }
+    double jianpuFontSize() const { return m_jianpuFontSize; }
+    double jianpuBoxH() const { return m_jianpuBoxH; }
 
     bool isTabStaff() const { return m_group == StaffGroup::TAB; }
     bool isDrumStaff() const { return m_group == StaffGroup::PERCUSSION; }
@@ -321,13 +316,15 @@ private:
     double defaultSpatium() const;
     void  setDurationMetrics();
     void  setFretMetrics();
+    void  setJianpuMetrics();
 
-    static bool readTabConfigFile(const String& fileName);
+    static void initTabFonts();
 
     StaffGroup m_group = StaffGroup::STANDARD;
 
-    String m_xmlName;         // the name used to reference this preset in instruments.xml
-    String m_name;            // user visible name
+    StaffTypes m_staffType = StaffTypes::STANDARD;
+
+    StaffLabel m_staffLabel;
 
     double m_userMag = 1.0;           // allowed 0.1 - 10.0
     Spatium m_yoffset;
@@ -349,6 +346,7 @@ private:
 
     // Standard: configurable properties
     NoteHeadScheme m_noteHeadScheme = NoteHeadScheme::HEAD_NORMAL;
+    InstrumentLabelVisibility m_instrumentLabelVisibility = InstrumentLabelVisibility::AUTO;
 
     // TAB: configurable propertiesm
     double m_durationFontSize = 15.0;       // the size (in points) for the duration symbol font
@@ -399,59 +397,14 @@ private:
     // (raster units); internally computed: depends upon _onString, _useNumbers
     // and the metrics of the fret font
 
+    TextStyleType m_jianpuTextStyle = TextStyleType::JIANPU_NUMBER;
+    muse::draw::Font m_jianpuFont;  // font used to draw jianpu; cached for efficiency
+    double m_jianpuFontSize  = 9.0; // the size (in points) for the jianpu font
+    double m_jianpuBoxH = 0.0;
+
     // the array of configured fonts
     static std::vector<TablatureFretFont> m_fretFonts;
     static std::vector<TablatureDurationFont> m_durationFonts;
     static std::vector<StaffType> m_presets;
-};
-
-//---------------------------------------------------------
-//   TabDurationSymbol
-//    EngravingItem used to draw duration symbols above tablatures
-//---------------------------------------------------------
-
-enum class TabBeamGrid : char {
-    NONE = 0,
-    INITIAL,
-    MEDIALFINAL,
-    NUM_OF
-};
-
-class TabDurationSymbol final : public EngravingItem
-{
-    OBJECT_ALLOCATOR(engraving, TabDurationSymbol)
-    DECLARE_CLASSOF(ElementType::TAB_DURATION_SYMBOL)
-
-public:
-    TabDurationSymbol(ChordRest* parent);
-    TabDurationSymbol(ChordRest* parent, const StaffType* tab, DurationType type, int dots);
-    TabDurationSymbol(const TabDurationSymbol&);
-    TabDurationSymbol* clone() const override { return new TabDurationSymbol(*this); }
-
-    bool isEditable() const override { return false; }
-
-    const StaffType* tab() const { return m_tab; }
-    const String& text() const { return m_text; }
-    void setDuration(DurationType type, int dots, const StaffType* tab)
-    {
-        m_tab = tab;
-        m_text = tab->durationString(type, dots);
-    }
-
-    bool isRepeat() const { return m_repeat; }
-    void setRepeat(bool val) { m_repeat = val; }
-
-    struct LayoutData : public EngravingItem::LayoutData {
-        TabBeamGrid beamGrid = TabBeamGrid::NONE;         // value for special 'English' grid display
-        double beamLength = 0.0;                          // if _grid==MEDIALFINAL, length of the beam toward previous grid element
-        int beamLevel = 0.0;                                // if _grid==MEDIALFINAL, the number of beams
-    };
-    DECLARE_LAYOUTDATA_METHODS(TabDurationSymbol)
-
-private:
-
-    const StaffType* m_tab = nullptr;
-    String m_text;
-    bool m_repeat = false;
 };
 } // namespace mu::engraving

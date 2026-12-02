@@ -69,13 +69,18 @@ bool NotationPlaybackStub::isChordSymbolsTrack(const engraving::InstrumentTrackI
     return false;
 }
 
+std::optional<std::string> NotationPlaybackStub::trackName(const engraving::InstrumentTrackId&) const
+{
+    return std::nullopt;
+}
+
 const muse::mpe::PlaybackData& NotationPlaybackStub::trackPlaybackData(const engraving::InstrumentTrackId&) const
 {
     static const muse::mpe::PlaybackData dummy;
     return dummy;
 }
 
-void NotationPlaybackStub::triggerEventsForItems(const std::vector<const EngravingItem*>&, muse::mpe::duration_t, bool, bool)
+void NotationPlaybackStub::triggerEventsForItems(const std::vector<const EngravingItem*>&, muse::mpe::duration_t, bool)
 {
 }
 

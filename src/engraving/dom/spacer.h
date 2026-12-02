@@ -49,7 +49,8 @@ class Spacer final : public EngravingItem
 public:
 
     Spacer* clone() const override { return new Spacer(*this); }
-    Measure* measure() const { return toMeasure(explicitParent()); }
+    void setOwnershipParent(DummyParentOr<Measure> parent) { EngravingItem::setOwnershipParent(parent); }
+    Measure* measure() const { return toMeasure(ownershipParent()); }
 
     SpacerType spacerType() const { return m_spacerType; }
     void setSpacerType(SpacerType t) { m_spacerType = t; }
@@ -75,6 +76,7 @@ public:
     PropertyValue getProperty(Pid propertyId) const override;
     bool setProperty(Pid propertyId, const PropertyValue&) override;
     PropertyValue propertyDefault(Pid id) const override;
+    void triggerLayout() const override;
 
     struct LayoutData : public EngravingItem::LayoutData {
         PainterPath path;
@@ -84,7 +86,7 @@ public:
 private:
 
     friend class Factory;
-    Spacer(Measure* parent);
+    Spacer(DummyParentOr<Measure> parent);
     Spacer(const Spacer&);
 
     SpacerType m_spacerType = SpacerType::UP;

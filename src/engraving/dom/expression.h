@@ -25,6 +25,7 @@
 
 namespace mu::engraving {
 class Dynamic;
+class Transaction;
 
 class Expression final : public TextBase
 {
@@ -32,14 +33,15 @@ class Expression final : public TextBase
     DECLARE_CLASSOF(ElementType::EXPRESSION)
 
 public:
-    Expression(Segment* parent);
+    Expression(DummyParentOr<Segment> parent);
     Expression(const Expression& expression);
 
     bool isEditAllowed(EditData&) const override;
 
     Expression* clone() const override { return new Expression(*this); }
+    void setOwnershipParent(DummyParentOr<Segment> parent) { EngravingItem::setOwnershipParent(parent); }
 
-    Segment* segment() const { return toSegment(explicitParent()); }
+    Segment* segment() const { return toSegment(ownershipParent()); }
 
     PropertyValue propertyDefault(Pid id) const override;
 
@@ -48,7 +50,7 @@ public:
     std::unique_ptr<ElementGroup> getDragGroup(std::function<bool(const EngravingItem*)> isDragged) override;
 
     bool acceptDrop(EditData& ed) const override;
-    EngravingItem* drop(EditData& ed) override;
+    EngravingItem* drop(Transaction& tx, EditData& ed) override;
 
     PropertyValue getProperty(Pid propertyId) const override;
     bool setProperty(Pid propertyId, const PropertyValue& v) override;

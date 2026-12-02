@@ -28,6 +28,7 @@
 */
 
 #include "engravingitem.h"
+#include "instrumentname.h"
 
 namespace mu::engraving {
 class Box;
@@ -37,7 +38,7 @@ class MeasureBase;
 class Page;
 class SpannerSegment;
 class StaffVisibilityIndicator;
-class SystemLock;
+class RangeLock;
 
 //---------------------------------------------------------
 //   SysStaff
@@ -50,8 +51,10 @@ public:
     SysStaff() {}
     ~SysStaff();
 
-    //int idx     { 0    };
-    std::vector<InstrumentName*> instrumentNames;
+    const std::unordered_map<InstrumentNameRole, InstrumentName*>& instrumentNames() const { return m_instrumentNames; }
+    InstrumentName* name(InstrumentNameRole role) const;
+    void addInstrumentName(InstrumentName* n);
+    void removeInstrumentName(InstrumentNameRole role);
 
     const RectF& bbox() const { return m_bbox; }
     RectF& bbox() { return m_bbox; }
@@ -75,6 +78,8 @@ public:
     Skyline& skyline() { return m_skyline; }
 
 private:
+    std::unordered_map<InstrumentNameRole, InstrumentName*> m_instrumentNames;
+
     RectF m_bbox;               // Bbox of StaffLines.
     Skyline m_skyline;
     double m_yOff = 0.0;            // offset of top staff line within bbox
@@ -99,8 +104,6 @@ class System final : public EngravingItem
 public:
     ~System();
 
-    void moveToPage(Page* parent);
-
     System* clone() const override { return new System(*this); }
 
     void add(EngravingItem*) override;
@@ -108,12 +111,21 @@ public:
     void change(EngravingItem* o, EngravingItem* n) override;
 
     void scanElements(std::function<void(EngravingItem*)> func) override;
+    EngravingItemList accessibleChildren() const override;
 
     void appendMeasure(MeasureBase*);
     void removeMeasure(MeasureBase*);
     void removeLastMeasure();
 
-    Page* page() const { return (Page*)explicitParent(); }
+    //! The page this system is currently laid out on; null if not placed.
+    Page* page() const { return m_page; }
+    void setPage(Page* p) { m_page = p; }
+    EngravingItem* layoutParent() const override;
+
+    //! A system is owned by its score; a page merely places it, see setPage().
+    //! This overload hides EngravingItem::setOwnershipParent, so that no other
+    //! parent can be set by accident.
+    void setOwnershipParent(Score* score);
 
     void clear(); ///< Clear measure list.
 
@@ -191,15 +203,17 @@ public:
 
     staff_idx_t firstSysStaffOfPart(const Part* part) const;
     staff_idx_t firstVisibleSysStaffOfPart(const Part* part) const;
+    staff_idx_t firstVisibleSysStaffWithInstrument(const String& instrumentId, staff_idx_t startFrom);
     staff_idx_t lastSysStaffOfPart(const Part* part) const;
     staff_idx_t lastVisibleSysStaffOfPart(const Part* part) const;
+    std::vector<staff_idx_t> visibleStavesOfPart(const Part* part) const;
+    std::vector<Part*> visiblePartsOfGroup(staff_idx_t start, staff_idx_t end) const;
 
 #ifndef ENGRAVING_NO_ACCESSIBILITY
     AccessibleItemPtr createAccessible() override;
 #endif
 
-    void setBracketsXPosition(const double xOffset);
-    size_t getBracketsColumnsCount();
+    size_t getBracketsColumnsCount() const;
 
     void resetShortestLongestChordRest();
 
@@ -207,21 +221,68 @@ public:
     void setHasStaffVisibilityIndicator(bool has);
 
     bool isLocked() const;
-    const SystemLock* systemLock() const;
+    const RangeLock* systemLock() const;
 
-    const std::vector<SystemLockIndicator*> lockIndicators() const { return m_lockIndicators; }
-    void addLockIndicator(SystemLockIndicator* sli);
-    void deleteLockIndicators();
+    const std::vector<SystemLockIndicator*> systemLockIndicators() const { return m_systemLockIndicators; }
+    void addSystemLockIndicator(SystemLockIndicator* sli);
+    void deleteSystemLockIndicators();
+
+    PageLockIndicator* pageLockIndicator() const { return m_pageLockIndicator; }
+    void setPageLockIndicator(PageLockIndicator* pli);
+    void deletePageLockIndicator();
+
+    struct LayoutData : public EngravingItem::LayoutData {
+    public:
+        bool useLongNames() const { return m_useLongNames; }
+        void setUseLongNames(bool v) { m_useLongNames = v; }
+        double instrumentNameOffset() const { return m_instrumentNameOffset; }
+        void setInstrumentNameOffset(double v) { m_instrumentNameOffset = v; }
+
+        double firstColumnWidth() const { return m_firstColumnWidth; }
+        void setFirstColumnWidth(double v) { m_firstColumnWidth = v; }
+        double secondColumnWidth() const { return m_secondColumnWidth; }
+        void setSecondColumnWidth(double v) { m_secondColumnWidth = v; }
+        double totalNamesWidth() const { return m_totalNamesWidth; }
+        void setTotalNamesWidth(double v) { m_totalNamesWidth = v; }
+
+        const std::unordered_map<staff_idx_t, double>& groupBracketsWidth() const { return m_groupBracketsWidth; }
+        void setGroupBracketsWidthAtStaffIdx(staff_idx_t i, double w) { m_groupBracketsWidth[i] = w; }
+        double groupBracketsWidthAtStaffIdx(staff_idx_t i) const
+        {
+            return m_groupBracketsWidth.count(i) ? m_groupBracketsWidth.at(i) : 0.0;
+        }
+
+        void clearGroupBracketsWidth() { m_groupBracketsWidth.clear(); }
+
+        const std::unordered_map<Part*, InstrumentName*>& partsWithGroupName() const { return m_partsWithGroupName; }
+        void addPartWithGroupNames(Part* p, InstrumentName* n) { m_partsWithGroupName.emplace(p, n); }
+        void clearPartsWithGroupNames() { m_partsWithGroupName.clear(); }
+
+    private:
+        bool m_useLongNames = false;
+        double m_instrumentNameOffset = 0.0;
+
+        double m_firstColumnWidth = 0.0;
+        double m_secondColumnWidth = 0.0;
+        double m_totalNamesWidth = 0.0;
+
+        std::unordered_map<staff_idx_t, double> m_groupBracketsWidth;
+
+        std::unordered_map<Part*, InstrumentName*> m_partsWithGroupName;
+    };
+    DECLARE_LAYOUTDATA_METHODS(System)
 
 private:
     friend class Factory;
 
-    System(Page* parent);
+    System(Score* parent);
 
     staff_idx_t firstVisibleSysStaff() const;
     staff_idx_t lastVisibleSysStaff() const;
 
     staff_idx_t firstVisibleStaffFrom(staff_idx_t startStaffIdx) const;
+
+    Page* m_page = nullptr;   // current layout placement; not owned, not copied
 
     SystemDivider* m_systemDividerLeft = nullptr;       // to the next system
     SystemDivider* m_systemDividerRight = nullptr;
@@ -230,7 +291,8 @@ private:
     std::vector<SysStaff*> m_staves;
     std::vector<Bracket*> m_brackets;
     std::list<SpannerSegment*> m_spannerSegments;
-    std::vector<SystemLockIndicator*> m_lockIndicators;
+    std::vector<SystemLockIndicator*> m_systemLockIndicators;
+    PageLockIndicator* m_pageLockIndicator = nullptr;
 
     StaffVisibilityIndicator* m_staffVisibilityIndicator = nullptr;
 

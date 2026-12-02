@@ -21,23 +21,27 @@
  */
 #include "notationparts.h"
 
+#include <map>
+
 #include "translation.h"
 
 #include "engraving/dom/barline.h"
 #include "engraving/dom/excerpt.h"
 #include "engraving/dom/factory.h"
-#include "engraving/dom/instrchange.h"
 #include "engraving/dom/instrument.h"
 #include "engraving/dom/page.h"
 #include "engraving/editing/addremoveelement.h"
 #include "engraving/editing/editexcerpt.h"
+#include "engraving/editing/editpagelocks.h"
 #include "engraving/editing/editpart.h"
-#include "engraving/editing/editscoreproperties.h"
 #include "engraving/editing/editstaff.h"
+#include "engraving/editing/editstavesharing.h"
 #include "engraving/editing/editsystemlocks.h"
+#include "engraving/editing/transaction/transaction.h"
 #include "engraving/editing/transpose.h"
 
 #include "igetscore.h"
+#include "inotationnoteinput.h" // IWYU pragma: keep
 
 #include "log.h"
 
@@ -48,46 +52,13 @@ using namespace mu::engraving;
 
 static const mu::engraving::Fraction DEFAULT_TICK = mu::engraving::Fraction(0, 1);
 
-static String formatInstrumentTitleOnScore(const String& instrumentName, const Trait& trait)
-{
-    // Comments for translators start with //:
-
-    if (trait.type == TraitType::Transposition && !trait.isHiddenOnScore) {
-        //: %1=name ("Horn"), %2=transposition ("C alto"). Example: "Horn in C alto"
-        return muse::qtrc("notation", "%1 in %2", "Transposing instrument displayed in the score")
-               .arg(instrumentName, trait.name);
-    }
-
-    return instrumentName; // Example: "Flute"
-}
-
-static String formatInstrumentTitleOnScore(const String& instrumentName, const Trait& trait, int instrumentNumber)
-{
-    if (instrumentNumber == 0) {
-        // Only one instance of this instrument in the score
-        return formatInstrumentTitleOnScore(instrumentName, trait);
-    }
-
-    String number = String::number(instrumentNumber);
-
-    // Comments for translators start with //:
-
-    if (trait.type == TraitType::Transposition && !trait.isHiddenOnScore) {
-        //: %1=name ("Horn"), %2=transposition ("C alto"), %3=number ("2"). Example: "Horn in C alto 2"
-        return muse::mtrc("notation", "%1 in %2 %3", "One of several transposing instruments displayed in the score")
-               .arg(instrumentName, trait.name, number);
-    }
-
-    //: %1=name ("Flute"), %2=number ("2"). Example: "Flute 2"
-    return muse::mtrc("notation", "%1 %2", "One of several instruments displayed in the score")
-           .arg(instrumentName, number);
-}
-
-NotationParts::NotationParts(IGetScore* getScore, INotationInteractionPtr interaction, INotationUndoStackPtr undoStack)
-    : m_getScore(getScore), m_undoStack(undoStack), m_interaction(interaction)
+NotationParts::NotationParts(IGetScore* getScore, INotationInteractionPtr interaction, INotationUndoStackPtr undoStack,
+                             INotationStylePtr style)
+    : m_getScore(getScore), m_undoStack(undoStack), m_interaction(interaction), m_style(style)
 {
     m_getScore->scoreInited().onNotify(this, [this]() {
         listenUndoStackChanges();
+        listenStyleChanges();
     });
 }
 
@@ -153,7 +124,7 @@ bool NotationParts::staffExists(const ID& staffId) const
     return staff(staffId) != nullptr;
 }
 
-StaffConfig NotationParts::staffConfig(const ID& staffId) const
+StaffConfig NotationParts::staffConfig(const ID& staffId, Fraction tick) const
 {
     StaffConfig config;
     Staff* staff = staffModifiable(staffId);
@@ -161,7 +132,7 @@ StaffConfig NotationParts::staffConfig(const ID& staffId) const
         return config;
     }
 
-    mu::engraving::StaffType* staffType = staff->staffType(DEFAULT_TICK);
+    mu::engraving::StaffType* staffType = staff->staffType(tick);
     if (!staffType) {
         return config;
     }
@@ -278,7 +249,9 @@ void NotationParts::setPartVisible(const ID& partId, bool visible)
     mu::engraving::EditPart::setPartVisible(score(), part, visible);
 
     if (visible) {
-        EditSystemLocks::removeSystemLocksContainingMMRests(score());
+        engraving::Transaction& tx = score()->transactionManager()->currentOrDummyTransaction();
+        EditPageLocks::removePageLocksContainingMMRests(tx, score());
+        EditSystemLocks::removeSystemLocksContainingMMRests(tx, score());
     }
 
     apply();
@@ -336,6 +309,7 @@ void NotationParts::listenUndoStackChanges()
             ElementType::SCORE,
             ElementType::STAFF,
             ElementType::PART,
+            ElementType::SHARED_PART,
         };
 
         for (ElementType type : TYPES_TO_CHECK) {
@@ -362,6 +336,10 @@ void NotationParts::updatePartsAndSystemObjectStaves(const mu::engraving::ScoreC
 
     if (systemObjectStavesChanged) {
         m_systemObjectStavesChanged.notify();
+    }
+
+    if (muse::contains(changes.changedTypes, ElementType::SHARED_PART)) {
+        m_sharedPartsChanged.notify();
     }
 
     std::vector<Staff*> removedStaves;
@@ -402,6 +380,15 @@ void NotationParts::updatePartsAndSystemObjectStaves(const mu::engraving::ScoreC
     }
 }
 
+void NotationParts::listenStyleChanges()
+{
+    if (!score()) {
+        return;
+    }
+
+    m_style->styleChanged().onNotify(this, [this]{ m_sharedPartsChanged.notify(); });
+}
+
 void NotationParts::doSetScoreOrder(const ScoreOrder& order)
 {
     EditPart::setScoreOrder(score(), order);
@@ -423,8 +410,8 @@ void NotationParts::setInstrumentName(const InstrumentKey& instrumentKey, const 
         return;
     }
 
-    StaffNameList newNames { StaffName(name, 0) };
-    if (instrument->longNames() == newNames) {
+    String newName = String::fromQString(name);
+    if (instrument->longName() == newName) {
         return;
     }
 
@@ -458,6 +445,71 @@ void NotationParts::setInstrumentAbbreviature(const InstrumentKey& instrumentKey
     startEdit(TranslatableString("undoableAction", "Set abbreviated instrument name"));
 
     mu::engraving::EditPart::setInstrumentAbbreviature(score(), part, instrumentKey.tick, abbreviature);
+
+    apply();
+
+    notifyAboutPartChanged(part);
+}
+
+void NotationParts::setInstrumentGroupNameOptions(const std::vector<InstrumentKey>& instruments, bool useCustom, const QString& name,
+                                                  const QString& shortName)
+{
+    TRACEFUNC;
+
+    startEdit(TranslatableString("undoableAction", "Set instrument custom group name"));
+
+    std::vector<Part*> changedParts;
+
+    for (const InstrumentKey& key : instruments) {
+        Part* part = partModifiable(key.partId);
+        if (!part) {
+            continue;
+        }
+
+        const mu::engraving::Instrument* instrument = part->instrument(key.tick);
+        if (!instrument) {
+            continue;
+        }
+
+        const InstrumentLabel& instrLabel = instrument->instrumentLabel();
+        if (instrLabel.useCustomGroupName() == useCustom && instrLabel.customNameLongGroup() == name
+            && instrLabel.customNameShortGroup() == shortName) {
+            continue;
+        }
+
+        mu::engraving::EditPart::setInstrumentGroupNameOptions(score(), part, key.tick, useCustom, name, shortName);
+
+        changedParts.push_back(part);
+    }
+
+    apply();
+
+    for (Part* p : changedParts) {
+        notifyAboutPartChanged(p);
+    }
+}
+
+void NotationParts::setInstrumentNumber(const InstrumentKey& instrumentKey, int v)
+{
+    TRACEFUNC;
+
+    Part* part = partModifiable(instrumentKey.partId);
+    if (!part) {
+        return;
+    }
+
+    const mu::engraving::Instrument* instrument = part->instrument(instrumentKey.tick);
+    if (!instrument) {
+        return;
+    }
+
+    if (instrument->number() == v) {
+        return;
+    }
+
+    startEdit(TranslatableString("undoableAction", "Set instrument number"));
+
+    score()->undo(new mu::engraving::ChangeInstrumentNumber(instrumentKey.tick, part, v));
 
     apply();
 
@@ -523,7 +575,9 @@ void NotationParts::setStaffVisible(const ID& staffId, bool visible)
     doSetStaffConfig(staff, config);
 
     if (visible) {
-        EditSystemLocks::removeSystemLocksContainingMMRests(score());
+        engraving::Transaction& tx = score()->transactionManager()->currentOrDummyTransaction();
+        EditPageLocks::removePageLocksContainingMMRests(tx, score());
+        EditSystemLocks::removeSystemLocksContainingMMRests(tx, score());
     }
 
     apply();
@@ -555,7 +609,7 @@ void NotationParts::setStaffType(const ID& staffId, StaffTypeId type)
     notifyAboutStaffChanged(staff);
 }
 
-void NotationParts::setStaffConfig(const ID& staffId, const StaffConfig& config)
+void NotationParts::setStaffConfig(const ID& staffId, const StaffConfig& config, Fraction tick)
 {
     TRACEFUNC;
 
@@ -570,11 +624,37 @@ void NotationParts::setStaffConfig(const ID& staffId, const StaffConfig& config)
 
     startEdit(TranslatableString("undoableAction", "Edit staff properties"));
 
-    doSetStaffConfig(staff, config);
+    doSetStaffConfig(staff, config, tick);
 
     apply();
 
     notifyAboutStaffChanged(staff);
+}
+
+void NotationParts::setSharedPartEnabled(const muse::ID& partId, bool enable)
+{
+    TRACEFUNC;
+
+    Part* part = partModifiable(partId);
+    if (!part) {
+        return;
+    }
+
+    if (part->getProperty(Pid::SHARED_PART_ENABLED).toBool() == enable) {
+        return;
+    }
+
+    const TranslatableString actionName = enable
+                                          ? TranslatableString("undoableAction", "Enable shared staff")
+                                          : TranslatableString("undoableAction", "Disable shared staff");
+
+    startEdit(actionName);
+
+    part->undoChangeProperty(Pid::SHARED_PART_ENABLED, enable);
+
+    apply();
+
+    notifyAboutPartChanged(part);
 }
 
 bool NotationParts::appendStaff(Staff* staff, const ID& destinationPartId)
@@ -657,7 +737,9 @@ void NotationParts::insertPart(Part* part, size_t index)
 
     startEdit(TranslatableString("undoableAction", "Add instrument"));
 
-    EditSystemLocks::removeSystemLocksContainingMMRests(score());
+    engraving::Transaction& tx = score()->transactionManager()->currentOrDummyTransaction();
+    EditPageLocks::removePageLocksContainingMMRests(tx, score());
+    EditSystemLocks::removeSystemLocksContainingMMRests(tx, score());
 
     doInsertPart(part, index);
 
@@ -698,8 +780,7 @@ void NotationParts::replaceInstrument(const InstrumentKey& instrumentKey, const 
     startEdit(TranslatableString("undoableAction", "Replace instrument"));
 
     if (isMainInstrumentForPart(instrumentKey, part)) {
-        String newInstrumentPartName = formatInstrumentTitle(newInstrument.trackName(), newInstrument.trait());
-        mu::engraving::EditPart::replacePartInstrument(score(), part, newInstrument, newStaffType, newInstrumentPartName);
+        mu::engraving::EditPart::replacePartInstrument(score(), part, newInstrument, newStaffType);
     } else {
         if (!mu::engraving::EditPart::replaceInstrumentAtTick(score(), part, instrumentKey.tick, newInstrument)) {
             rollback();
@@ -818,6 +899,19 @@ void NotationParts::moveSystemObjectLayerAboveBottomStaff()
     apply();
 }
 
+void NotationParts::toggleStaveSharing(bool on)
+{
+    undoStack()->transaction(TranslatableString("undoableAction", "Toggle stave sharing"), [&](engraving::Transaction& tx) {
+        EditStaveSharing::toggleStaveSharing(tx, score(), on);
+    });
+    m_partsChanged.notify();
+}
+
+Notification NotationParts::sharedPartsChanged() const
+{
+    return m_sharedPartsChanged;
+}
+
 Notification NotationParts::partsChanged() const
 {
     return m_partsChanged;
@@ -920,9 +1014,9 @@ void NotationParts::doAppendStaff(Staff* staff, Part* destinationPart, bool crea
     destinationPart->instrument()->setClefType(staffLocalIndex, staff->defaultClefType());
 }
 
-void NotationParts::doSetStaffConfig(Staff* staff, const StaffConfig& config)
+void NotationParts::doSetStaffConfig(Staff* staff, const StaffConfig& config, Fraction tick)
 {
-    mu::engraving::StaffType* staffType = staff->staffType(DEFAULT_TICK);
+    mu::engraving::StaffType* staffType = staff->staffType(tick);
     if (!staffType) {
         return;
     }
@@ -931,7 +1025,7 @@ void NotationParts::doSetStaffConfig(Staff* staff, const StaffConfig& config)
                                                  config.hideSystemBarline, config.mergeMatchingRests,
                                                  config.reflectTranspositionInLinkedTab));
 
-    score()->undo(new mu::engraving::ChangeStaffType(staff, config.staffType));
+    score()->undo(new mu::engraving::ChangeStaffType(staff, config.staffType, tick));
 }
 
 void NotationParts::doInsertPart(Part* part, size_t index)
@@ -1056,9 +1150,9 @@ void NotationParts::appendStaves(Part* part, const InstrumentTemplate& templ, co
         if (!staffType) {
             staffType = mu::engraving::StaffType::preset(StaffTypeId::STANDARD);
         }
-        initStaff(staff, templ, staffType, staffIndex);
 
         insertStaff(staff, staffIndex);
+        staff->init(&templ, staffType, staffIndex);
     }
 
     if (!part->nstaves()) {
@@ -1075,28 +1169,6 @@ void NotationParts::insertStaff(Staff* staff, staff_idx_t destinationStaffIndex,
     TRACEFUNC;
 
     score()->undoInsertStaff(staff, destinationStaffIndex, createRest);
-}
-
-void NotationParts::initStaff(Staff* staff, const InstrumentTemplate& templ, const mu::engraving::StaffType* staffType, size_t cleffIndex)
-{
-    TRACEFUNC;
-
-    const mu::engraving::StaffType* staffTypePreset = staffType ? staffType : templ.staffTypePreset;
-    if (!staffTypePreset) {
-        staffTypePreset = mu::engraving::StaffType::getDefaultPreset(templ.staffGroup);
-    }
-
-    mu::engraving::StaffType* stt = staff->setStaffType(DEFAULT_TICK, *staffTypePreset);
-    if (cleffIndex >= MAX_STAVES) {
-        stt->setSmall(false);
-    } else {
-        stt->setSmall(templ.smallStaff[cleffIndex]);
-        stt->setLines(templ.staffLines[cleffIndex]);
-        staff->setBracketType(0, templ.bracket[cleffIndex]);
-        staff->setBracketSpan(0, templ.bracketSpan[cleffIndex]);
-        staff->setBarLineSpan(templ.barlineSpan[cleffIndex]);
-    }
-    staff->setDefaultClefType(templ.clefType(cleffIndex));
 }
 
 void NotationParts::removeMissingParts(const PartInstrumentList& newParts)
@@ -1130,30 +1202,38 @@ void NotationParts::insertNewParts(const PartInstrumentList& parts, const mu::en
 
     size_t partIdx = 0;
 
+    // Taken before any new parts are inserted; existing parts aren't removed or moved in memory meanwhile
+    const PartByIdMap existingParts = partsById();
+    const std::vector<int> instrumentNumbers = resolveInstrumentNumbers(parts, existingParts);
+
     for (const PartInstrument& pi: parts) {
+        const int instrumentNumber = instrumentNumbers.at(partIdx);
+
         if (pi.isExistingPart) {
+            Part* existingPart = muse::value(existingParts, pi.partId.toUint64());
+            if (existingPart && instrumentNumber >= 0 && existingPart->number() != instrumentNumber) {
+                score()->undo(new mu::engraving::ChangeInstrumentNumber(Fraction(-1, 1), existingPart, instrumentNumber));
+            }
             ++partIdx;
             continue;
         }
 
         Instrument instrument = Instrument::fromTemplate(&pi.instrumentTemplate);
-        const StaffNameList& longNames = instrument.longNames();
-        const StaffNameList& shortNames = instrument.shortNames();
+        const String& longN = instrument.longName();
+        const String& shortN = instrument.shortName();
+
+        InstrumentTrait trait = instrument.trait();
+        const String& transp = trait.type == TraitType::Transposition && !trait.isHiddenOnScore ? trait.name : String();
 
         Part* part = new Part(score());
         part->setSoloist(pi.isSoloist);
         part->setInstrument(instrument);
 
-        int instrumentNumber = resolveNewInstrumentNumber(pi.instrumentTemplate, parts);
+        part->setLongName(muse::qtrc("notation", longN));
+        part->setShortName(muse::qtrc("notation", shortN));
+        part->setTransposition(muse::qtrc("notation", transp));
 
-        String longName = !longNames.empty() ? longNames.front().name() : String();
-        String formattedLongName = formatInstrumentTitleOnScore(longName, instrument.trait(), instrumentNumber);
-        String shortName = !shortNames.empty() ? shortNames.front().name() : String();
-        String formattedShortName = formatInstrumentTitleOnScore(shortName, instrument.trait(), instrumentNumber);
-
-        part->setPartName(formattedLongName);
-        part->setLongName(formattedLongName);
-        part->setShortName(formattedShortName);
+        part->setNumber(std::max(instrumentNumber, 0));
 
         if (Excerpt* excerpt = score()->excerpt()) {
             score()->undo(new AddPartToExcerpt(excerpt, part, partIdx));
@@ -1177,10 +1257,15 @@ void NotationParts::updateSoloist(const PartInstrumentList& parts)
 {
     TRACEFUNC;
 
-    for (const PartInstrument& pi: parts) {
-        Part* part = partModifiable(pi.partId);
+    const PartByIdMap partById = partsById();
 
-        if (pi.isExistingPart && (pi.isSoloist != part->soloist())) {
+    for (const PartInstrument& pi: parts) {
+        if (!pi.isExistingPart) {
+            continue;
+        }
+
+        Part* part = muse::value(partById, pi.partId.toUint64());
+        if (part && !part->isSharedPart() && (pi.isSoloist != part->soloist())) {
             score()->undo(new mu::engraving::SetSoloist(part, pi.isSoloist));
         }
     }
@@ -1206,32 +1291,79 @@ void NotationParts::sortParts(const PartInstrumentList& parts)
     score()->undo(new mu::engraving::SortStaves(score(), staffMapping));
 }
 
-int NotationParts::resolveNewInstrumentNumber(const InstrumentTemplate& instrument,
-                                              const PartInstrumentList& allNewInstruments) const
+NotationParts::PartByIdMap NotationParts::partsById() const
 {
-    int count = 0;
+    const std::vector<Part*>& parts = score()->parts();
 
-    for (const Part* part : score()->parts()) {
-        const Instrument* partInstrument = part->instrument();
+    PartByIdMap result;
+    result.reserve(parts.size());
 
-        if (partInstrument->id() == instrument.id) {
-            ++count;
+    for (Part* part : parts) {
+        result.emplace(part->id().toUint64(), part);
+    }
+
+    return result;
+}
+
+std::vector<int> NotationParts::resolveInstrumentNumbers(const PartInstrumentList& parts, const PartByIdMap& existingParts) const
+{
+    // Kinds with an instrument being added are numbered in their (new) order, unless there's only one. Shared staves
+    // and instruments numbered in their name (e.g. "Violins 1") aren't numbered, though the latter still count.
+    // Returns the number for each instrument, or -1 to leave it as it is
+    struct Counter {
+        int count = 0;
+        size_t firstIndex = 0; // in parts / numbers: the first instrument of this kind
+    };
+
+    std::map<String, Counter> counters;
+    for (const PartInstrument& pi : parts) {
+        if (!pi.isExistingPart) {
+            counters.try_emplace(pi.instrumentTemplate.id);
         }
     }
 
-    if (count > 0) {
-        return count + 1;
+    std::vector<int> numbers;
+    numbers.reserve(static_cast<size_t>(parts.size()));
+
+    for (const PartInstrument& pi : parts) {
+        Counter* counter = nullptr; // null: not renumbered
+        bool isNumberedInName = false;
+
+        if (!pi.isExistingPart) {
+            counter = &counters.at(pi.instrumentTemplate.id);
+        } else if (const Part* part = muse::value(existingParts, pi.partId.toUint64()); part && !part->isSharedPart()) {
+            const Instrument* instrument = part->instrument();
+            auto it = counters.find(instrument->id());
+
+            if (it != counters.end()) {
+                const String& name = instrument->longName();
+
+                counter = &it->second;
+                isNumberedInName = !name.empty() && name.back().isDigit();
+            }
+        }
+
+        if (!counter) {
+            numbers.push_back(-1);
+            continue;
+        }
+
+        if (counter->count == 0) {
+            counter->firstIndex = numbers.size();
+        }
+        ++counter->count;
+
+        numbers.push_back(isNumberedInName ? 0 : counter->count);
     }
 
-    for (const PartInstrument& partInstrument: allNewInstruments) {
-        const InstrumentTemplate& templ = partInstrument.instrumentTemplate;
-
-        if (templ.id == instrument.id) {
-            ++count;
+    // An instrument that's the only one of its kind isn't numbered
+    for (const auto& [instrumentId, counter] : counters) {
+        if (counter.count == 1) {
+            numbers[counter.firstIndex] = 0;
         }
     }
 
-    return count > 1 ? 1 : 0;
+    return numbers;
 }
 
 void NotationParts::setBracketsAndBarlines()

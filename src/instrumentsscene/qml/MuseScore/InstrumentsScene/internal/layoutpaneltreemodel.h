@@ -25,32 +25,27 @@
 #include <QAbstractItemModel>
 #include <QQmlParserStatus>
 #include <QVariant>
-#include <QtQml/qqmlparserstatus.h>
 #include <qqmlintegration.h>
 
+#include "async/asyncable.h"
 #include "abstractlayoutpaneltreeitem.h"
+
 #include "modularity/ioc.h"
 #include "notationscene/iselectinstrumentscenario.h"
-#include "context/iglobalcontext.h"
-#include "async/asyncable.h"
-#include "actions/iactionsdispatcher.h"
-#include "actions/actionable.h"
-#include "shortcuts/ishortcutsregister.h"
-#include "iinteractive.h"
-#include "layoutpanelutils.h"
+#include "project/iprojectsession.h"
+#include "rcommand/icommanddispatcher.h"
+#include "interactive/iinteractive.h"
+#include "shortcuts_v2/icommandshortcutsregister.h"
 
-Q_MOC_INCLUDE(< QItemSelectionModel >)
+#include "layoutpanelutils.h"
 
 namespace muse::uicomponents {
 class ItemMultiSelectionModel;
 }
 
-class QItemSelectionModel;
-
 namespace mu::instrumentsscene {
 class PartTreeItem;
-class LayoutPanelTreeModel : public QAbstractItemModel, public QQmlParserStatus, public muse::async::Asyncable,
-    public muse::actions::Actionable, public muse::Contextable
+class LayoutPanelTreeModel : public QAbstractItemModel, public QQmlParserStatus, public muse::async::Asyncable, public muse::Contextable
 {
     Q_OBJECT
     Q_INTERFACES(QQmlParserStatus)
@@ -63,13 +58,14 @@ class LayoutPanelTreeModel : public QAbstractItemModel, public QQmlParserStatus,
     Q_PROPERTY(bool isEmpty READ isEmpty NOTIFY isEmptyChanged)
     Q_PROPERTY(QString addInstrumentsKeyboardShortcut READ addInstrumentsKeyboardShortcut NOTIFY addInstrumentsKeyboardShortcutChanged)
     Q_PROPERTY(int selectedItemsType READ selectedItemsType NOTIFY selectedItemsTypeChanged)
+    Q_PROPERTY(bool isStaveSharingEnabled READ isStaveSharingEnabled NOTIFY isStaveSharingEnabledChanged FINAL)
 
     QML_ELEMENT
 
-    muse::ContextInject<context::IGlobalContext> context = { this };
+    muse::GlobalInject<muse::shortcuts::ICommandShortcutsRegister> commandShortcutsRegister;
+    muse::ContextInject<project::IProjectSession> context = { this };
     muse::ContextInject<notation::ISelectInstrumentsScenario> selectInstrumentsScenario = { this };
-    muse::ContextInject<muse::actions::IActionsDispatcher> dispatcher = { this };
-    muse::ContextInject<muse::shortcuts::IShortcutsRegister> shortcutsRegister = { this };
+    muse::ContextInject<muse::rcommand::ICommandDispatcher> commandDispatcher = { this };
     muse::ContextInject<muse::IInteractive> interactive = { this };
 
 public:
@@ -94,7 +90,10 @@ public:
     QString addInstrumentsKeyboardShortcut() const;
     int selectedItemsType() const;
 
+    bool isStaveSharingEnabled() const;
+
     Q_INVOKABLE void load();
+    Q_INVOKABLE void toggleStaveSharing(bool on);
     Q_INVOKABLE void setLayoutPanelVisible(bool visible);
     Q_INVOKABLE void selectRow(const QModelIndex& rowIndex);
     Q_INVOKABLE void clearSelection();
@@ -105,14 +104,14 @@ public:
     Q_INVOKABLE void removeSelectedRows();
     Q_INVOKABLE void changeVisibilityOfSelectedRows(bool visible);
     Q_INVOKABLE void changeVisibility(const QModelIndex& index, bool visible);
+    Q_INVOKABLE void changeEnabledOfSelectedRows(bool enable);
+    Q_INVOKABLE void changeEnabled(const QModelIndex& index, bool enable);
 
     Q_INVOKABLE void startActiveDrag();
     Q_INVOKABLE void endActiveDrag();
 
     Q_INVOKABLE bool moveRows(const QModelIndex& sourceParent, int sourceRow, int count, const QModelIndex& destinationParent,
                               int destinationChild) override;
-
-    Q_INVOKABLE QItemSelectionModel* selectionModel() const;
 
 signals:
     void isMovingUpAvailableChanged(bool isMovingUpAvailable);
@@ -123,6 +122,7 @@ signals:
     void isEmptyChanged();
     void addInstrumentsKeyboardShortcutChanged();
     void selectedItemsTypeChanged(int type);
+    void isStaveSharingEnabledChanged(bool enabled);
 
 private slots:
     void updateRearrangementAvailability();
@@ -131,6 +131,7 @@ private slots:
     void updateRemovingAvailability();
     void updateSelectedItemsType();
     void updateIsAddingSystemMarkingsAvailable();
+    void updateIsStaveSharingEnabled();
 
 private:
     void classBegin() override;
@@ -153,14 +154,15 @@ private:
     void onBeforeChangeNotation();
     void setLoadingBlocked(bool blocked);
 
-    static void sortParts(notation::PartList& parts, notation::PartList& referenceParts);
+    using PartList = std::vector<const engraving::Part*>;
+    static void sortParts(PartList& parts, const PartList& referenceParts);
 
     void setupPartsConnections();
     void setupStavesConnections(const muse::ID& partId);
     void setupNotationConnections();
 
     void updateSelectedRows();
-    void onScoreChanged(const mu::engraving::ScoreChanges& changes = {});
+    void onScoreChanged(const mu::engraving::ScoreChanges& changes);
 
     void clear();
     void deleteItems();
@@ -174,6 +176,7 @@ private:
     bool needWarnOnRemoveRows(int row, int count);
     bool warnAboutRemovingInstrumentsIfNecessary(int count);
 
+    AbstractLayoutPanelTreeItem* buildSharedPartItem(const notation::Part* part);
     AbstractLayoutPanelTreeItem* buildMasterPartItem(const notation::Part* masterPart);
     AbstractLayoutPanelTreeItem* buildMasterStaffItem(const mu::notation::Staff* masterStaff, QObject* parent);
     AbstractLayoutPanelTreeItem* buildSystemObjectsLayerItem(const mu::notation::Staff* masterStaff,
@@ -191,6 +194,8 @@ private:
     bool m_isLoadingBlocked = false;
     bool m_notationChangedWhileLoadingWasBlocked = false;
     bool m_isAddingSystemMarkingsAvailable = false;
+
+    bool m_isStaveSharingEnabled = false;
 
     LayoutPanelItemType::ItemType m_selectedItemsType = LayoutPanelItemType::ItemType::UNDEFINED;
 

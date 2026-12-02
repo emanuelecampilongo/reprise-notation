@@ -26,12 +26,22 @@
 #include <QJsonArray>
 #include <QJsonParseError>
 
-#include "defer.h"
+#include "global/defer.h"
 #include "global/io/file.h"
+#include "global/io/filestream.h"
 #include "global/io/dir.h"
 
 #include "engraving/dom/masterscore.h"
 #include "engraving/infrastructure/mscio.h"
+
+#include "notation/iexcerptnotation.h" // IWYU pragma: keep
+#include "notation/imasternotation.h"
+#include "notation/inotation.h"
+#include "notation/inotationelements.h" // IWYU pragma: keep
+#include "notation/inotationinteraction.h"
+#include "notation/inotationselectionfilter.h" // IWYU pragma: keep
+
+#include "project/iprojectaudiosettings.h" // IWYU pragma: keep
 
 #include "convertercodes.h"
 #include "compat/backendapi.h"
@@ -50,6 +60,74 @@ static const std::string PDF_SUFFIX = "pdf";
 static const std::string PNG_SUFFIX = "png";
 static const std::string SVG_SUFFIX = "svg";
 static const std::string MP3_SUFFIX = "mp3";
+
+//! NOTE: Returns the dirs of the path that don't exist yet, from the deepest one to the topmost one
+static paths_t missingDirs(const path_t& dirPath)
+{
+    paths_t missing;
+    path_t dir = dirPath;
+
+    while (!dir.empty() && !Dir(dir).exists()) {
+        missing.push_back(dir);
+
+        const path_t parent = io::absoluteDirpath(dir);
+        if (parent == dir) {
+            break;
+        }
+
+        dir = parent;
+    }
+
+    return missing;
+}
+
+//! NOTE: Write directly to the file, some writers (e.g. video) write to the "file_path" themselves
+Ret ConverterController::writeNotationToFile(INotationWriterPtr writer, INotationPtr notation, const path_t& filePath,
+                                             const INotationWriter::Options& options, const path_t& dirPath) const
+{
+    const path_t outDir = io::absoluteDirpath(filePath);
+    const paths_t createdDirs = missingDirs(outDir);
+
+    Ret ret = Dir::mkpath(outDir);
+    if (!ret) {
+        LOGE() << "failed to create dir: " << outDir << ", err: " << ret.toString();
+        return make_ret(Err::OutFileFailedOpen);
+    }
+
+    //! NOTE: Don't leave behind the dirs created for the output file if the convert fails.
+    //!       Remove them bottom-up and only while they are empty, so that files written there by others are kept
+    auto removeCreatedDirs = [this, &createdDirs]() {
+        for (const path_t& dir : createdDirs) {
+            if (!fileSystem()->remove(dir, /*onlyIfEmpty*/ true)) {
+                break;
+            }
+        }
+    };
+
+    FileStream outFile(filePath);
+    outFile.setMeta("file_path", filePath.toStdString());
+    if (!dirPath.empty()) {
+        outFile.setMeta("dir_path", dirPath.toStdString());
+    }
+
+    if (!outFile.open(IODevice::WriteOnly)) {
+        LOGE() << "failed to open file: " << filePath;
+        removeCreatedDirs();
+        return make_ret(Err::OutFileFailedOpen);
+    }
+
+    ret = writer->write(notation, outFile, options);
+    outFile.close();
+
+    if (!ret || outFile.hasError()) {
+        LOGE() << "failed write, err: " << (ret ? outFile.errorString() : ret.toString()) << ", path: " << filePath;
+        File::remove(filePath);
+        removeCreatedDirs();
+        return make_ret(Err::OutFileFailedWrite);
+    }
+
+    return make_ok();
+}
 
 Ret ConverterController::batchConvert(const path_t& batchJobFile, const OpenParams& openParams,
                                       const String& soundProfile, const UriQuery& extensionUri,
@@ -193,10 +271,10 @@ Ret ConverterController::convertFile(const muse::io::path_t& in, const muse::io:
         masterScore->doLayout();
     }
 
-    globalContext()->setCurrentProject(notationProject);
+    projectSession()->setProject(notationProject);
 
     DEFER {
-        globalContext()->setCurrentProject(nullptr);
+        projectSession()->setProject(nullptr);
     };
 
     // Check if this is a part conversion job
@@ -410,27 +488,16 @@ RetVal<ConverterController::BatchJob> ConverterController::parseBatchJob(const m
 Ret ConverterController::convertByExtension(INotationWriterPtr writer, INotationPtr notation, const muse::io::path_t& out,
                                             const muse::UriQuery& extensionUri)
 {
+    extensions::ExtensionUri uri = extensionUri.uri();
+    extensions::ExtensionActionCode actionCode = extensionUri.param("action", Val("main")).toString();
+
     //! NOTE First we do the extension, it can modify the notation (score)
-    Ret ret = extensionsProvider()->perform(extensionUri);
+    Ret ret = extensionsProvider()->perform(uri, actionCode);
     if (!ret) {
         return ret;
     }
 
-    File file(out);
-    if (!file.open(File::WriteOnly)) {
-        return make_ret(Err::OutFileFailedOpen);
-    }
-
-    file.setMeta("file_path", out.toStdString());
-    ret = writer->write(notation, file);
-    if (!ret) {
-        LOGE() << "failed write, err: " << ret.toString() << ", path: " << out;
-        return make_ret(Err::OutFileFailedWrite);
-    }
-
-    file.close();
-
-    return make_ret(Ret::Code::Ok);
+    return writeNotationToFile(writer, notation, out);
 }
 
 bool ConverterController::isConvertPageByPage(const std::string& suffix) const
@@ -466,49 +533,17 @@ muse::Ret ConverterController::convertPage(INotationWriterPtr writer, INotationP
 {
     TRACEFUNC;
 
-    File file(filePath);
-    if (!file.open(File::WriteOnly)) {
-        return make_ret(Err::OutFileFailedOpen);
-    }
-
     const INotationWriter::Options options {
         { INotationWriter::OptionKey::PAGE_NUMBER, Val(static_cast<int>(pageNum)) },
     };
 
-    file.setMeta("file_path", filePath.toStdString());
-
-    if (!dirPath.empty()) {
-        file.setMeta("dir_path", dirPath.toStdString());
-    }
-
-    Ret ret = writer->write(notation, file, options);
-    if (!ret) {
-        return make_ret(Err::OutFileFailedWrite);
-    }
-
-    file.close();
-
-    return make_ok();
+    return writeNotationToFile(writer, notation, filePath, options, dirPath);
 }
 
 Ret ConverterController::convertFullNotation(INotationWriterPtr writer, INotationPtr notation, const muse::io::path_t& out,
                                              const project::INotationWriter::Options& options) const
 {
-    File file(out);
-    if (!file.open(File::WriteOnly)) {
-        return make_ret(Err::OutFileFailedOpen);
-    }
-
-    file.setMeta("file_path", out.toStdString());
-    Ret ret = writer->write(notation, file, options);
-    if (!ret) {
-        LOGE() << "failed write, err: " << ret.toString() << ", path: " << out;
-        return make_ret(Err::OutFileFailedWrite);
-    }
-
-    file.close();
-
-    return make_ret(Ret::Code::Ok);
+    return writeNotationToFile(writer, notation, out, options);
 }
 
 Ret ConverterController::convertScorePartsToPdf(INotationWriterPtr writer, IMasterNotationPtr masterNotation,
@@ -525,18 +560,10 @@ Ret ConverterController::convertScorePartsToPdf(INotationWriterPtr writer, IMast
         QString baseName = QString::fromStdString(io::completeBasename(out).toStdString());
         muse::io::path_t partOut = io::dirpath(out) + "/" + baseName.replace("*", partName).toStdString() + ".pdf";
 
-        File file(partOut);
-        if (!file.open(File::WriteOnly)) {
-            return make_ret(Err::OutFileFailedOpen);
-        }
-
-        Ret ret = writer->write(e->notation(), file, options);
+        Ret ret = writeNotationToFile(writer, e->notation(), partOut, options);
         if (!ret) {
-            LOGE() << "failed write, err: " << ret.toString() << ", path: " << partOut;
-            return make_ret(Err::OutFileFailedWrite);
+            return ret;
         }
-
-        file.close();
     }
 
     return make_ret(Ret::Code::Ok);
@@ -574,19 +601,10 @@ Ret ConverterController::convertScorePartsToMp3(INotationWriterPtr writer, IMast
         QString baseName = QString::fromStdString(io::completeBasename(out).toStdString());
         muse::io::path_t partOut = io::dirpath(out) + "/" + baseName.replace("*", partName).toStdString() + ".mp3";
 
-        File file(partOut);
-        if (!file.open(File::WriteOnly)) {
-            return make_ret(Err::OutFileFailedOpen);
-        }
-
-        file.setMeta("file_path", partOut.toStdString());
-        Ret ret = writer->write(e->notation(), file, options);
+        Ret ret = writeNotationToFile(writer, e->notation(), partOut, options);
         if (!ret) {
-            LOGE() << "failed write, err: " << ret.toString() << ", path: " << partOut;
-            return make_ret(Err::OutFileFailedWrite);
+            return ret;
         }
-
-        file.close();
     }
 
     return make_ret(Ret::Code::Ok);
@@ -643,11 +661,6 @@ Ret ConverterController::writeTracksDiff(INotationProjectPtr project, const QJso
 {
     TRACEFUNC;
 
-    File file(path);
-    if (!file.open(File::WriteOnly)) {
-        return make_ret(Err::TracksDiffFileFailedOpen);
-    }
-
     QJsonObject root;
     root["oldTracks"] = oldTracks;
     root["newTracks"] = NotationMeta::tracksJsonArray(project->masterNotation()->notation());
@@ -656,7 +669,7 @@ Ret ConverterController::writeTracksDiff(INotationProjectPtr project, const QJso
     QByteArray qJson = document.toJson(QJsonDocument::Compact);
     ByteArray json = ByteArray::fromQByteArrayNoCopy(qJson);
 
-    return file.write(json);
+    return File::writeFile(path, json);
 }
 
 Ret ConverterController::exportScoreMedia(const muse::io::path_t& in, const muse::io::path_t& out,
@@ -665,28 +678,28 @@ Ret ConverterController::exportScoreMedia(const muse::io::path_t& in, const muse
 {
     TRACEFUNC;
 
-    return BackendApi::exportScoreMedia(in, out, highlightConfigPath, openParams);
+    return BackendApi::exportScoreMedia(iocContext(), in, out, highlightConfigPath, openParams);
 }
 
 Ret ConverterController::exportScoreMeta(const muse::io::path_t& in, const muse::io::path_t& out, const OpenParams& openParams)
 {
     TRACEFUNC;
 
-    return BackendApi::exportScoreMeta(in, out, openParams);
+    return BackendApi::exportScoreMeta(iocContext(), in, out, openParams);
 }
 
 Ret ConverterController::exportScoreParts(const muse::io::path_t& in, const muse::io::path_t& out, const OpenParams& openParams)
 {
     TRACEFUNC;
 
-    return BackendApi::exportScoreParts(in, out, openParams);
+    return BackendApi::exportScoreParts(iocContext(), in, out, openParams);
 }
 
 Ret ConverterController::exportScorePartsPdfs(const muse::io::path_t& in, const muse::io::path_t& out, const OpenParams& openParams)
 {
     TRACEFUNC;
 
-    return BackendApi::exportScorePartsPdfs(in, out, openParams);
+    return BackendApi::exportScorePartsPdfs(iocContext(), in, out, openParams);
 }
 
 Ret ConverterController::exportScoreTranspose(const muse::io::path_t& in, const muse::io::path_t& out, const std::string& optionsJson,
@@ -694,7 +707,7 @@ Ret ConverterController::exportScoreTranspose(const muse::io::path_t& in, const 
 {
     TRACEFUNC;
 
-    return BackendApi::exportScoreTranspose(in, out, optionsJson, openParams);
+    return BackendApi::exportScoreTranspose(iocContext(), in, out, optionsJson, openParams);
 }
 
 Ret ConverterController::exportScoreElements(const muse::io::path_t& in, const muse::io::path_t& out,
@@ -702,7 +715,7 @@ Ret ConverterController::exportScoreElements(const muse::io::path_t& in, const m
 {
     TRACEFUNC;
 
-    return BackendApi::exportScoreElements(in, out, openParams);
+    return BackendApi::exportScoreElements(iocContext(), in, out, openParams);
 }
 
 Ret ConverterController::exportScoreVideo(const muse::io::path_t& in, const muse::io::path_t& out, const OpenParams& openParams,
@@ -727,10 +740,10 @@ Ret ConverterController::exportScoreVideo(const muse::io::path_t& in, const muse
         return make_ret(Err::InFileFailedLoad);
     }
 
-    globalContext()->setCurrentProject(notationProject);
+    projectSession()->setProject(notationProject);
 
     DEFER {
-        globalContext()->setCurrentProject(nullptr);
+        projectSession()->setProject(nullptr);
     };
 
     const INotationWriter::Options options {
@@ -744,5 +757,5 @@ Ret ConverterController::updateSource(const muse::io::path_t& in, const std::str
 {
     TRACEFUNC;
 
-    return BackendApi::updateSource(in, newSource, forceMode);
+    return BackendApi::updateSource(iocContext(), in, newSource, forceMode);
 }

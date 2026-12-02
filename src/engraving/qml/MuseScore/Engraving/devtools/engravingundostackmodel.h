@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: GPL-3.0-only
  * MuseScore-CLA-applies
  *
- * MuseScore
+ * MuseScore Studio
  * Music Composition & Notation
  *
  * Copyright (C) 2021 MuseScore Limited and others
@@ -27,18 +27,19 @@
 
 #include "async/asyncable.h"
 
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 #include "modularity/ioc.h"
 
 namespace mu::engraving {
-class UndoCommand;
+class UndoableCommand;
+class UndoableTransaction;
 
 class EngravingUndoStackModel : public QAbstractItemModel, public muse::async::Asyncable, public muse::Contextable
 {
     Q_OBJECT
     QML_ELEMENT;
 
-    muse::ContextInject<context::IGlobalContext> context = { this };
+    muse::ContextInject<project::IProjectSession> context = { this };
 
 public:
     EngravingUndoStackModel(QObject* parent = 0);
@@ -81,11 +82,11 @@ private:
 
     void onNotationChanged();
 
-    Item* createItem(Item* parent, const engraving::UndoCommand* undoCommand, bool isCurrent = false);
+    Item* createItem(Item* parent, const engraving::UndoableTransaction* transaction, bool isCurrent = false);
+    Item* createItem(Item* parent, const engraving::UndoableCommand* command, bool isCurrent = false);
     Item* itemByModelIndex(const QModelIndex& index) const;
-    QVariantMap makeData(const mu::engraving::EngravingObject* el) const;
 
-    void load(const engraving::UndoCommand* undoCommand, Item* parent);
+    void load(const engraving::UndoableTransaction* transaction, Item* parent);
 
     Item* m_rootItem = nullptr;
     QHash<quintptr, Item*> m_allItems;

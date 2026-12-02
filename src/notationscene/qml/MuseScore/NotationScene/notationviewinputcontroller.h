@@ -23,23 +23,28 @@
 
 #include <QtEvents>
 
+#include "../../../internal/inotationviewcontroller.h"
+
 #include "modularity/ioc.h"
 
-#include "actions/iactionsdispatcher.h"
-#include "actions/actionable.h"
 #include "async/asyncable.h"
 
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 
 #include "notation/inotationinteraction.h"
 #include "notation/inotationplayback.h"
 #include "notation/inotationconfiguration.h"
+#include "notation/inotationcontextconfiguration.h"
+#include "notation/types/viewmode.h"
+
+#include "notationscene/inotationcommandscontroller.h"
 
 #include "playback/iplaybackcontroller.h"
 
 #include "global/iglobalconfiguration.h"
 #include "ui/idragcontroller.h"
 #include "ui/iuiconfiguration.h"
+#include "rcommand/icommanddispatcher.h"
 
 #include "abstractelementpopupmodel.h"
 
@@ -71,11 +76,11 @@ public:
     virtual muse::RectF fromLogical(const muse::RectF& r) const = 0;
 
     virtual bool isNoteEnterMode() const = 0;
-    virtual bool usesRepriseRangeCopy() const { return false; }
-    virtual bool usesRepriseEditing() const { return false; }
 
     virtual void showContextMenu(const ElementType& elementType, const QPointF& pos) = 0;
     virtual void hideContextMenu() = 0;
+
+    virtual void showSearch() = 0;
 
     virtual void showElementPopup(const ElementType& elementType) = 0;
     virtual void hideElementPopup(const ElementType& elementType) = 0;
@@ -88,35 +93,60 @@ public:
     virtual INotationPlaybackPtr notationPlayback() const = 0;
 
     virtual QQuickItem* asItem() = 0;
+
+    virtual void scheduleRedraw(const muse::RectF& rect = muse::RectF()) = 0;
 };
 
-class NotationViewInputController : public muse::actions::Actionable, public muse::Contextable, public muse::async::Asyncable
+class NotationViewInputController : public INotationViewController, public muse::Contextable, public muse::async::Asyncable
 {
 public:
     muse::GlobalInject<muse::IGlobalConfiguration> globalConfiguration;
     muse::GlobalInject<INotationConfiguration> configuration;
     muse::GlobalInject<muse::ui::IUiConfiguration> uiConfiguration;
-    muse::ContextInject<muse::actions::IActionsDispatcher> dispatcher = { this };
+    muse::ContextInject<INotationContextConfiguration> contextConfiguration = { this };
+    muse::ContextInject<muse::rcommand::ICommandDispatcher> commandDispatcher = { this };
     muse::ContextInject<playback::IPlaybackController> playbackController = { this };
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
     muse::ContextInject<muse::ui::IDragController> dragController = { this };
+    muse::ContextInject<INotationCommandsController> commandsController = { this };
 
 public:
     NotationViewInputController(IControlledView* view, const muse::modularity::ContextPtr& iocCtx);
+    ~NotationViewInputController();
 
     void init();
+    void deinit();
+
+    // INotationViewController
+    void zoomIn() override;
+    void zoomOut() override;
+    void zoomToPageWidth() override;
+    void zoomToWholePage() override;
+    void zoomToTwoPages() override;
+    void setZoom(int zoomPercentage) override;
+
+    void setViewMode(ViewMode viewMode) override;
+
+    void nextScreen() override;
+    void previousScreen() override;
+    void nextPage() override;
+    void previousPage() override;
+    void startOfScore() override;
+    void endOfScore() override;
+
+    void openContextMenuOfSelection() override;
+
+    void togglePopupForItemIfSupports(const EngravingItem* item) override;
+
+    void showSearch() override;
+
+    void redrawView() override;
+    // -----------------------
 
     void initZoom();
-    void initCanvasPos();
     void updateZoomAfterSizeChange();
-    void zoomIn();
-    void zoomOut();
-    void nextScreen();
-    void previousScreen();
-    void nextPage();
-    void previousPage();
-    void startOfScore();
-    void endOfScore();
+
+    void initCanvasPos();
 
     bool readonly() const;
     void setReadonly(bool readonly);
@@ -130,8 +160,6 @@ public:
     void hoverMoveEvent(QHoverEvent* event);
     void hoverLeaveEvent(QHoverEvent* event);
     bool shortcutOverrideEvent(QKeyEvent* event);
-    bool hasNativeEscapePriority(bool repriseOwnsMouse = false) const;
-    mu::engraving::EngravingItem* hitElementAtViewPosition(const QPointF& position) const;
     void keyPressEvent(QKeyEvent* event);
     void keyReleaseEvent(QKeyEvent* event);
     void inputMethodEvent(QInputMethodEvent* event);
@@ -157,31 +185,23 @@ private:
 
     void onNotationChanged();
 
-    void zoomToPageWidth();
     void doZoomToPageWidth();
-    void zoomToWholePage();
     void doZoomToWholePage();
-    void zoomToTwoPages();
     void doZoomToTwoPages();
-    void moveScreen(int direction);
-    void movePage(int direction);
-
     int currentZoomIndex() const;
     int currentZoomPercentage() const;
     muse::PointF findZoomFocusPoint() const;
-    void setScaling(qreal scaling, const muse::PointF& pos = muse::PointF(), bool overrideZoomType = true);
-    void setZoom(int zoomPercentage, const muse::PointF& pos = muse::PointF());
-
+    void doSetZoom(int zoomPercentage, const muse::PointF& pos);
     qreal scalingFromZoomPercentage(int zoomPercentage) const;
     int zoomPercentageFromScaling(qreal scaling) const;
 
-    void setViewMode(const ViewMode& viewMode);
+    void moveScreen(int direction);
+    void movePage(int direction);
+
+    void setScaling(qreal scaling, const muse::PointF& pos = muse::PointF(), bool overrideZoomType = true);
 
     void startDragElements(ElementType elementsType, const muse::PointF& elementsOffset);
-    mu::engraving::Note* repriseRepitchNoteAt(const muse::PointF& position) const;
-    void showRepriseRepitchPreview(const muse::PointF& position);
 
-    void togglePopupForItemIfSupports(const EngravingItem* item);
     void updateShadowNotePopupVisibility(bool forceHide = false);
 
     float hitWidth() const;
@@ -202,9 +222,8 @@ private:
     void cycleOverlappingHitElements(const std::vector<EngravingItem*>& hitElements, staff_idx_t hitStaffIndex);
     bool mousePress_considerDragOutgoingRange(const ClickContext& ctx);
     bool mousePress_considerStartPasteRangeOnRelease(const ClickContext& ctx);
-    bool prepareRangeCopy(bool preserveMeasureAlignment);
     void handleLeftClick(const ClickContext& ctx);
-    void handleRightClick(const ClickContext& ctx);
+    void handleRightClick();
     void handleLeftClickRelease(const QPointF& releasePoint);
 
     bool startTextEditingAllowed() const;
@@ -226,10 +245,7 @@ private:
         enum DragAction {
             DragOutgoingElement,
             DragOutgoingRange,
-            RepriseRangeCopyPending,
             PasteRangeOnRelease,
-            RepriseSingleCopyPending,
-            PasteSingleOnRelease,
             Other,
             Nothing
         } dragAction = Other;
@@ -257,7 +273,6 @@ private:
     bool m_hitElementWasAlreadySingleSelected = false;
     bool m_shouldSelectOnLeftClickRelease = false;
     bool m_shouldStartEditOnLeftClickRelease = false;
-    bool m_repriseRepitchClick = false;
     bool m_ignoreNextMouseContextMenuEvent = false;
 };
 }

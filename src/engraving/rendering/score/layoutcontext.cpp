@@ -22,8 +22,10 @@
 #include "layoutcontext.h"
 
 #include "editing/addremoveelement.h"
+#include "editing/editpagelocks.h"
 #include "editing/editsystemlocks.h"
 #include "editing/mscoreview.h"
+#include "editing/transaction/transaction.h"
 #include "style/defaultstyle.h"
 
 #include "dom/score.h"
@@ -114,9 +116,9 @@ bool LayoutConfiguration::isVerticalSpreadEnabled() const
 double LayoutConfiguration::maxSystemDistance() const
 {
     if (isVerticalSpreadEnabled()) {
-        return style().styleMM(Sid::maxSystemSpread);
+        return style().styleAbsolute(Sid::maxSystemSpread);
     } else {
-        return style().styleMM(Sid::maxSystemDistance);
+        return style().styleAbsolute(Sid::maxSystemDistance);
     }
 }
 
@@ -158,6 +160,14 @@ size_t DomAccessor::visiblePartCount() const
         return 0;
     }
     return score()->visiblePartCount();
+}
+
+std::vector<Part*> DomAccessor::visibleParts() const
+{
+    IF_ASSERT_FAILED(score()) {
+        return {};
+    }
+    return score()->visibleParts();
 }
 
 size_t DomAccessor::npages() const
@@ -210,6 +220,15 @@ size_t DomAccessor::nstaves() const
         return 0;
     }
     return score()->nstaves();
+}
+
+size_t DomAccessor::visibleStaffCount() const
+{
+    IF_ASSERT_FAILED(score()) {
+        return 0;
+    }
+
+    return score()->visibleStavesCount();
 }
 
 const std::vector<Staff*>& DomAccessor::staves() const
@@ -358,7 +377,7 @@ const ChordRest* DomAccessor::findCR(Fraction tick, track_idx_t track) const
     return score()->findCR(tick, track);
 }
 
-const SystemLocks* DomAccessor::systemLocks() const
+const RangeLocks* DomAccessor::systemLocks() const
 {
     IF_ASSERT_FAILED(score()) {
         return nullptr;
@@ -366,9 +385,22 @@ const SystemLocks* DomAccessor::systemLocks() const
     return score()->systemLocks();
 }
 
+const RangeLocks* DomAccessor::pageLocks() const
+{
+    IF_ASSERT_FAILED(score()) {
+        return nullptr;
+    }
+    return score()->pageLocks();
+}
+
 const PaddingTable& DomAccessor::paddingTable() const
 {
-    return score()->paddingTable();
+    return score()->paddingTables().horizontalPaddingTable();
+}
+
+const std::vector<BracketItem*>& DomAccessor::brackets(staff_idx_t staffIdx) const
+{
+    return score()->brackets(staffIdx);
 }
 
 ChordRest* DomAccessor::findCR(Fraction tick, track_idx_t track)
@@ -387,15 +419,7 @@ MeasureBase* DomAccessor::first()
     return score()->first();
 }
 
-RootItem* DomAccessor::rootItem() const
-{
-    IF_ASSERT_FAILED(score()) {
-        return nullptr;
-    }
-    return score()->rootItem();
-}
-
-compat::DummyElement* DomAccessor::dummyParent() const
+DummyParent* DomAccessor::dummyParent() const
 {
     IF_ASSERT_FAILED(score()) {
         return nullptr;
@@ -438,12 +462,12 @@ void DomAccessor::undoRemoveElement(EngravingItem* item)
     score()->undoRemoveElement(item);
 }
 
-void DomAccessor::undo(UndoCommand* cmd, EditData* ed) const
+void DomAccessor::undo(UndoableCommand* cmd) const
 {
     IF_ASSERT_FAILED(score()) {
         return;
     }
-    score()->undo(cmd, ed);
+    score()->undo(cmd);
 }
 
 void DomAccessor::addElement(EngravingItem* item)
@@ -462,12 +486,22 @@ void DomAccessor::removeElement(EngravingItem* item)
     score()->removeElement(item);
 }
 
-void DomAccessor::updateSystemLocksOnCreateMMRest(Measure* first, Measure* last)
+void DomAccessor::updateLocksOnCreateMMRest(Measure* first, Measure* last)
 {
     IF_ASSERT_FAILED(score()) {
         return;
     }
-    EditSystemLocks::updateSystemLocksOnCreateMMRests(score(), first, last);
+    Transaction& tx = score()->transactionManager()->currentOrDummyTransaction();
+    EditPageLocks::updatePageLocksOnCreateMMRests(tx, score(), first, last);
+    EditSystemLocks::updateSystemLocksOnCreateMMRests(tx, score(), first, last);
+}
+
+void DomAccessor::undoChangeParent(EngravingItem* element, EngravingItem* parent, staff_idx_t staff, bool changeLinksParents)
+{
+    IF_ASSERT_FAILED(score()) {
+        return;
+    }
+    score()->undoChangeParent(element, parent, staff, changeLinksParents);
 }
 
 void DomAccessor::addUnmanagedSpanner(Spanner* s)
@@ -569,10 +603,6 @@ LayoutContext::LayoutContext(Score* score)
 
 LayoutContext::~LayoutContext()
 {
-    for (Spanner* s : m_state.processedSpanners()) {
-        TLayout::layoutSystemsDone(s);
-    }
-
     for (MuseScoreView* v : m_score->getViewer()) {
         v->layoutChanged();
     }

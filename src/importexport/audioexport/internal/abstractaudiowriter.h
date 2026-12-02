@@ -27,7 +27,7 @@
 #include "audio/main/iplayback.h"
 #include "audio/main/istartaudiocontroller.h"
 #include "iaudioexportconfiguration.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 #include "playback/iplaybackcontroller.h"
 #include "global/iapplication.h"
 
@@ -38,11 +38,8 @@ class AbstractAudioWriter : public project::INotationWriter, public muse::Contex
 {
 public:
     muse::GlobalInject<IAudioExportConfiguration> configuration;
-    muse::ContextInject<muse::audio::IPlayback> playback = { this };
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
-    muse::ContextInject<muse::audio::IStartAudioController> startAudioController = { this };
-    muse::ContextInject<playback::IPlaybackController> playbackController  = { this };
-    muse::ContextInject<muse::IApplication> application  = { this };
+    muse::GlobalInject<muse::IApplication> application;
+    muse::GlobalInject<muse::audio::IStartAudioController> startAudioController;
 
 public:
     AbstractAudioWriter(const muse::modularity::ContextPtr& iocCtx)
@@ -63,13 +60,16 @@ protected:
                              const Options& options = Options());
 
 private:
-    void doWrite(const QString& path, const muse::audio::SoundTrackFormat& format);
+    void doWrite(muse::io::IODevice& dstDevice, const muse::audio::SoundTrackFormat& format);
 
     UnitType unitTypeFromOptions(const Options& options) const;
 
+    muse::modularity::ContextPtr m_iocContext;
     muse::Progress m_progress;
     bool m_isCompleted = false;
     muse::Ret m_writeRet;
+
+    notation::INotationPtr m_notationForRestore;
 };
 }
 

@@ -35,8 +35,9 @@ using namespace mu::notation;
 using namespace mu::engraving;
 using namespace muse::draw;
 
-NotationPainting::NotationPainting(Notation* notation, const muse::modularity::ContextPtr& ctx)
-    : muse::Contextable(ctx), m_notation(notation)
+NotationPainting::NotationPainting(Notation* notation)
+    : muse::Contextable(notation->iocContext())
+    , m_notation(notation)
 {
 }
 
@@ -183,16 +184,26 @@ void NotationPainting::paintPageSheet(Painter* painter, const Page* page, const 
     }
 }
 
-void NotationPainting::paintView(Painter* painter, const RectF& frameRect, bool isPrinting, int visibleVoice)
+void NotationPainting::paintView(Painter* painter, const RectF& frameRect, bool isPrinting, bool isAutomation)
 {
     Options opt;
-    opt.visibleVoice = visibleVoice;
     opt.isSetViewport = false;
     opt.isMultiPage = true;
     opt.frameRect = frameRect;
     opt.deviceDpi = uiConfiguration()->logicalDpi();
     opt.isPrinting = isPrinting;
     opt.invertColors = configuration()->shouldInvertScore();
+
+    if (isAutomation) {
+        opt.overrideItemColor = [](const EngravingItem* item, Color defaultColor) {
+            if (item->isDynamic() || item->isHairpinSegment()) {
+                return defaultColor;
+            }
+            defaultColor.setAlpha(defaultColor.alpha() * 0.4f);
+            return defaultColor;
+        };
+    }
+
     doPaint(painter, opt);
 }
 

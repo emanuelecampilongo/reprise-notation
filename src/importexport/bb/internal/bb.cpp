@@ -49,6 +49,7 @@
 #include "engraving/dom/text.h"
 #include "engraving/dom/tie.h"
 #include "engraving/dom/utils.h"
+#include "engraving/editing/editenharmonicspelling.h"
 #include "engraving/editing/transpose.h"
 #include "engraving/engravingerrors.h"
 
@@ -524,7 +525,7 @@ Err importBB(MasterScore* score, const QString& name)
     //---------------------------------------------------
 
     for (int i = 0; i < bb.measures(); ++i) {
-        Measure* measure  = Factory::createMeasure(score->dummy()->system());
+        Measure* measure  = Factory::createMeasure(score);
         Fraction tick = Fraction::fromTicks(score->sigmap()->bar2tick(i, 0));
         measure->setTick(tick);
         Fraction ts = score->sigmap()->timesig(tick.ticks()).timesig();
@@ -575,7 +576,7 @@ Err importBB(MasterScore* score, const QString& name)
         }
     }
 
-    score->spell();
+    EditEnharmonicSpelling::spell(score);
 
     //---------------------------------------------------
     //    create title
@@ -586,7 +587,7 @@ Err importBB(MasterScore* score, const QString& name)
     text->setPlainText(String::fromUtf8(bb.title()));
 
     if (!measureB->isVBox()) {
-        measureB = Factory::createTitleVBox(score->dummy()->system());
+        measureB = Factory::createTitleVBox(score);
         measureB->setNext(score->first());
         score->measures()->add(measureB);
     }
@@ -679,7 +680,7 @@ Err importBB(MasterScore* score, const QString& name)
         keysig->setKey(cKey, key);
         sks->add(keysig);
     }
-    score->setUpTempoMap();
+    score->updateTicksAndTimeSigMap();
     return engraving::Err::NoError;
 }
 
@@ -756,7 +757,7 @@ Fraction BBFile::processPendingNotes(Score* score, QList<MNote*>* notes, const F
         for (size_t i = 0; i < nl.size(); ++i) {
             const Event& mn = nl[i];
             Note* note = chord->findNote(mn.pitch());
-            n->ties[static_cast<int>(i)] = Factory::createTie(score->dummy());
+            n->ties[static_cast<int>(i)] = Factory::createTie(note);
             n->ties[static_cast<int>(i)]->setStartNote(note);
             note->setTieFor(n->ties[static_cast<int>(i)]);
         }
@@ -900,6 +901,18 @@ void BBFile::convertTrack(Score* score, BBTrack* track, int staffIdx)
             }
         }
     }
+}
+
+//---------------------------------------------------------
+//   quantizeLen
+//---------------------------------------------------------
+
+int quantizeLen(int len, int raster)
+{
+    if (raster == 0) {
+        return len;
+    }
+    return int(((float)len / raster) + 0.5) * raster;   //round to the closest multiple of raster
 }
 
 //---------------------------------------------------------

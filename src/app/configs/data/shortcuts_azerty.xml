@@ -579,6 +579,10 @@
     <seq>Shift+Down</seq>
     </SC>
   <SC>
+    <key>select-notes-in-chord</key>
+    <seq>Ctrl+Alt+A</seq>
+    </SC>
+  <SC>
     <key>scr-prev</key>
     <seq>PgUp</seq>
     </SC>
@@ -617,12 +621,20 @@
     <seq>Ctrl+D</seq>
     </SC>
   <SC>
-    <key>add-hairpin</key>
-    <seq>Shift+,</seq>
+    <key>add-hairpin</key><!-- crescendo -->
+    <seq>&lt;</seq>
     </SC>
   <SC>
-    <key>add-hairpin-reverse</key>
-    <seq>Shift+.</seq>
+    <key>add-hairpin-reverse</key><!-- diminuendo -->
+    <seq>&gt;</seq>
+    </SC>
+  <SC>
+    <key>increase-dynamic</key>
+    <seq>Alt+.</seq>
+    </SC>
+  <SC>
+    <key>decrease-dynamic</key>
+    <seq>Alt+,</seq>
     </SC>
   <SC>
     <key>time-delete</key>
@@ -753,6 +765,9 @@
   <SC>
     <key>tie</key>
     <seq>T</seq>
+    </SC>
+  <SC>
+    <key>acciaccatura</key>
     <seq>/</seq>
     <seq>Num+/</seq>
     </SC>
@@ -773,12 +788,12 @@
     <seq>Ctrl+Alt+4</seq>
     </SC>
   <SC>
-    <key>voice-assignment-all-in-instrument</key>
-    <seq>Ctrl+Alt+0</seq>
+    <key>voice-assignment-all-in-instrument</key><!-- avoid collision with 'stretch+', '}' ('Ctrl+Alt+0' or rather "AltGr+0') on German keyboards -->
+    <seq>Ctrl+Alt+5</seq>
     </SC>
   <SC>
     <key>voice-assignment-all-in-staff</key>
-    <seq>Ctrl+Alt+-</seq>
+    <seq>Ctrl+Alt+6</seq>
     </SC>
   <SC>
     <key>toggle-instruments</key>
@@ -891,6 +906,10 @@
     <seq>Ctrl+R</seq>
     </SC>
   <SC>
+    <key>freeze-current-placement</key>
+    <seq>Ctrl+Alt+Shift+F</seq>
+    </SC>
+  <SC>
     <key>show-keys</key>
     <seq>Shift+F2</seq>
     </SC>
@@ -960,7 +979,7 @@
     <autorepeat>0</autorepeat>
     </SC>
   <SC>
-    <key>inspector</key>
+    <key>toggle-properties-panel</key>
     <seq>F8</seq>
     <autorepeat>0</autorepeat>
     </SC>
@@ -1004,6 +1023,10 @@
   <SC>
     <key>make-into-system</key>
     <seq>Alt+S</seq>
+    </SC>
+  <SC>
+    <key>beam-selected-range</key>
+    <seq>Alt+=</seq>
     </SC>
 <!-- TAB specific shortcuts -->
   <SC>

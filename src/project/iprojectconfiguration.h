@@ -19,11 +19,12 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef MU_PROJECT_IPROJECTCONFIGURATION_H
-#define MU_PROJECT_IPROJECTCONFIGURATION_H
 
-#include <QStringList>
+#pragma once
+
 #include <QColor>
+#include <QStringList>
+#include <QUrl>
 
 #include "modularity/imoduleinterface.h"
 #include "async/channel.h"
@@ -31,8 +32,10 @@
 #include "io/path.h"
 #include "types/bytearray.h"
 
-#include "inotationproject.h"
+#include "inotationproject_fwd.h"
+#include "types/migrationtypes.h"
 #include "types/projecttypes.h"
+#include "types/savelocation.h"
 
 namespace mu::project {
 class IProjectConfiguration : MODULE_GLOBAL_INTERFACE
@@ -65,8 +68,9 @@ public:
     virtual muse::async::Channel<muse::io::path_t> userProjectsPathChanged() const = 0;
     virtual muse::io::path_t defaultUserProjectsPath() const = 0;
 
-    //! NOTE: best-guess directory to start browsing from in an "open file" dialog
-    virtual muse::io::path_t defaultOpenProjectsPath() const = 0;
+    //! NOTE: best-guess directory to start browsing from in the convert-to-score "open file" dialog
+    virtual muse::io::path_t defaultConvertFilePath() const = 0;
+    virtual void setLastOpenedConvertFilePath(const muse::io::path_t& path) = 0;
 
     virtual bool shouldAskSaveLocationType() const = 0;
     virtual void setShouldAskSaveLocationType(bool shouldAsk) = 0;
@@ -135,16 +139,15 @@ public:
 
     virtual muse::io::path_t newProjectTemporaryPath() const = 0;
 
-    virtual bool isAccessibleEnabled() const = 0;
-
     virtual bool shouldDestinationFolderBeOpenedOnExport() const = 0;
     virtual void setShouldDestinationFolderBeOpenedOnExport(bool shouldDestinationFolderBeOpenedOnExport) = 0;
 
-    virtual QUrl supportUrl() const = 0;
+    virtual QUrl supportForumUrl() const = 0;
 
     virtual QUrl dotComBugReportUrl() const = 0;
 
     virtual QUrl scoreUploadingGuidelinesUrl() const = 0;
+    virtual QUrl termsOfUseUrl() const = 0;
 
     virtual bool openDetailedProjectUploadedDialog() const = 0;
     virtual void setOpenDetailedProjectUploadedDialog(bool show) = 0;
@@ -176,12 +179,6 @@ public:
     virtual bool showConvertFileProcessingDialog() const = 0;
     virtual void setShowConvertFileProcessingDialog(bool show) = 0;
 
-    virtual muse::io::path_t convertedScoresPath() const = 0;
-    virtual muse::io::path_t pendingConvertsJsonPath() const = 0;
-
-    virtual std::string uniqueFileNameAddition(const muse::io::path_t& filename, const muse::io::path_t& folderPath,
-                                               const std::string& suffix = std::string()) const = 0;
+    virtual muse::io::path_t watchedConvertsJsonPath() const = 0;
 };
 }
-
-#endif // MU_PROJECT_IPROJECTCONFIGURATION_H

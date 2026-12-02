@@ -36,22 +36,6 @@ qt_add_qml_module(notationscene_qml
         abstractelementpopupmodel.h
         abstractnotationpaintview.cpp
         abstractnotationpaintview.h
-        reprisearticulationinputcontroller.cpp
-        reprisearticulationinputcontroller.h
-        reprisetimesignatureinputcontroller.cpp
-        reprisetimesignatureinputcontroller.h
-        repriseclefinputcontroller.cpp
-        repriseclefinputcontroller.h
-        reprisemeasureinputcontroller.cpp
-        reprisemeasureinputcontroller.h
-        repriseexpressioninputcontroller.cpp
-        repriseexpressioninputcontroller.h
-        repriseselectioninputcontroller.cpp
-        repriseselectioninputcontroller.h
-        reprisetoolmodel.cpp
-        reprisetoolmodel.h
-        reprisesmartshapepreviewmodel.cpp
-        reprisesmartshapepreviewmodel.h
         continuouspanel.cpp
         continuouspanel.h
         editgridsizedialogmodel.cpp
@@ -72,6 +56,8 @@ qt_add_qml_module(notationscene_qml
         elementpopups/shadownotepopupmodel.h
         elementpopups/staffvisibilitypopupmodel.cpp
         elementpopups/staffvisibilitypopupmodel.h
+        elementpopups/stavesharingchangepopupmodel.cpp
+        elementpopups/stavesharingchangepopupmodel.h
         elementpopups/stringtuningssettingsmodel.cpp
         elementpopups/stringtuningssettingsmodel.h
         internal/undohistorymodel.cpp
@@ -80,6 +66,8 @@ qt_add_qml_module(notationscene_qml
         internal/undoredotoolbarmodel.h
         loopmarker.cpp
         loopmarker.h
+        notationautomationcontroller.h
+        notationautomationcontroller.cpp
         notationcontextmenumodel.cpp
         notationcontextmenumodel.h
         notationnavigator.cpp
@@ -149,6 +137,8 @@ qt_add_qml_module(notationscene_qml
         styledialog/glissandosectionmodel.h
         styledialog/hammeronpullofftappingpagemodel.cpp
         styledialog/hammeronpullofftappingpagemodel.h
+        styledialog/instrumentnamespagemodel.cpp
+        styledialog/instrumentnamespagemodel.h
         styledialog/measurenumberspagemodel.cpp
         styledialog/measurenumberspagemodel.h
         styledialog/measurerepeatmodel.cpp
@@ -165,6 +155,8 @@ qt_add_qml_module(notationscene_qml
         styledialog/restspagemodel.h
         styledialog/slursandtiespagemodel.cpp
         styledialog/slursandtiespagemodel.h
+        styledialog/stavesharingpagemodel.cpp
+        styledialog/stavesharingpagemodel.h
         styledialog/styleitem.cpp
         styledialog/styleitem.h
         styledialog/tupletcenteringselectormodel.cpp
@@ -188,6 +180,7 @@ qt_add_qml_module(notationscene_qml
         elementpopups/PercussionNotePopupContent.qml
         elementpopups/ShadowNotePopup.qml
         elementpopups/StaffVisibilityPopup.qml
+        elementpopups/StaveSharingChangePopup.qml
         elementpopups/StringTuningsPopup.qml
         internal/CustomiseControlPanel.qml
         internal/CustomiseView.qml
@@ -204,8 +197,6 @@ qt_add_qml_module(notationscene_qml
         internal/VoicesPopup.qml
         NotationToolBar.qml
         NotationView.qml
-        RepriseToolPanel.qml
-        RepriseToolBar.qml
         NoteInputBar.qml
         PartsDialog.qml
         PercussionPanel.qml
@@ -226,6 +217,7 @@ qt_add_qml_module(notationscene_qml
         styledialog/GlissandoSection.qml
         styledialog/HammerOnPullOffTappingPage.qml
         styledialog/IconAndTextButtonSelector.qml
+        styledialog/InstrumentNamesPage.qml
         styledialog/ItemWithTitle.qml
         styledialog/LaissezVibrSection.qml
         styledialog/LineStyleSection.qml
@@ -236,8 +228,10 @@ qt_add_qml_module(notationscene_qml
         styledialog/RepeatBarlinesSection.qml
         styledialog/RepeatPage.qml
         styledialog/RestOffsetSelector.qml
+        styledialog/SelectableStyledImage.qml
         styledialog/SlursAndTiesPage.qml
         styledialog/SlursSection.qml
+        styledialog/StaveSharingPage.qml
         styledialog/StyleControlRowWithReset.qml
         styledialog/StyleDialogPage.qml
         styledialog/StyledImage.qml
@@ -258,20 +252,6 @@ qt_add_qml_module(notationscene_qml
         ZoomControl.qml
 
     RESOURCES
-        resources/reprise/select.svg
-        resources/reprise/simple_entry.svg
-        resources/reprise/speedy_entry.svg
-        resources/reprise/active_voice.svg
-        resources/reprise/measure.svg
-        resources/reprise/key_signature.svg
-        resources/reprise/expression.svg
-        resources/reprise/repeat_tool.svg
-        resources/reprise/smart_shape.svg
-        resources/reprise/articulation.svg
-        resources/reprise/change_clef.svg
-        resources/reprise/time_signature.svg
-        resources/reprise/LICENSE_LELAND_OFL_1.1.txt
-        resources/reprise/LEGGIMI.txt
         styledialog/accidentalImages/followOffset-OFF.png
         styledialog/accidentalImages/followOffset-ON.png
         styledialog/accidentalImages/octaveOffset-OFF.png
@@ -302,6 +282,18 @@ qt_add_qml_module(notationscene_qml
         styledialog/courtesyImages/repeats-on.png
         styledialog/hammerOnPullOffImages/hopoNotShowAll.png
         styledialog/hammerOnPullOffImages/hopoShowAll.png
+        styledialog/instrumentNamesImages/long-right-right.png
+        styledialog/instrumentNamesImages/long-center-right.png
+        styledialog/instrumentNamesImages/long-center-center.png
+        styledialog/instrumentNamesImages/long-left-right.png
+        styledialog/instrumentNamesImages/short-right-right.png
+        styledialog/instrumentNamesImages/short-center-right.png
+        styledialog/instrumentNamesImages/short-center-center.png
+        styledialog/instrumentNamesImages/short-left-right.png
+        styledialog/instrumentNamesImages/stack-horizontally.png
+        styledialog/instrumentNamesImages/stack-vertically.png
+        styledialog/instrumentNamesImages/groupBracket-align-include.png
+        styledialog/instrumentNamesImages/groupBracket-align-exclude.png
         styledialog/timeSigImages/timesig-above_staves.png
         styledialog/timeSigImages/timesig-across_staves.png
         styledialog/timeSigImages/timesig-courtesy-hang.png
@@ -332,6 +324,7 @@ target_include_directories(notationscene_qml PRIVATE
 )
 
 target_link_libraries(notationscene_qml PRIVATE
+    Qt::Widgets # for QApplication
     muse::uicomponents_qml
 )
 

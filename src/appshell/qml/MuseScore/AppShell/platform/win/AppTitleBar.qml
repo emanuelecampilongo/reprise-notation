@@ -59,38 +59,40 @@ Rectangle {
             id: menu
 
             Layout.alignment: Qt.AlignLeft | Qt.AlignVCenter
-            Layout.preferredWidth: width
-            Layout.preferredHeight: height
+            Layout.fillWidth: menu.truncated ? true : false
+            Layout.preferredWidth: implicitWidth
+            Layout.preferredHeight: implicitHeight
+
+            availableWidth: root.width - (content.spacing + titleLabel.minDistanceFromMenu + titleTextmetrics.width + content.spacing + systemButtons.width)
         }
 
         StyledTextLabel {
             id: titleLabel
 
-            Layout.fillWidth: true
+            readonly property int minDistanceFromMenu: 24
+
+            Layout.fillWidth: !menu.truncated ? true : false
             Layout.fillHeight: true
+            Layout.minimumWidth: titleTextmetrics.advanceWidth
 
             horizontalAlignment: Text.AlignLeft
             verticalAlignment: Text.AlignVCenter
             leftPadding: {
                 var parentCenterX = parent.width / 2
                 var expectedTextCenterX = parentCenterX - titleTextmetrics.width / 2
-                if (expectedTextCenterX > x) {
-                    return expectedTextCenterX - x
-                }
-
-                return 0
+                return Math.max(expectedTextCenterX - x, minDistanceFromMenu)
             }
 
             text: titleTextmetrics.elidedText
             textFormat: Text.RichText
-            font: ui.theme.defaultFont
+            font: ui.theme.bodyFont
 
             visible: root.windowVisibility !== Window.FullScreen
 
             TextMetrics {
                 id: titleTextmetrics
 
-                text: Qt.application.displayName
+                text: qsTrc("appshell", "MuseScore Studio")
                 font: titleLabel.font
                 elide: Qt.ElideRight
                 elideWidth: titleLabel.width
@@ -103,6 +105,7 @@ Rectangle {
             Layout.alignment: Qt.AlignRight | Qt.AlignVCenter
             Layout.preferredWidth: width
             Layout.preferredHeight: height
+            Layout.minimumWidth: width
 
             windowIsMiximized: root.windowVisibility === Window.Maximized
 

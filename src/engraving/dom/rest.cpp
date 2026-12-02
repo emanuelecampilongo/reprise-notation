@@ -28,9 +28,14 @@
 #include "containers.h"
 #include "translation.h"
 
-#include "../editing/addremoveelement.h"
+#include "iengravingconfiguration.h"
 
-#include "actionicon.h"
+#include "../editing/addremoveelement.h"
+#include "../editing/editchord.h"
+#include "../editing/editmeasurerepeat.h"
+#include "../editing/noteinput.h"
+#include "../editing/transaction/transaction.h"
+
 #include "articulation.h"
 #include "chord.h"
 #include "deadslapped.h"
@@ -42,7 +47,6 @@
 #include "segment.h"
 #include "staff.h"
 #include "stafftype.h"
-#include "parenthesis.h"
 
 #include "log.h"
 
@@ -54,23 +58,23 @@ namespace mu::engraving {
 //    Rest
 //--------------------------------------------------------
 
-Rest::Rest(Segment* parent)
+Rest::Rest(DummyParentOr<Segment> parent)
     : Rest(ElementType::REST, parent)
 {
 }
 
-Rest::Rest(const ElementType& type, Segment* parent)
+Rest::Rest(const ElementType& type, DummyParentOr<Segment> parent)
     : ChordRest(type, parent)
 {
     m_beamMode  = BeamMode::NONE;
 }
 
-Rest::Rest(Segment* parent, const TDuration& d)
+Rest::Rest(DummyParentOr<Segment> parent, const TDuration& d)
     : Rest(ElementType::REST, parent, d)
 {
 }
 
-Rest::Rest(const ElementType& type, Segment* parent, const TDuration& d)
+Rest::Rest(const ElementType& type, DummyParentOr<Segment> parent, const TDuration& d)
     : ChordRest(type, parent)
 {
     m_beamMode  = BeamMode::NONE;
@@ -190,14 +194,14 @@ bool Rest::acceptDrop(EditData& data) const
 //   drop
 //---------------------------------------------------------
 
-EngravingItem* Rest::drop(EditData& data)
+EngravingItem* Rest::drop(Transaction& tx, EditData& data)
 {
     EngravingItem* e = data.dropElement;
     switch (e->type()) {
     case ElementType::ARTICULATION:
     {
         Articulation* a = toArticulation(e);
-        if (!a->isFermata() || !score()->toggleArticulation(this, a)) {
+        if (!a->isFermata() || !EditChord::toggleArticulation(score(), this, a)) {
             delete e;
             e = nullptr;
         }
@@ -217,7 +221,7 @@ EngravingItem* Rest::drop(EditData& data)
             if (seg) {
                 const ChordRest* cr = toChordRest(seg->element(track()));
                 if (cr) {
-                    score()->nextInputPos(cr, false);
+                    NoteInput::nextInputPos(tx, score(), cr, false);
                 }
             }
         }
@@ -228,13 +232,13 @@ EngravingItem* Rest::drop(EditData& data)
         int numMeasures = toMeasureRepeat(e)->numMeasures();
         delete e;
         if (durationType().type() == DurationType::V_MEASURE) {
-            score()->cmdAddMeasureRepeat(measure(), numMeasures, staffIdx());
+            EditMeasureRepeat::addMeasureRepeat(tx, score(), measure(), numMeasures, staffIdx());
         }
         break;
     }
 
     default:
-        return ChordRest::drop(data);
+        return ChordRest::drop(tx, data);
     }
     return 0;
 }
@@ -306,7 +310,6 @@ void Rest::checkDots()
     int n = dots() - int(m_dots.size());
     for (int i = 0; i < n; ++i) {
         NoteDot* dot = Factory::createNoteDot(this);
-        dot->setParent(this);
         dot->setVisible(visible());
         score()->undoAddElement(dot);
     }
@@ -531,8 +534,8 @@ String Rest::screenReaderInfo() const
 
 void Rest::add(EngravingItem* e)
 {
-    if (e->explicitParent() != this) {
-        e->setParent(this);
+    if (e->ownershipParent() != this) {
+        e->setOwnershipParent(this);
     }
     e->setTrack(track());
 

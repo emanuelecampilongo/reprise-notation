@@ -33,6 +33,14 @@ import MuseScore.Playback
 Item {
     id: root
 
+    property bool viewOnly: false
+
+    readonly property color accent: ui.theme.accentColor
+    Rectangle {
+        anchors.fill: parent
+        color: root.accent
+    }
+
     NotationStatusBarModel {
         id: model
     }
@@ -51,6 +59,14 @@ Item {
         order: 0
         direction: NavigationPanel.Horizontal
         section: navSec
+    }
+
+    Rectangle {
+        anchors.top: statusBarRow.top
+        anchors.bottom: statusBarRow.bottom
+        anchors.right: parent.right
+        x: statusBarRow.x + onlineSoundsStatusView.x - statusBarRow.spacing
+        color: ui.theme.backgroundPrimaryColor
     }
 
     RowLayout {
@@ -75,6 +91,8 @@ Item {
             id: playbackLoadingInfo
             Layout.fillWidth: false
 
+            enabled: !root.viewOnly
+
             onStarted: {
                 visible = true
             }
@@ -97,8 +115,10 @@ Item {
             Layout.fillWidth: true
 
             text: model.accessibilityInfo
+            font: workspaceControl.textFont
             horizontalAlignment: Text.AlignLeft
 
+            enabled: !root.viewOnly
             visible: !hiddenControlsMenuButton.visible
         }
 
@@ -107,6 +127,8 @@ Item {
 
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredHeight: 28
+
+            enabled: !root.viewOnly
 
             navigationPanel: navPanel
             navigationOrder: 1
@@ -124,6 +146,7 @@ Item {
             orientation: Qt.Horizontal
 
             transparent: true
+            enabled: !root.viewOnly
             visible: statusBarRow.remainingSpace > width + concertPitchControl.width
 
             navigation.panel: navPanel
@@ -136,7 +159,7 @@ Item {
             StyledMenuLoader {
                 id: menuLoader
 
-                menuAnchorItem: ui.rootItem
+                menuAnchorItem: root.Window.window ? root.Window.window.contentItem : null
 
                 onHandleMenuItem: function(itemId) {
                     Qt.callLater(model.handleWorkspacesMenuItem, itemId)
@@ -154,7 +177,7 @@ Item {
             text: model.concertPitchItem.title
             icon: model.concertPitchItem.icon
             checked: model.concertPitchItem.checked
-            enabled: model.concertPitchItem.enabled
+            enabled: model.concertPitchItem.enabled && !root.viewOnly
             visible: statusBarRow.remainingSpace > width
 
             navigation.panel: navPanel
@@ -221,6 +244,7 @@ Item {
 
             Layout.alignment: Qt.AlignVCenter
 
+            enabled: !root.viewOnly
             visible: !concertPitchControl.visible ||
                      !workspaceControl.visible
 
@@ -242,14 +266,7 @@ Item {
             }
 
             onHandleMenuItem: function(itemId) {
-                switch (itemId) {
-                case model.concertPitchItem.id:
-                    model.handleAction(model.concertPitchItem.code)
-                    break
-                case model.currentWorkspaceItem.id:
-                    model.handleAction(model.currentWorkspaceItem.code)
-                    break
-                }
+                model.handleMenuItem(itemId)
             }
         }
     }

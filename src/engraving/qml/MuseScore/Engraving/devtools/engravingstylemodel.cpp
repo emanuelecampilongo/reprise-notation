@@ -22,10 +22,12 @@
 #include "engravingstylemodel.h"
 
 #include "notation/inotation.h"
-#include "notation/inotationstyle.h"
+#include "notation/inotationstyle.h" // IWYU pragma: keep
+#include "notation/inotationundostack.h" // IWYU pragma: keep
 
 #include "global/types/string.h"
 
+#include "engraving/style/style.h"
 #include "engraving/style/styledef.h"
 
 #include "log.h"
@@ -139,7 +141,7 @@ QString EngravingStyleModel::typeToString(P_TYPE pt) const
     case P_TYPE::DRAW_PATH:     return "Undefined";
     case P_TYPE::SCALE:         return "Size";
     case P_TYPE::SPATIUM:       return "Double";
-    case P_TYPE::MILLIMETRE:    return "Double";
+    case P_TYPE::ABSOLUTE:    return "Double";
     case P_TYPE::PAIR_REAL:     return "Undefined";
 
     // Draw
@@ -160,6 +162,7 @@ QString EngravingStyleModel::typeToString(P_TYPE pt) const
     case P_TYPE::DIRECTION_V:   return "Int";
     case P_TYPE::DIRECTION_H:   return "Int";
     case P_TYPE::ORIENTATION:   return "Int";
+    case P_TYPE::SHARED_LABEL_ORIENTATION: return "Int";
     case P_TYPE::BEAM_MODE:     return "Int";
     case P_TYPE::ACCIDENTAL_ROLE: return "Int";
 
@@ -184,6 +187,8 @@ QString EngravingStyleModel::typeToString(P_TYPE pt) const
     case P_TYPE::LINE_TYPE:        return "Int";
     case P_TYPE::HOOK_TYPE:        return "Int";
     case P_TYPE::KEY_MODE:         return "Int";
+    case P_TYPE::KEY:              return "Int";
+    case P_TYPE::JIANPU_NUMBERING: return "Int";
     case P_TYPE::TEXT_STYLE:       return "Int";
     case P_TYPE::PLAYTECH_TYPE:    return "Int";
     case P_TYPE::TEMPOCHANGE_TYPE: return "Int";
@@ -207,6 +212,7 @@ QString EngravingStyleModel::typeToString(P_TYPE pt) const
     case P_TYPE::PLAY_COUNT_PRESET:   return "Int";
     case P_TYPE::MARKER_TYPE:         return "Int";
     case P_TYPE::MEASURE_NUMBER_PLACEMENT: return "Int";
+    case P_TYPE::INSTRUMENT_LABEL_VISIBILITY: return "Int";
     case P_TYPE::UNDEFINED: return "Undefined";
     default: break;
     }

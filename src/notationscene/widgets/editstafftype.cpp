@@ -31,6 +31,8 @@
 #include "engraving/compat/scoreaccess.h"
 #include "engraving/compat/mscxcompat.h"
 
+#include "notation/utilities/offsetutilities.h"
+
 #include "ui/view/widgetstatestore.h"
 
 #include "log.h"
@@ -62,8 +64,8 @@ mu::engraving::NoteHeadScheme noteHeadSchemes[] = {
 //   EditStaffType
 //---------------------------------------------------------
 
-EditStaffType::EditStaffType(QWidget* parent)
-    : QDialog(parent), muse::Contextable(muse::iocCtxForQWidget(this))
+EditStaffType::EditStaffType(const muse::modularity::ContextPtr& ctx, QWidget* parent)
+    : QDialog(parent), muse::Contextable(ctx)
 {
     setObjectName("EditStaffType");
     setWindowFlags(this->windowFlags() & ~Qt::WindowContextHelpButtonHint);
@@ -159,7 +161,7 @@ EditStaffType::EditStaffType(QWidget* parent)
     connect(templateReset,  &QPushButton::clicked, this, &EditStaffType::resetToTemplateClicked);
     connect(addToTemplates, &QPushButton::clicked, this, &EditStaffType::addToTemplatesClicked);
 
-    connect(editTextStyleButton, &QPushButton::clicked, this, [=]() {
+    connect(editTextStyleButton, &QPushButton::clicked, this, [this]() {
         UriQuery uri("musescore://notation/style");
         uri.addParam("currentPageCode", Val("text-styles"));
         uri.addParam("currentSubPageCode", Val("tab-fret-number"));
@@ -188,12 +190,14 @@ void EditStaffType::setInstrument(const Instrument& instrument)
     bool bStandard    = !(instrument.drumset() != nullptr);
     bool bPerc        = (instrument.drumset() != nullptr);
     bool bTab = (instrument.stringData()->frettedStrings() > 0);
+    const bool enableJianpu = notationConfiguration()->enableJianpu();
     int idx           = 0;
     for (const mu::engraving::StaffType& t : mu::engraving::StaffType::presets()) {
         if ((t.group() == mu::engraving::StaffGroup::STANDARD && bStandard)
+            || (t.group() == mu::engraving::StaffGroup::JIANPU && bStandard && enableJianpu)
             || (t.group() == mu::engraving::StaffGroup::PERCUSSION && bPerc)
             || (t.group() == mu::engraving::StaffGroup::TAB && bTab && t.lines() <= instrument.stringData()->frettedStrings())) {
-            templateCombo->addItem(t.name(), idx);
+            templateCombo->addItem(t.staffTypeName(), idx);
         }
         idx++;
     }
@@ -214,7 +218,9 @@ void EditStaffType::enablePresets()
 
     fretFontName->setCurrentIndex(static_cast<int>(staffType.fretPresetIdx()));
     fretFontSize->setValue(staffType.fretFontSize());
-    fretY->setValue(staffType.fretFontUserY());
+    // Displayed: positive = up, negative = down
+    // Internal:  negative = up, positive = down
+    fretY->setValue(OffsetUtils::flipSign(staffType.fretFontUserY()));
 }
 
 void EditStaffType::enableTextStyles()
@@ -270,7 +276,6 @@ Ret EditStaffType::loadScore(mu::engraving::MasterScore* score, const muse::io::
     }
     score->rebuildMidiMapping();
     for (mu::engraving::Score* s : score->scoreList()) {
-        s->setPlaylistDirty();
         s->setLayoutAll();
     }
     score->updateChannel();
@@ -309,10 +314,11 @@ void EditStaffType::setValues()
 
     mu::engraving::StaffGroup group = staffType.group();
     int i = int(group);
-    stack->setCurrentIndex(i);
+    // Jianpu has no dedicated settings page yet; use the Standard page for now.
+    stack->setCurrentIndex(group == mu::engraving::StaffGroup::JIANPU ? int(mu::engraving::StaffGroup::STANDARD) : i);
     groupName->setText(TConv::translatedUserName(group));
 
-    name->setText(staffType.name());
+    name->setText(staffType.staffTypeName());
     lines->setValue(staffType.lines());
     lineDistance->setValue(staffType.lineDistance().val());
     genClef->setChecked(staffType.genClef());
@@ -321,6 +327,7 @@ void EditStaffType::setValues()
 
     switch (group) {
     case mu::engraving::StaffGroup::STANDARD:
+    case mu::engraving::StaffGroup::JIANPU:
         genKeysigPitched->setChecked(staffType.genKeysig());
         showLedgerLinesPitched->setChecked(staffType.showLedgerLines());
         stemlessPitched->setChecked(staffType.stemless());
@@ -354,7 +361,9 @@ void EditStaffType::setValues()
         }
         durFontName->setCurrentIndex(idx);
         durFontSize->setValue(staffType.durationFontSize());
-        durY->setValue(staffType.durationFontUserY());
+        // Displayed: positive = up, negative = down
+        // Internal:  negative = up, positive = down
+        durY->setValue(OffsetUtils::flipSign(staffType.durationFontUserY()));
         // convert combined values of genDurations and slashStyle/stemless into noteValuesx radio buttons
         // Above/Below, Beside/Through and minim are only used if stems-and-beams
         // but set them from stt values anyway, to ensure preset matching
@@ -432,7 +441,9 @@ void EditStaffType::durFontNameChanged(int idx)
     qreal size, yOff;
     if (mu::engraving::StaffType::tabFontData(true, idx, size, yOff)) {
         durFontSize->setValue(size);
-        durY->setValue(yOff);
+        // Displayed: positive = up, negative = down
+        // Internal:  negative = up, positive = down
+        durY->setValue(OffsetUtils::flipSign(yOff));
     }
     updatePreview();
 }
@@ -442,7 +453,9 @@ void EditStaffType::fretFontNameChanged(int idx)
     qreal size, yOff;
     if (mu::engraving::StaffType::tabFontData(false, idx, size, yOff)) {
         fretFontSize->setValue(size);
-        fretY->setValue(yOff);
+        // Displayed: positive = up, negative = down
+        // Internal:  negative = up, positive = down
+        fretY->setValue(OffsetUtils::flipSign(yOff));
     }
     updatePreview();
 }
@@ -511,13 +524,13 @@ void EditStaffType::tabStemThroughToggled(bool checked)
 
 void EditStaffType::setFromDlg()
 {
-    staffType.setName(name->text());
     staffType.setLines(lines->value());
     staffType.setLineDistance(mu::engraving::Spatium(lineDistance->value()));
     staffType.setGenClef(genClef->isChecked());
     staffType.setShowBarlines(showBarlines->isChecked());
     staffType.setGenTimesig(genTimesig->isChecked());
-    if (staffType.group() == mu::engraving::StaffGroup::STANDARD) {
+    if (staffType.group() == mu::engraving::StaffGroup::STANDARD
+        || staffType.group() == mu::engraving::StaffGroup::JIANPU) {
         staffType.setGenKeysig(genKeysigPitched->isChecked());
         staffType.setShowLedgerLines(showLedgerLinesPitched->isChecked());
         staffType.setStemless(stemlessPitched->isChecked());
@@ -531,14 +544,18 @@ void EditStaffType::setFromDlg()
     if (staffType.group() == mu::engraving::StaffGroup::TAB) {
         staffType.setDurationFontName(durFontName->currentText());
         staffType.setDurationFontSize(durFontSize->value());
-        staffType.setDurationFontUserY(durY->value());
+        // Displayed: positive = up, negative = down
+        // Internal:  negative = up, positive = down
+        staffType.setDurationFontUserY(OffsetUtils::flipSign(durY->value()));
         staffType.setFretUseTextStyle(textStyleRadioButton->isChecked());
         if (staffType.fretUseTextStyle()) {
             staffType.setFretTextStyle(getTextStyle(textStyleComboBox->currentText()));
         } else {
             staffType.setFretPresetIdx(fretFontName->currentIndex());
             staffType.setFretFontSize(fretFontSize->value());
-            staffType.setFretFontUserY(fretY->value());
+            // Displayed: positive = up, negative = down
+            // Internal:  negative = up, positive = down
+            staffType.setFretFontUserY(OffsetUtils::flipSign(fretY->value()));
         }
         staffType.setLinesThrough(linesThroughRadio->isChecked());
         staffType.setMinimStyle(minimNoneRadio->isChecked() ? mu::engraving::TablatureMinimStyle::NONE
@@ -709,7 +726,8 @@ void EditStaffType::updatePreview()
     ExampleView* preview = nullptr;
     if (staffType.group() == mu::engraving::StaffGroup::TAB) {
         preview = tabPreview;
-    } else if (staffType.group() == mu::engraving::StaffGroup::STANDARD) {
+    } else if (staffType.group() == mu::engraving::StaffGroup::STANDARD
+               || staffType.group() == mu::engraving::StaffGroup::JIANPU) {
         preview = standardPreview;
     }
     if (preview) {
@@ -733,6 +751,9 @@ QString EditStaffType::createUniqueStaffTypeName(mu::engraving::StaffGroup group
         case mu::engraving::StaffGroup::STANDARD:
             sn = QString("Standard-%1 [*]").arg(idx);
             break;
+        case mu::engraving::StaffGroup::JIANPU:
+            sn = QString("Jianpu-%1 [*]").arg(idx);
+            break;
         case mu::engraving::StaffGroup::PERCUSSION:
             sn = QString("Perc-%1 [*]").arg(idx);
             break;
@@ -742,7 +763,7 @@ QString EditStaffType::createUniqueStaffTypeName(mu::engraving::StaffGroup group
         }
         bool found = false;
         for (const mu::engraving::StaffType& st : mu::engraving::StaffType::presets()) {
-            if (st.name() == sn) {
+            if (st.staffTypeName() == sn) {
                 found = true;
                 break;
             }

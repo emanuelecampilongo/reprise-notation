@@ -40,7 +40,7 @@ BaseSection {
 
         width: parent.width
 
-        text: qsTrc("preferences", "Show welcome screen when Reprise Notation launches")
+        text: qsTrc("preferences", "Show welcome screen when MuseScore Studio launches")
         checked: root.model.showWelcomeDialog
 
         navigation.name: checkbox.text

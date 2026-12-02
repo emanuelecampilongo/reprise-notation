@@ -24,6 +24,8 @@
 
 #include "types.h"
 
+#include "engraving/dom/guitarbend.h"
+#include "engraving/dom/pitchspelling.h"
 #include "engraving/dom/tremolobar.h"
 
 namespace mu::engraving {
@@ -64,12 +66,19 @@ public:
     static AsciiStringView toXml(Orientation v);
     static Orientation fromXml(const AsciiStringView& tag, Orientation def);
 
+    static String translatedUserName(SharedLabelOrientation v);
+    static AsciiStringView toXml(SharedLabelOrientation v);
+    static SharedLabelOrientation fromXml(const AsciiStringView& tag, SharedLabelOrientation def);
+
     static String translatedUserName(NoteHeadType v);
     static AsciiStringView toXml(NoteHeadType v);
     static NoteHeadType fromXml(const AsciiStringView& tag, NoteHeadType def);
     static String translatedUserName(NoteHeadScheme v);
     static AsciiStringView toXml(NoteHeadScheme v);
     static NoteHeadScheme fromXml(const AsciiStringView& tag, NoteHeadScheme def);
+    static String translatedUserName(InstrumentLabelVisibility v);
+    static AsciiStringView toXml(InstrumentLabelVisibility v);
+    static InstrumentLabelVisibility fromXml(const AsciiStringView& tag, InstrumentLabelVisibility def);
     static const TranslatableString& userName(NoteHeadGroup v);
     static String translatedUserName(NoteHeadGroup v);
     static AsciiStringView toXml(NoteHeadGroup v);
@@ -102,6 +111,12 @@ public:
     static String translatedUserName(KeyMode v);
     static AsciiStringView toXml(KeyMode v);
     static KeyMode fromXml(const AsciiStringView& tag, KeyMode def);
+
+    static AsciiStringView toXml(JianpuNumbering v);
+    static JianpuNumbering fromXml(const AsciiStringView& tag, JianpuNumbering def);
+
+    static AsciiStringView toXml(Key v);
+    static Key fromXml(const AsciiStringView& tag, Key def);
 
     static const TranslatableString& userName(TextStyleType v);
     static String translatedUserName(TextStyleType v);
@@ -197,6 +212,12 @@ public:
     static AsciiStringView toXml(ChordLineType v);
     static ChordLineType fromXml(const AsciiStringView& tag, ChordLineType def);
 
+    static AsciiStringView toXml(GuitarBendType v);
+    static GuitarBendType fromXml(const AsciiStringView& tag, GuitarBendType def);
+
+    static AsciiStringView toXml(NoteCaseType v);
+    static NoteCaseType fromXml(const AsciiStringView& tag, NoteCaseType def);
+
     static const String& userName(DrumNum v);
 
     static const TranslatableString& userName(GlissandoType v);
@@ -214,6 +235,11 @@ public:
     static String translatedUserName(StaffGroup v);
     static AsciiStringView toXml(StaffGroup v);
     static StaffGroup fromXml(const AsciiStringView& tag, StaffGroup def);
+
+    static const TranslatableString& userName(StaffTypes v);
+    static String translatedUserName(StaffTypes v);
+    static AsciiStringView toXml(StaffTypes v);
+    static StaffTypes fromXml(const AsciiStringView& tag, StaffTypes def);
 
     static const TranslatableString& userName(TrillType v);
     static String translatedUserName(TrillType v);
@@ -294,5 +320,16 @@ public:
 
     static AsciiStringView toXml(MeasureNumberPlacement v);
     static MeasureNumberPlacement fromXml(const AsciiStringView& str, MeasureNumberPlacement def);
+
+    static AsciiStringView toXml(InstrumentNamesAlign v);
+    static InstrumentNamesAlign fromXml(const AsciiStringView& str, InstrumentNamesAlign def);
+
+    static AsciiStringView toXml(InstrumentNamesFormat v);
+    static InstrumentNamesFormat fromXml(const AsciiStringView& str, InstrumentNamesFormat def);
+
+    static const TranslatableString& userName(ActionIconType v);
+    static char16_t iconCode(ActionIconType v);
+    static AsciiStringView toXml(ActionIconType v);
+    static ActionIconType fromXml(const AsciiStringView& str, ActionIconType def);
 };
 }

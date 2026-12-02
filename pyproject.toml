@@ -1,7 +1,9 @@
 [project]
+name = "MuseScoreStudio"
 description = "Python scripts for MuseScore Studio development."
+version = "0.1.0"
 readme = "https://github.com/musescore/MuseScore/wiki/Running-Python-scripts"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
     "requests>=2.32.3",
     "markdown>=3.6",

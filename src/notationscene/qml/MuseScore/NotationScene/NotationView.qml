@@ -39,6 +39,7 @@ FocusScope {
 
     property alias name: notationView.objectName
     property alias publishMode: notationView.publishMode
+    property alias readOnly: notationView.readOnly
 
     property alias paintView: notationView
 
@@ -49,129 +50,7 @@ FocusScope {
     property alias defaultNavigationControl: fakeNavCtrl
 
     readonly property alias navigationSection: navSec
-    property RepriseToolModel repriseToolModel: defaultRepriseToolModel
-
-    signal repriseCatalogRequested()
-    signal repriseStaffRequested()
-    signal repriseArticulationRequested()
-    signal repriseTimeSignatureRequested()
-    signal repriseClefRequested()
-    signal repriseKeySignatureRequested()
-    signal repriseRepeatRequested(bool repeatEnd)
-    signal repriseMeasureRequested()
-    signal repriseExpressionRequested()
-
-    property Component repriseCollectionsComponent: null
-    property bool showRepriseCollections: false
-    readonly property bool reprisePanelExpanded: root.showRepriseCollections
-                                                || root.repriseToolModel.activeTool === RepriseToolModel.SmartShape
-    readonly property bool reprisePanelAvailable: root.isMainView && !root.publishMode && root.repriseToolModel.enabled
-                                                  && (!notationView.noteInputActive || root.showRepriseCollections)
-    readonly property real repriseViewportWidth: root.width
-    readonly property int reprisePanelRightInset: 16
-    readonly property int reprisePanelContentGap: 8
-    // Keep a usable score when the notation dock is narrowed by other panels.
-    readonly property int repriseMinimumScoreWidth: 240
-
-    RepriseToolModel {
-        id: defaultRepriseToolModel
-    }
-
-    RepriseArticulationInputController {
-        view: notationView
-        toolModel: root.repriseToolModel
-        onArticulationRequested: root.repriseArticulationRequested()
-    }
-
-    RepriseTimeSignatureInputController {
-        view: notationView
-        toolModel: root.repriseToolModel
-        onTimeSignatureRequested: root.repriseTimeSignatureRequested()
-    }
-
-    RepriseClefInputController {
-        view: notationView
-        toolModel: root.repriseToolModel
-        onClefRequested: root.repriseClefRequested()
-    }
-
-    RepriseMeasureInputController {
-        targetTool: RepriseToolModel.KeySignature
-        view: notationView
-        toolModel: root.repriseToolModel
-        onMeasureRequested: root.repriseKeySignatureRequested()
-    }
-
-    RepriseMeasureInputController {
-        targetTool: RepriseToolModel.Repeat
-        view: notationView
-        toolModel: root.repriseToolModel
-        onMeasureRequested: repeatEnd => root.repriseRepeatRequested(repeatEnd)
-    }
-
-    RepriseMeasureInputController {
-        targetTool: RepriseToolModel.Measure
-        view: notationView
-        toolModel: root.repriseToolModel
-        onMeasureRequested: root.repriseMeasureRequested()
-    }
-
-    RepriseExpressionInputController {
-        view: notationView
-        toolModel: root.repriseToolModel
-        onExpressionRequested: root.repriseExpressionRequested()
-    }
-
-    // Declared last so its event filter gets first refusal on Reprise
-    // Selection's one special case; inactive tool adapters still delegate.
-    RepriseSelectionInputController {
-        view: notationView
-        toolModel: root.repriseToolModel
-    }
-
-    function closeRepriseCollections() {
-        root.showRepriseCollections = false
-        root.focusRepriseScore()
-    }
-
-    function focusRepriseScore() {
-        root.showRepriseCollections = false
-        fakeNavCtrl.requestActive()
-        notationView.forceFocusIn()
-    }
-
-    Loader {
-        id: repriseToolsPanel
-        anchors.right: parent.right
-        anchors.rightMargin: root.reprisePanelRightInset
-        // The SplitView already follows tab visibility and page resize.
-        // Anchor the overlay to its actual geometry, rather than estimating
-        // an available height from the outer window's bottom edge.
-        anchors.top: parent.top
-        anchors.topMargin: splitView.y
-        z: 10
-        width: active
-               ? Math.min(root.showRepriseCollections ? 280 : 208,
-                          Math.max(0, root.repriseViewportWidth - 2 * root.reprisePanelRightInset))
-               : 0
-        height: active ? Math.max(0, splitView.height) : 0
-        active: root.reprisePanelAvailable && root.reprisePanelExpanded
-        sourceComponent: root.showRepriseCollections && root.repriseCollectionsComponent
-                         ? root.repriseCollectionsComponent : repriseToolContext
-        onLoaded: {
-            if (root.showRepriseCollections && item && typeof item.activate === "function") {
-                item.activate()
-            }
-        }
-    }
-
-    Component {
-        id: repriseToolContext
-        RepriseToolPanel {
-            toolModel: root.repriseToolModel
-            onScoreFocusRequested: root.focusRepriseScore()
-        }
-    }
+    readonly property alias navigationOrderEnd: searchPopup.navigationOrderEnd
 
     NavigationSection {
         id: navSec
@@ -205,22 +84,11 @@ FocusScope {
             navigationPanel.order: 1
         }
 
-        SeparatorLine {
-            id: tabSeparator
-            visible: tabPanel.visible
-        }
+        SeparatorLine { visible: tabPanel.visible }
 
         SplitView {
             id: splitView
-            // Reserve a gutter for expanded tool panels when there is room.
-            Layout.rightMargin: repriseToolsPanel.active
-                                && root.repriseViewportWidth >= repriseToolsPanel.width
-                                                 + root.reprisePanelRightInset
-                                                 + root.reprisePanelContentGap
-                                                 + root.repriseMinimumScoreWidth
-                                ? repriseToolsPanel.width + root.reprisePanelRightInset
-                                  + root.reprisePanelContentGap
-                                : 0
+
             Layout.fillWidth: true
             Layout.fillHeight: true
 
@@ -239,7 +107,6 @@ FocusScope {
                 NotationPaintView {
                     id: notationView
                     anchors.fill: parent
-                    repriseToolModel: root.repriseToolModel
 
                     property NavigationPanel navigationPanel: NavigationPanel {
                         name: "ScoreView"
@@ -294,6 +161,10 @@ FocusScope {
 
                     onHideContextMenuRequested: {
                         contextMenuLoader.close()
+                    }
+
+                    onShowSearchRequested: {
+                        searchPopup.show()        
                     }
 
                     onShowElementPopupRequested: function (popupType) {
@@ -415,8 +286,8 @@ FocusScope {
 
                     navigationPanel.onActiveChanged: function (active) {
                         if (active) {
-                            notationView.navigationPanel.setActive(false)
-                            fakeNavCtrl.setActive(false)
+                            notationView.navigationPanel.setActive(false);
+                            fakeNavCtrl.setActive(false);
                         }
                     }
                 }
@@ -468,16 +339,6 @@ FocusScope {
                     }
                 ]
             }
-        }
-
-        Loader {
-            id: repriseToolHints
-
-            Layout.fillWidth: true
-            Layout.preferredHeight: item ? item.implicitHeight : 0
-            active: root.reprisePanelAvailable && !root.reprisePanelExpanded
-            visible: active
-            sourceComponent: repriseToolContext
         }
 
         SearchPopup {

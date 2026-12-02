@@ -40,11 +40,11 @@ using namespace mu::engraving::rendering::score;
 
 void TremoloLayout::layout(TremoloTwoChord* item, const LayoutContext& ctx)
 {
-    IF_ASSERT_FAILED(item->explicitParent()) {
+    IF_ASSERT_FAILED(item->ownershipParent()) {
         return;
     }
 
-    item->setChord1(toChord(item->explicitParent()));
+    item->setChord1(toChord(item->ownershipParent()));
 
     Note* anchor1 = item->chord1()->up() ? item->chord1()->upNote() : item->chord1()->downNote();
     Stem* stem    = item->chord1()->stem();
@@ -57,7 +57,7 @@ void TremoloLayout::layout(TremoloTwoChord* item, const LayoutContext& ctx)
         // center tremolo above note
         x = anchor1->x() + anchor1->headWidth() * 0.5;
         y = anchor1->y();
-        h = (ctx.conf().styleMM(Sid::tremoloNoteSidePadding).val() + item->ldata()->bbox().height()) * item->chord1()->intrinsicMag();
+        h = (ctx.conf().styleAbsolute(Sid::tremoloNoteSidePadding) + item->ldata()->bbox().height()) * item->chord1()->intrinsicMag();
     }
 
     layoutTwoNotesTremolo(item, ctx, x, y, h, item->spatium());
@@ -65,7 +65,7 @@ void TremoloLayout::layout(TremoloTwoChord* item, const LayoutContext& ctx)
 
 void TremoloLayout::layout(TremoloSingleChord* item, const LayoutContext& ctx)
 {
-    IF_ASSERT_FAILED(item->explicitParent()) {
+    IF_ASSERT_FAILED(item->ownershipParent()) {
         return;
     }
 
@@ -96,7 +96,7 @@ void TremoloLayout::layout(TremoloSingleChord* item, const LayoutContext& ctx)
         }
 
         y = anchor1->y();
-        h = (ctx.conf().styleMM(Sid::tremoloNoteSidePadding).val() + item->ldata()->bbox().height()) * item->chord()->intrinsicMag();
+        h = (ctx.conf().styleAbsolute(Sid::tremoloNoteSidePadding) + item->ldata()->bbox().height()) * item->chord()->intrinsicMag();
     }
 
     layoutOneNoteTremolo(item, ctx, x, y, h, item->spatium());
@@ -119,7 +119,7 @@ void TremoloLayout::layoutOneNoteTremolo(TremoloSingleChord* item, const LayoutC
     double mag = item->chord()->intrinsicMag();
     spatium *= mag;
 
-    double yOffset = h - ctx.conf().styleMM(Sid::tremoloOutSidePadding).val() * mag;
+    double yOffset = h - ctx.conf().styleAbsolute(Sid::tremoloOutSidePadding) * mag;
 
     int beams = item->chord()->beams();
     if (item->chord()->hook()) {
@@ -175,11 +175,14 @@ void TremoloLayout::calcIsUp(TremoloTwoChord* item)
         && item->chord2()->stemDirection() == DirectionV::AUTO
         && item->chord1()->staffMove() == item->chord2()->staffMove()
         && !hasVoices) {
+        std::vector<int> chord1Distances = item->chord1()->noteDistances();
+        std::vector<int> chord2Distances = item->chord2()->noteDistances();
         std::vector<int> noteDistances;
-        for (int distance : item->chord1()->noteDistances()) {
+        noteDistances.reserve(chord1Distances.size() + chord2Distances.size());
+        for (int distance : chord1Distances) {
             noteDistances.push_back(distance);
         }
-        for (int distance : item->chord2()->noteDistances()) {
+        for (int distance : chord2Distances) {
             noteDistances.push_back(distance);
         }
         std::sort(noteDistances.begin(), noteDistances.end());
@@ -372,7 +375,7 @@ void TremoloLayout::createBeamSegments(TremoloTwoChord* item, const LayoutContex
     item->beamSegments().push_back(mainStroke);
 
     LineF line = mainStroke->line;
-    double halfWidth = 0.5 * ctx.conf().styleMM(Sid::beamWidth).val();
+    double halfWidth = 0.5 * ctx.conf().styleAbsolute(Sid::beamWidth);
     double bboxTop = std::min(line.y1(), line.y2()) - halfWidth;
     double bboxBottom = std::max(line.y1(), line.y2()) + halfWidth;
 

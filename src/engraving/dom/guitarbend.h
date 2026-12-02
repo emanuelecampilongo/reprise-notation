@@ -59,13 +59,16 @@ class GuitarBend final : public SLine
     M_PROPERTY2(float, endTimeFactor, setEndTimeFactor, 1.f)
 
 public:
-    GuitarBend(EngravingItem* parent);
+    GuitarBend(DummyParentOr<Note> parent);
     GuitarBend(const GuitarBend&);
     ~GuitarBend() override;
 
     GuitarBend* clone() const override { return new GuitarBend(*this); }
+    void setOwnershipParent(DummyParentOr<Note> parent) { EngravingItem::setOwnershipParent(parent); }
 
-    LineSegment* createLineSegment(System* parent) override;
+    LineSegment* createLineSegment() override;
+
+    Anchor anchor() const override { return Anchor::NOTE; }
 
     bool allowTimeAnchor() const override { return false; }
 
@@ -157,6 +160,9 @@ public:
     };
     DECLARE_LAYOUTDATA_METHODS(GuitarBend)
 
+protected:
+    bool isInSpannerMap() const override { return false; }
+
 private:
     GuitarBendType m_bendType = GuitarBendType::BEND;
     GuitarBendHold* m_holdLine = nullptr;
@@ -175,7 +181,7 @@ class GuitarBendSegment final : public LineSegment
     DECLARE_CLASSOF(ElementType::GUITAR_BEND_SEGMENT)
 
 public:
-    GuitarBendSegment(GuitarBend* sp, System* parent);
+    GuitarBendSegment(GuitarBend* sp);
     GuitarBendSegment(const GuitarBendSegment&);
     ~GuitarBendSegment() override;
 
@@ -251,7 +257,9 @@ public:
 
     GuitarBendHold* clone() const override { return new GuitarBendHold(*this); }
 
-    LineSegment* createLineSegment(System* parent) override;
+    Anchor anchor() const override { return Anchor::NOTE; }
+
+    LineSegment* createLineSegment() override;
 
     PropertyValue propertyDefault(Pid id) const override;
 
@@ -260,9 +268,12 @@ public:
     Note* startNote() const;
     Note* endNote() const;
 
-    GuitarBend* guitarBend() const { return toGuitarBend(explicitParent()); }
+    GuitarBend* guitarBend() const { return toGuitarBend(ownershipParent()); }
 
     double lineWidth() const;
+
+protected:
+    bool isInSpannerMap() const override { return false; }
 };
 
 class GuitarBendHoldSegment final : public LineSegment
@@ -271,7 +282,7 @@ class GuitarBendHoldSegment final : public LineSegment
     DECLARE_CLASSOF(ElementType::GUITAR_BEND_HOLD_SEGMENT)
 
 public:
-    GuitarBendHoldSegment(GuitarBendHold* sp, System* parent);
+    GuitarBendHoldSegment(GuitarBendHold* sp);
 
     GuitarBendHold* guitarBendHold() const { return toGuitarBendHold(spanner()); }
 

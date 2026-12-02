@@ -22,22 +22,38 @@
 
 #include "paletteactionscontroller.h"
 
+#include "notation/inotation.h"
+#include "notation/inotationinteraction.h"
+#include "../palettecommands.h"
+
 using namespace mu::palette;
 using namespace muse;
 using namespace muse::ui;
-using namespace muse::actions;
+using namespace muse::rcommand;
 
 static const muse::UriQuery MASTER_PALETTE_URI("musescore://palette/masterpalette?modal=false");
 static const muse::UriQuery SPECIAL_CHARACTERS_URI("musescore://palette/specialcharacters?modal=false");
 static const muse::UriQuery TIME_SIGNATURE_PROPERTIES_URI("musescore://palette/timesignatureproperties");
 static const muse::UriQuery CUSTOMIZE_KIT_URI("musescore://palette/customizekit");
 
+static const muse::Uri NOTATION_REVIEW_PAGE_URI("musescore://notation/review");
+
 void PaletteActionsController::init()
 {
-    dispatcher()->reg(this, "masterpalette", this, &PaletteActionsController::toggleMasterPalette);
-    dispatcher()->reg(this, "show-keys", this, &PaletteActionsController::toggleSpecialCharactersDialog);
-    dispatcher()->reg(this, "time-signature-properties", this, &PaletteActionsController::openTimeSignaturePropertiesDialog);
-    dispatcher()->reg(this, "customize-kit", this, &PaletteActionsController::openCustomizeKitDialog);
+    auto cd = commandDispatcher();
+    cd->onRequest(this, TOGGLE_MASTER_PALETTE_COMMAND, [this](const rcommand::Params& params) { return toggleMasterPalette(params); });
+    cd->onRequest(this, TOGGLE_SPECIAL_CHARACTERS_COMMAND, [this]() { toggleSpecialCharactersDialog(); return muse::make_ok(); });
+    cd->onRequest(this, OPEN_TIME_SIGNATURE_PROPERTIES_COMMAND, [this]() { openTimeSignaturePropertiesDialog(); return muse::make_ok(); });
+    cd->onRequest(this, OPEN_CUSTOMIZE_KIT_COMMAND, [this]() { openCustomizeKitDialog(); return muse::make_ok(); });
+
+    cd->onRequest(this, PALETTE_TOGGLE_SINGLE_CLICK_TO_OPEN_COMMAND, [this]() { return toggleSingleClickToOpen(); });
+    cd->onRequest(this, PALETTE_TOGGLE_SINGLE_PALETTE_COMMAND, [this]() { return toggleSinglePalette(); });
+    cd->onRequest(this, PALETTE_TOGGLE_DRAG_ENABLED_COMMAND, [this]() { return toggleDragEnabled(); });
+
+    cd->onRequest(this, PALETTE_SEARCH_COMMAND, [this]() { m_paletteSearchRequested.notify(); return muse::make_ok(); });
+    cd->onRequest(this, PALETTE_APPLY_CURRENT_ELEMENT_COMMAND, [this]() { m_applyElementRequested.notify(); return muse::make_ok(); });
+    cd->onRequest(this, PALETTE_EXPAND_ALL_COMMAND, [this]() { m_expandCollapseAllRequested.send(true); return muse::make_ok(); });
+    cd->onRequest(this, PALETTE_COLLAPSE_ALL_COMMAND, [this]() { m_expandCollapseAllRequested.send(false); return muse::make_ok(); });
 
     interactive()->currentUri().ch.onReceive(this, [this](const Uri& uri) {
         //! NOTE If MasterPalette are not open, then it is reasonably to compare with the current uri,
@@ -63,18 +79,19 @@ ValCh<bool> PaletteActionsController::isMasterPaletteOpened() const
     return m_masterPaletteOpened;
 }
 
-void PaletteActionsController::toggleMasterPalette(const ActionData& args)
+Ret PaletteActionsController::toggleMasterPalette(const rcommand::Params& params)
 {
     if (interactive()->isOpened(MASTER_PALETTE_URI.uri()).val) {
         interactive()->close(MASTER_PALETTE_URI.uri());
     } else {
-        if (args.empty()) {
-            interactive()->open(MASTER_PALETTE_URI);
+        if (params.contains("palette_name")) {
+            std::string paletteName = params.at("palette_name").toString();
+            interactive()->open(MASTER_PALETTE_URI.addingParam("selectedPaletteName", Val(paletteName)));
         } else {
-            std::string selectedPaletteName = args.arg<std::string>(0);
-            interactive()->open(MASTER_PALETTE_URI.addingParam("selectedPaletteName", Val(selectedPaletteName)));
+            interactive()->open(MASTER_PALETTE_URI);
         }
     }
+    return muse::make_ok();
 }
 
 void PaletteActionsController::toggleSpecialCharactersDialog()
@@ -82,7 +99,7 @@ void PaletteActionsController::toggleSpecialCharactersDialog()
     if (interactive()->isOpened(SPECIAL_CHARACTERS_URI.uri()).val) {
         interactive()->close(SPECIAL_CHARACTERS_URI.uri());
     } else {
-        auto notation = globalContext()->currentNotation();
+        auto notation = projectSession()->currentNotation();
         if (notation && notation->interaction()->isTextEditingStarted()) {
             interactive()->open(SPECIAL_CHARACTERS_URI);
         }
@@ -91,7 +108,7 @@ void PaletteActionsController::toggleSpecialCharactersDialog()
 
 void PaletteActionsController::openTimeSignaturePropertiesDialog()
 {
-    const engraving::EngravingItem* element = interaction() ? interaction()->hitElementContext().element : nullptr;
+    const engraving::EngravingItem* element = notationInteraction() ? notationInteraction()->hitElementContext().element : nullptr;
     if (!element || !element->isTimeSig()) {
         return;
     }
@@ -103,8 +120,44 @@ void PaletteActionsController::openCustomizeKitDialog()
     interactive()->open(CUSTOMIZE_KIT_URI);
 }
 
-mu::notation::INotationInteractionPtr PaletteActionsController::interaction() const
+Ret PaletteActionsController::toggleSingleClickToOpen()
 {
-    const notation::INotationPtr notation = globalContext()->currentNotation();
+    ValCh<bool> checked = configuration()->isSingleClickToOpenPalette();
+    configuration()->setIsSingleClickToOpenPalette(!checked.val);
+    return muse::make_ok();
+}
+
+muse::Ret PaletteActionsController::toggleSinglePalette()
+{
+    ValCh<bool> checked = configuration()->isSinglePalette();
+    configuration()->setIsSinglePalette(!checked.val);
+    return muse::make_ok();
+}
+
+muse::Ret PaletteActionsController::toggleDragEnabled()
+{
+    ValCh<bool> checked = configuration()->isPaletteDragEnabled();
+    configuration()->setIsPaletteDragEnabled(!checked.val);
+    return muse::make_ok();
+}
+
+mu::notation::INotationInteractionPtr PaletteActionsController::notationInteraction() const
+{
+    const notation::INotationPtr notation = projectSession()->currentNotation();
     return notation ? notation->interaction() : nullptr;
+}
+
+async::Notification PaletteActionsController::paletteSearchRequested() const
+{
+    return m_paletteSearchRequested;
+}
+
+async::Notification PaletteActionsController::applyCurrentPaletteElementRequested() const
+{
+    return m_applyElementRequested;
+}
+
+async::Channel<bool> PaletteActionsController::expandCollapseAllRequested() const
+{
+    return m_expandCollapseAllRequested;
 }

@@ -23,8 +23,11 @@
 #include "partialtiepopupmodel.h"
 
 #include "engraving/dom/partialtie.h"
+#include "engraving/dom/score.h"
 #include "engraving/dom/tie.h"
-#include "engraving/editing/undo.h"
+
+#include "notation/inotationinteraction.h" // IWYU pragma: keep
+#include "notation/inotationundostack.h" // IWYU pragma: keep
 
 using namespace mu::notation;
 using namespace mu::engraving;
@@ -117,9 +120,7 @@ void PartialTiePopupModel::toggleItemChecked(const QString& id)
         if (item->id() != id) {
             continue;
         }
-        UiActionState state = item->state();
-        state.checked = !state.checked;
-        item->setState(state);
+        item->setChecked(!item->checked());
         break;
     }
 
@@ -187,16 +188,9 @@ muse::uicomponents::MenuItem* PartialTiePopupModel::makeMenuItem(const engraving
 {
     MenuItem* item = new MenuItem(this);
     item->setId(jumpPoint->id());
-
-    UiAction action;
-    action.title = jumpPoint->menuTitle();
-    action.checkable = Checkable::Yes;
-    item->setAction(action);
-
-    UiActionState state;
-    state.enabled = true;
-    state.checked = jumpPoint->active();
-    item->setState(state);
+    item->setTitle(jumpPoint->menuTitle());
+    item->setCheckable(true);
+    item->setChecked(jumpPoint->active());
 
     return item;
 }
@@ -230,6 +224,6 @@ void mu::notation::PartialTiePopupModel::onClosed()
         }
 
         // Combine this with the last undoable action (which will be to remove a tie) so the user cannot undo to get a translucent tie
-        undoStack()->mergeCommands(undoStack()->currentStateIndex() - 2);
+        undoStack()->mergeTransactions(undoStack()->currentStateIndex() - 2);
     }
 }

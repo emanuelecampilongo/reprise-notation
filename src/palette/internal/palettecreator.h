@@ -27,11 +27,13 @@
 
 #include "modularity/ioc.h"
 #include "ipaletteconfiguration.h"
+#include "engraving/ipalettescoreprovider.h"
 
 namespace mu::palette {
 class PaletteCreator : public muse::Contextable
 {
     muse::GlobalInject<IPaletteConfiguration> configuration;
+    muse::ContextInject<engraving::IPaletteScoreProvider> paletteScoreProvider = { this };
 
 public:
 
@@ -46,7 +48,7 @@ public:
     PalettePtr newRepeatsPalette(bool defaultPalette = false);
     PalettePtr newBeamPalette();
     PalettePtr newDynamicsPalette(bool defaultPalette = false);
-    PalettePtr newLayoutPalette(bool defaultPalette = false);
+    PalettePtr newLayoutPalette();
     PalettePtr newFingeringPalette(bool defaultPalette = false);
     PalettePtr newTremoloPalette();
     PalettePtr newNoteHeadsPalette();
@@ -72,6 +74,9 @@ public:
 
     PaletteTreePtr newMasterPaletteTree();
     PaletteTreePtr newDefaultPaletteTree();
+
+private:
+    engraving::MasterScore* paletteScore() const;
 };
 }
 

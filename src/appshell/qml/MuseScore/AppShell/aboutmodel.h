@@ -43,14 +43,14 @@ class AboutModel : public QObject, public muse::Contextable
     muse::GlobalInject<IAppShellConfiguration> configuration;
     muse::GlobalInject<muse::update::IUpdateConfiguration> updateConfiguration;
     muse::GlobalInject<muse::IGlobalConfiguration> globalConfiguration;
-    muse::ContextInject<muse::IApplication> application = { this };
+    muse::GlobalInject<muse::IApplication> application;
 
 public:
     explicit AboutModel(QObject* parent = nullptr);
 
-    Q_INVOKABLE QString repriseVersion() const;
     Q_INVOKABLE QString museScoreVersion() const;
-    Q_INVOKABLE QString museScoreRevision() const;
+    Q_INVOKABLE QString museScoreRevisionLink() const;
+    Q_INVOKABLE QString museScoreBuildDateTime() const;
     Q_INVOKABLE QVariantMap museScoreUrl() const;
     Q_INVOKABLE QVariantMap museScoreForumUrl() const;
     Q_INVOKABLE QVariantMap museScoreContributionUrl() const;

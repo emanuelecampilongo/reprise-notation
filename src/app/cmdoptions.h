@@ -5,8 +5,13 @@
 #include <string>
 
 #include "global/io/path.h"
-#include "global/iapplication.h"
 #include "global/logger.h"
+#include "global/internal/cmdoptions.h"
+
+#include "muse_framework_config.h"
+#ifdef MUSE_MODULE_TESTFLOW
+#include "testflow/testflowtypes.h"
+#endif
 
 namespace mu::app {
 enum class ConvertType {
@@ -31,7 +36,7 @@ enum class DiagnosticType {
     DrawDiffToPng
 };
 
-struct CmdOptions {
+struct MuseScoreCmdOptions : public muse::CmdOptions {
     enum class ParamKey {
         HighlightConfigPath,
         StylePath,
@@ -47,12 +52,6 @@ struct CmdOptions {
         ScoreRegion,
         NoAudio,
     };
-
-    muse::IApplication::RunMode runMode = muse::IApplication::RunMode::GuiApp;
-
-    struct {
-        std::optional<double> physicalDotsPerInch;
-    } ui;
 
     struct {
         std::optional<bool> templateModeEnabled;
@@ -95,7 +94,6 @@ struct CmdOptions {
 
     struct {
         std::optional<bool> revertToFactorySettings;
-        std::optional<muse::logger::Level> loggerLevel;
     } app;
 
     struct {
@@ -119,18 +117,13 @@ struct CmdOptions {
         QString output;
     } diagnostic;
 
-    struct Autobot {
-        QString testCaseNameOrFile;
-        QString testCaseContextNameOrFile;
-        QString testCaseContextValue;
-        QString testCaseFunc;
-        QString testCaseFuncArgs;
-    } autobot;
+#ifdef MUSE_MODULE_TESTFLOW
+    std::optional<muse::testflow::RunRequest> testflow;
+#endif
 
     struct AudioPluginRegistration {
         muse::io::path_t pluginPath;
-        bool failedPlugin = false;
-        int failCode = 0;
+        muse::io::path_t outputFile;
     } audioPluginRegistration;
 };
 }

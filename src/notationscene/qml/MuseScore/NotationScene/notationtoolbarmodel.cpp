@@ -24,9 +24,13 @@
 
 #include "uicomponents/qml/Muse/UiComponents/toolbaritem.h"
 
+#include "notationcommands.h"
+#include "appshell/appshellcommands.h"
+#include "appshell/appshelltypes.h"
+
+using namespace muse;
 using namespace mu::notation;
 using namespace muse::uicomponents;
-using namespace muse::actions;
 
 void NotationToolBarModel::load()
 {
@@ -34,15 +38,24 @@ void NotationToolBarModel::load()
         return;
     }
 
-    muse::actions::ActionCodeList itemsCodes = {
-        "parts",
-        "toggle-mixer"
+    AbstractToolBarModel::load();
+
+    std::vector<rcommand::Command> commands = {
+        OPEN_PARTS_COMMAND,
+        appshell::DOCK_TOGGLE_MIXER_COMMAND
     };
+    if (appshell::repriseDevelopmentUiEnabled()) {
+        commands.push_back(TOGGLE_AUTOMATION_COMMAND);
+    }
 
     ToolBarItemList items;
-    for (const ActionCode& code : itemsCodes) {
-        ToolBarItem* item = makeItem(code);
-        item->setShowTitle(true);
+    for (const rcommand::Command& command : commands) {
+        ToolBarItem* item = makeItem(command);
+        if (!item) {
+            continue;
+        }
+
+        item->setShowTitle(!isCompactMode());
         item->setIsTitleBold(true);
 
         items << item;
@@ -50,11 +63,9 @@ void NotationToolBarModel::load()
 
     setItems(items);
 
-    context()->currentMasterNotationChanged().onNotify(this, [this]() {
+    context()->masterNotationChanged().onNotify(this, [this]() {
         load();
     });
-
-    AbstractToolBarModel::load();
 
     m_loaded = true;
 }

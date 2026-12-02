@@ -25,7 +25,7 @@
 #include "notationscene/iselectinstrumentscenario.h"
 
 #include "global/modularity/ioc.h"
-#include "global/iinteractive.h"
+#include "interactive/iinteractive.h"
 #include "notation/iinstrumentsrepository.h"
 
 #include "global/async/asyncable.h"
@@ -34,8 +34,9 @@
 namespace mu::instrumentsscene {
 class SelectInstrumentsScenario : public notation::ISelectInstrumentsScenario, public muse::async::Asyncable, public muse::Contextable
 {
+public:
     muse::ContextInject<muse::IInteractive> interactive = { this };
-    muse::ContextInject<notation::IInstrumentsRepository> instrumentsRepository = { this };
+    muse::GlobalInject<notation::IInstrumentsRepository> instrumentsRepository;
 
 public:
 
@@ -44,11 +45,13 @@ public:
     {
     }
 
-    muse::async::Promise<notation::PartInstrumentListScoreOrder> selectInstruments() const override;
+    muse::async::Promise<notation::PartInstrumentListScoreOrder> selectInstruments(
+        const notation::ScoreOrder& currentOrder) const override;
     muse::async::Promise<notation::InstrumentTemplate> selectInstrument(
         const notation::InstrumentKey& currentInstrumentId = notation::InstrumentKey()) const override;
 
 private:
-    muse::async::Promise<notation::PartInstrumentListScoreOrder> selectInstruments(const muse::ValMap& params) const;
+    muse::async::Promise<notation::PartInstrumentListScoreOrder> selectInstruments(
+        const muse::ValMap& params, const notation::ScoreOrder& currentOrder) const;
 };
 }

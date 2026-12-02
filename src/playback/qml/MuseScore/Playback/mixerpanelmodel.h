@@ -30,8 +30,9 @@
 #include "modularity/ioc.h"
 #include "async/asyncable.h"
 #include "audio/main/iplayback.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 #include "playback/iplaybackconfiguration.h"
+#include "project/iprojectaudiosettings.h"
 #include "ui/qml/Muse/Ui/navigationsection.h"
 
 #include "iplaybackcontroller.h"
@@ -54,7 +55,7 @@ class MixerPanelModel : public QAbstractListModel, public QQmlParserStatus, publ
     muse::GlobalInject<IPlaybackConfiguration> configuration;
     muse::ContextInject<muse::audio::IPlayback> playback = { this };
     muse::ContextInject<IPlaybackController> controller = { this };
-    muse::ContextInject<context::IGlobalContext> context = { this };
+    muse::ContextInject<project::IProjectSession> context = { this };
 
 public:
     explicit MixerPanelModel(QObject* parent = nullptr);
@@ -85,14 +86,16 @@ private:
         ChannelItemRole = Qt::UserRole + 1
     };
 
-    void load();
-    void loadItems();
+    void reload();
+    void reloadItems();
     void onTrackAdded(const muse::audio::TrackId& trackId);
     void addItem(MixerChannelItem* item, int index);
     void removeItem(const muse::audio::TrackId trackId);
     void updateItemsPanelsOrder();
     void clear();
     void setupConnections();
+
+    void subscribeOnAutomationChanges();
 
     int resolveInsertIndex(const engraving::InstrumentTrackId& instrumentTrackId) const;
     int indexOf(const muse::audio::TrackId trackId) const;
@@ -106,7 +109,7 @@ private:
 
     MixerChannelItem* findChannelItem(const muse::audio::TrackId& trackId) const;
 
-    void loadOutputParams(MixerChannelItem* item, muse::audio::AudioOutputParams&& params);
+    void loadOutputParams(MixerChannelItem* item, const project::AudioOutputParams& params);
     void updateOutputResourceItemCount();
 
     project::INotationProjectPtr currentProject() const;
@@ -116,7 +119,6 @@ private:
 
     QList<MixerChannelItem*> m_mixerChannelList;
     MixerChannelItem* m_masterChannelItem = nullptr;
-    muse::audio::TrackSequenceId m_currentTrackSequenceId = -1;
 
     muse::ui::NavigationSection* m_navigationSection = nullptr;
     int m_navigationOrderStart = 1;

@@ -19,13 +19,16 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "selectinstrumentscenariostub.h"
+
+#include "types/ret.h"
 
 using namespace mu::instrumentsscene;
 using namespace mu::notation;
 using namespace muse;
 
-async::Promise<PartInstrumentListScoreOrder> SelectInstrumentsScenarioStub::selectInstruments() const
+async::Promise<PartInstrumentListScoreOrder> SelectInstrumentsScenarioStub::selectInstruments(const ScoreOrder&) const
 {
     return async::make_promise<PartInstrumentListScoreOrder>([](auto, auto reject) {
         Ret ret = make_ret(Ret::Code::NotSupported);

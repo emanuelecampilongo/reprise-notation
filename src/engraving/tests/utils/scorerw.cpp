@@ -22,10 +22,8 @@
 
 #include "scorerw.h"
 
-#include "global/io/ifilesystem.h"
 #include "global/io/buffer.h"
 #include "global/io/file.h"
-#include "global/modularity/ioc.h"
 
 #include "engraving/compat/scoreaccess.h"
 #include "engraving/compat/mscxcompat.h"
@@ -42,9 +40,10 @@ using namespace mu;
 using namespace muse::io;
 using namespace mu::engraving;
 
-static const muse::GlobalInject<IFileSystem> FILE_SYSTEM;
-
 String ScoreRW::m_rootPath;
+
+//! NOTE Temporary for testing
+static const muse::modularity::ContextPtr utestCtx = std::make_shared<muse::modularity::Context>(1);
 
 void ScoreRW::setRootPath(const String& path)
 {
@@ -56,10 +55,13 @@ String ScoreRW::rootPath()
     return m_rootPath;
 }
 
-MasterScore* ScoreRW::readScore(const String& name, bool isAbsolutePath, ImportFunc importFunc)
+MasterScore* ScoreRW::readScore(const String& name, bool isAbsolutePath, ImportFunc importFunc,
+                                const muse::modularity::ContextPtr& iocCtx_)
 {
+    const muse::modularity::ContextPtr iocCtx = iocCtx_ ? iocCtx_ : utestCtx;
+
     muse::io::path_t path = isAbsolutePath ? name : (rootPath() + u"/" + name);
-    MasterScore* score = compat::ScoreAccess::createMasterScoreWithBaseStyle(nullptr);
+    MasterScore* score = compat::ScoreAccess::createMasterScoreWithBaseStyle(iocCtx);
     score->setFileInfoProvider(std::make_shared<LocalFileInfoProvider>(path));
     std::string suffix = muse::io::suffix(path);
 
@@ -83,38 +85,25 @@ MasterScore* ScoreRW::readScore(const String& name, bool isAbsolutePath, ImportF
         s->doLayout();
     }
 
-    // While reading the score, some elements might use `score->repeatList()` (which is incorrect
-    // anyway, because the repeatList will be incomplete because the score is incomplete, but some
-    // elements still do it).
-    // `score->repeatList()` calls `_repeatList->update()`; the repeat list then thinks that it is
-    // up-to-date from that point. But we weren't finished reading the score, so the score will still
-    // change. We need to tell the repeat list about that, so that it will be updated next time
-    // someone uses it.
-    score->setPlaylistDirty();
-
     return score;
 }
 
 bool ScoreRW::saveScore(Score* score, const String& name)
 {
-    FILE_SYSTEM()->remove(name);
+    File::remove(name);
 
-    Buffer output;
-    if (!output.open(Buffer::WriteOnly)) {
-        return false;
-    }
-
-    if (!rw::RWRegister::writer(score->iocContext())->writeScore(score, &output)) {
+    auto output = Buffer::opened(IODevice::WriteOnly);
+    if (!rw::RWRegister::writer()->writeScore(score, &output)) {
         return false;
     }
     output.close();
 
-    return FILE_SYSTEM()->writeFile(name, output.data());
+    return File::writeFile(name, output.data());
 }
 
 bool ScoreRW::saveScore(Score* score, const String& name, ExportFunc exportFunc)
 {
-    FILE_SYSTEM()->remove(name);
+    File::remove(name);
 
     muse::io::path_t path =  name;
     Err rv = exportFunc(score, path);
@@ -127,24 +116,20 @@ bool ScoreRW::saveScore(Score* score, const String& name, ExportFunc exportFunc)
     }
 }
 
-EngravingItem* ScoreRW::writeReadElement(EngravingItem* element)
+muse::ByteArray ScoreRW::writeElement(const EngravingItem* element)
 {
-    //
-    // write element
-    //
-    Buffer buffer;
-    buffer.open(IODevice::WriteOnly);
+    auto buffer = Buffer::opened(IODevice::WriteOnly);
     XmlWriter xml(&buffer);
     xml.startDocument();
-    rw::RWRegister::writer(element->iocContext())->writeItem(element, xml);
+    rw::RWRegister::writer()->writeItem(element, xml);
     xml.flush();
     buffer.close();
+    return buffer.data();
+}
 
-    //
-    // read element
-    //
-
-    XmlReader e(buffer.data());
+EngravingItem* ScoreRW::writeReadElement(EngravingItem* element)
+{
+    XmlReader e(writeElement(element));
     e.readNextStartElement();
     element = Factory::createItemByName(e.name(), element->score()->dummy());
     rw::RWRegister::reader()->readItem(element, e);
@@ -153,11 +138,5 @@ EngravingItem* ScoreRW::writeReadElement(EngravingItem* element)
 
 bool ScoreRW::saveMimeData(muse::ByteArray mimeData, const String& saveName)
 {
-    File f(saveName);
-    if (!f.open(IODevice::WriteOnly)) {
-        return false;
-    }
-
-    size_t size = f.write(mimeData);
-    return size == mimeData.size();
+    return File::writeFile(saveName, mimeData);
 }

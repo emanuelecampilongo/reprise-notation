@@ -24,32 +24,47 @@ target_sources(notation PRIVATE
     notationmodule.cpp
     notationmodule.h
 
+    inotation_fwd.h
+    inotation.h
     imasternotation.h
     iexcerptnotation.h
-    inotation.h
     inotationpainting.h
     inotationviewstate.h
     inotationsolomutestate.h
     inotationnoteinput.h
     inotationselection.h
     inotationselectionfilter.h
+    inotationselectionrange.h
+    inotationautomation.h
     inotationinteraction.h
-    internal/inotationundostack.h
     inotationstyle.h
+    inotationundostack.h
     inotationaccessibility.h
     inotationmidiinput.h
-    notationtypes.h
     inotationconfiguration.h
+    inotationcontextconfiguration.h
     notationerrors.h
     inotationplayback.h
     inotationelements.h
     inotationparts.h
     iinstrumentsrepository.h
 
+    notationtypes.h
+    types/automationlane.h
+    types/instrumentstypes.h
+    types/loopboundaries.h
+    types/noteinputtypes.h
+    types/propertystyletypes.h
+    types/scorecreateoptions.h
+    types/staffparttypes.h
+    types/stringtunings.h
+    types/tempo.h
+    types/viewmode.h
+    types/zoomtype.h
+
     internal/excerptnotation.cpp
     internal/excerptnotation.h
     internal/igetscore.h
-    internal/inotationselectionrange.h
     internal/instrumentsrepository.cpp
     internal/instrumentsrepository.h
     internal/masternotation.cpp
@@ -65,6 +80,10 @@ target_sources(notation PRIVATE
     internal/notationaccessibility.cpp
     internal/notationconfiguration.cpp
     internal/notationconfiguration.h
+    internal/notationcontextconfiguration.cpp
+    internal/notationcontextconfiguration.h
+    internal/notationautomation.cpp
+    internal/notationautomation.h
     internal/notationelements.cpp
     internal/notationelements.h
     internal/notationinteraction.cpp
@@ -91,6 +110,8 @@ target_sources(notation PRIVATE
     internal/notationundostack.h
     internal/notationviewstate.cpp
     internal/notationviewstate.h
+    internal/previewmeasure.cpp
+    internal/previewmeasure.h
     internal/positionswriter.cpp
     internal/positionswriter.h
     internal/scorecallbacks.cpp
@@ -98,6 +119,7 @@ target_sources(notation PRIVATE
     internal/searchcommandsparser.cpp
     internal/searchcommandsparser.h
 
+    utilities/offsetutilities.h
     utilities/scorerangeutilities.cpp
     utilities/scorerangeutilities.h
 )
@@ -124,6 +146,7 @@ if(NOT OS_IS_WASM)
 endif()
 
 target_link_libraries(notation PRIVATE
+    Qt::Widgets # for QApplication::cursorFlashTime() in notationinteraction.cpp
     muse::draw
     engraving
 )

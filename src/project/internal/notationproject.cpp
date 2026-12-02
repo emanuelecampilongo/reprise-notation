@@ -19,6 +19,7 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "notationproject.h"
 
 #include <memory>
@@ -27,17 +28,23 @@
 #include <QDir>
 #include <QFile>
 
+#include "global/concurrency/concurrent.h"
 #include "global/io/buffer.h"
 #include "global/io/file.h"
 #include "global/io/ioretcodes.h"
-#include "global/io/devtools/allzerosfilecorruptor.h"
+#include "global/io/devtools/allzerosbuffercorruptor.h"
 
 #include "engraving/compat/engravingcompat.h"
 #include "engraving/dom/excerpt.h"
 #include "engraving/dom/masterscore.h"
+#include "engraving/dom/measure.h"
 #include "engraving/dom/measurebase.h"
+#include "engraving/dom/page.h"
 #include "engraving/dom/repeatlist.h"
+#include "engraving/dom/system.h"
 #include "engraving/editing/editscoreproperties.h"
+#include "engraving/editing/editstyle.h"
+#include "engraving/editing/transaction/transaction.h"
 #include "engraving/engravingerrors.h"
 #include "engraving/engravingproject.h"
 #include "engraving/infrastructure/mscio.h"
@@ -45,11 +52,16 @@
 #include "engraving/rw/write/writecontext.h"
 
 #include "iprojectautosaver.h"
+#include "notation/iexcerptnotation.h" // IWYU pragma: keep
+#include "notation/inotationundostack.h" // IWYU pragma: keep
+#include "notation/inotationviewstate.h"
 #include "notation/internal/masternotation.h"
 #include "notation/notationerrors.h"
 #include "projectaudiosettings.h"
 #include "projectfileinfoprovider.h"
 #include "projecterrors.h"
+#include "types/projectcreateoptions.h"
+#include "types/projectmeta.h"
 
 #include "defer.h"
 #include "log.h"
@@ -198,7 +210,8 @@ Ret NotationProject::doLoad(const muse::io::path_t& path, const OpenParams& open
     // Load style if present
     if (!openParams.stylePath.empty()) {
         muse::io::File styleFile(openParams.stylePath);
-        m_engravingProject->masterScore()->loadStyle(styleFile);
+        mu::engraving::MasterScore* ms = m_engravingProject->masterScore();
+        mu::engraving::EditStyle::loadStyle(ms->transactionManager()->currentOrDummyTransaction(), ms, styleFile);
     }
 
     mu::engraving::compat::EngravingCompat::doPreLayoutCompatIfNeeded(m_engravingProject->masterScore());
@@ -241,7 +254,7 @@ Ret NotationProject::doLoad(const muse::io::path_t& path, const OpenParams& open
     }
 
     // Set current if all success
-    m_masterNotation->setMasterScore(masterScore);
+    m_masterNotation->setMasterScore(masterScore, openParams.disablePlayback);
 
     // Load view settings & solo-mute states (needs to be done after notations are created)
     m_masterNotation->notation()->viewState()->read(reader);
@@ -300,7 +313,7 @@ Ret NotationProject::doImport(const muse::io::path_t& path, const OpenParams& op
     // Load style if present
     if (!stylePath.empty()) {
         muse::io::File styleFile(stylePath);
-        score->loadStyle(styleFile);
+        mu::engraving::EditStyle::loadStyle(score->transactionManager()->currentOrDummyTransaction(), score, styleFile);
     }
 
     // Init ChordList
@@ -335,7 +348,7 @@ Ret NotationProject::doImport(const muse::io::path_t& path, const OpenParams& op
     }
 
     // Set current if all success
-    m_masterNotation->setMasterScore(score);
+    m_masterNotation->setMasterScore(score, openParams.disablePlayback);
     setPath(path);
     setNeedSave(false);
     score->setMetaTag(u"originalFormat", QString::fromStdString(suffix));
@@ -530,7 +543,7 @@ Ret NotationProject::save(const muse::io::path_t& path, SaveMode saveMode, bool 
                 }
             }
             if (timestampsUpdated) {
-                globalContext()->currentNotation()->notationChanged().notify();
+                projectSession()->currentNotation()->notationChanged().send(muse::RectF());
             }
         }
     } break;
@@ -608,8 +621,7 @@ Ret NotationProject::writeToDevice(QIODevice* device)
         return make_ret(notation::Err::UnknownError);
     }
 
-    Buffer buf;
-    buf.open(IODevice::OpenMode::WriteOnly);
+    auto buf = Buffer::opened(IODevice::WriteOnly);
 
     MscWriter::Params params;
     params.device = &buf;
@@ -698,20 +710,16 @@ Ret NotationProject::doSave(const muse::io::path_t& path, engraving::MscIoMode i
 
         std::unique_ptr<Buffer> maybeOutBuf;
         if (shouldCorrupt) {
-            // Create a corrupted file so devs/qa can simulate a saved corrupted file.
-            params.device = new AllZerosFileCorruptor(savePath);
+            // Create corrupted data so devs/qa can simulate a saved corrupted file.
+            maybeOutBuf = std::make_unique<AllZerosBufferCorruptor>();
         } else if (ioMode != engraving::MscIoMode::Dir) {
             maybeOutBuf = std::make_unique<Buffer>();
-            params.device = maybeOutBuf.get();
         }
+        params.device = maybeOutBuf.get();
 
         MscWriter msczWriter(params);
         Ret ret = writeProject(msczWriter, createThumbnail, ctx);
         msczWriter.close();
-        if (shouldCorrupt) {
-            delete params.device;
-            params.device = nullptr;
-        }
 
         if (!ret) {
             LOGE() << "failed write project to buffer: " << ret.toString();
@@ -724,6 +732,35 @@ Ret NotationProject::doSave(const muse::io::path_t& path, engraving::MscIoMode i
         }
 
         if (maybeOutBuf) {
+#ifdef MUSE_THREADS_SUPPORT
+            if (isAutosave) {
+                // For autosave, write to disk on a background thread to avoid stuttering.
+                // The buffer is fully serialized at this point so it's safe to move off the main thread.
+                muse::ByteArray data = maybeOutBuf->data();
+                QString savePathCopy = savePath;
+                QString targetContainerPathCopy = targetContainerPath;
+                muse::io::path_t targetMainFilePathCopy = targetMainFilePath;
+                auto fs = fileSystem();
+                Concurrent::run([fs, savePathCopy, targetContainerPathCopy, targetMainFilePathCopy, data]() {
+                    Ret writeRet = fs->writeFile(savePathCopy, data);
+                    if (!writeRet) {
+                        LOGE() << "Autosave: failed to write project file: " << writeRet.toString();
+                        return;
+                    }
+                    Ret copyRet = fs->copy(savePathCopy, targetContainerPathCopy, true);
+                    if (!copyRet) {
+                        LOGE() << "Autosave: failed to copy to target: " << copyRet.toString();
+                        return;
+                    }
+                    fs->remove(savePathCopy);
+                    QFile::setPermissions(targetMainFilePathCopy.toQString(),
+                                          QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser | QFile::ReadGroup | QFile::ReadOther);
+                    LOGD() << "Autosave: background write complete: " << targetContainerPathCopy;
+                });
+                return make_ret(Ret::Code::Ok);
+            }
+#endif
+
             ret = fileSystem()->writeFile(savePath, maybeOutBuf->data());
             if (!ret) {
                 LOGE() << "Failed to write project file";
@@ -892,8 +929,7 @@ Ret NotationProject::writeProject(MscWriter& msczWriter, bool createThumbnail, c
         excerpt->notation()->viewState()->write(msczWriter, path);
 
         ByteArray soloMuteData;
-        Buffer soloMuteBuf(&soloMuteData);
-        soloMuteBuf.open(IODevice::WriteOnly);
+        auto soloMuteBuf = Buffer::opened(IODevice::WriteOnly, &soloMuteData);
         excerpt->notation()->soloMuteState()->write(&soloMuteBuf /*out*/);
         msczWriter.writeAudioSettingsJsonFile(soloMuteData, path);
     }
@@ -976,8 +1012,7 @@ Ret NotationProject::exportProject(const muse::io::path_t& path, const std::stri
 {
     TRACEFUNC;
 
-    File file(path);
-    file.open(File::WriteOnly);
+    Buffer outBuf = Buffer::opened(IODevice::WriteOnly);
 
     auto writer = writers()->writer(suffix);
     if (!writer) {
@@ -985,10 +1020,13 @@ Ret NotationProject::exportProject(const muse::io::path_t& path, const std::stri
         return false;
     }
 
-    Ret ret = writer->write(m_masterNotation->notation(), file);
-    file.close();
+    Ret ret = writer->write(m_masterNotation->notation(), outBuf);
+    if (!ret) {
+        return ret;
+    }
+    outBuf.close();
 
-    return ret;
+    return File::writeFile(path, outBuf.data());
 }
 
 IMasterNotationPtr NotationProject::masterNotation() const
@@ -1027,6 +1065,11 @@ void NotationProject::markAsUnsaved()
 
 void NotationProject::listenIfNeedSaveChanges()
 {
+    if (isCloudProject()) {
+        //! NOTE: master is always open once loaded; set before listening so it doesn't count as a change
+        m_masterNotation->notation()->setIsOpen(true);
+    }
+
     m_masterNotation->notation()->undoStack()->changesChannel().onReceive(this, [this](const ScoreChanges&) {
         bool isStackClean = m_masterNotation && m_masterNotation->notation()->undoStack()->isStackClean();
 
@@ -1100,21 +1143,22 @@ void NotationProject::setNeedSave(bool needSave)
         m_hasNonUndoStackChanges = false;
     }
 
-    if (m_needSave == needSave) {
+    if (m_isNeedSave == needSave) {
         return;
     }
 
-    m_needSave = needSave;
-    m_needSaveNotification.notify();
+    m_isNeedSave = needSave;
+    m_needSaveChanged.notify();
 }
 
-ValNt<bool> NotationProject::needSave() const
+bool NotationProject::isNeedSave() const
 {
-    ValNt<bool> needSave;
-    needSave.val = m_needSave;
-    needSave.notification = m_needSaveNotification;
+    return m_isNeedSave;
+}
 
-    return needSave;
+muse::async::Notification NotationProject::needSaveChanged() const
+{
+    return m_needSaveChanged;
 }
 
 Ret NotationProject::canSave() const
@@ -1226,7 +1270,7 @@ void NotationProject::setMetaInfo(const ProjectMeta& meta, bool undoable)
         m_masterNotation->notation()->undoStack()->prepareChanges(TranslatableString("undoableAction", "Edit project properties"));
         score->undo(new mu::engraving::ChangeMetaTags(score, tags));
         m_masterNotation->notation()->undoStack()->commitChanges();
-        m_masterNotation->notation()->notationChanged().notify();
+        m_masterNotation->notation()->notationChanged().send(muse::RectF());
     } else {
         score->setMetaTags(tags);
     }

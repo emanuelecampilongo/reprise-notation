@@ -71,7 +71,7 @@ static void addText(mu::engraving::VBox*& vbx, mu::engraving::Score* s, QString 
 {
     if (!strTxt.isEmpty()) {
         if (vbx == 0) {
-            vbx = new mu::engraving::VBox(s->dummy()->system());
+            vbx = new mu::engraving::VBox(s);
         }
         mu::engraving::Text* text = Factory::createText(vbx, stl);
         text->setPlainText(strTxt);
@@ -212,10 +212,10 @@ void MsScWriter::beginMeasure(const Bww::MeasureBeginFlags mbf)
     ++measureNumber;
 
     // create a new measure
-    currentMeasure  = Factory::createMeasure(score->dummy()->system());
+    currentMeasure  = Factory::createMeasure(score);
     currentMeasure->setTick(tick);
     currentMeasure->setTimesig(mu::engraving::Fraction(beats, beat));
-    currentMeasure->setNo(measureNumber);
+    currentMeasure->setMeasureNumber(measureNumber);
     score->measures()->append(currentMeasure);
 
     if (mbf.repeatBegin) {
@@ -223,7 +223,7 @@ void MsScWriter::beginMeasure(const Bww::MeasureBeginFlags mbf)
     }
 
     if (mbf.irregular) {
-        currentMeasure->setIrregular(true);
+        currentMeasure->setExcludeFromNumbering(true);
     }
 
     if (mbf.endingFirst || mbf.endingSecond) {
@@ -354,7 +354,7 @@ void MsScWriter::note(const QString pitch, const QVector<Bww::BeamType> beamList
     mu::engraving::DirectionV sd = mu::engraving::DirectionV::AUTO;
 
     // create chord
-    mu::engraving::Chord* cr = Factory::createChord(score->dummy()->segment());
+    mu::engraving::Chord* cr = Factory::createChord(score->dummy());
     //ws cr->setTick(tick);
     cr->setBeamMode(bm);
     cr->setTrack(0);
@@ -377,7 +377,7 @@ void MsScWriter::note(const QString pitch, const QVector<Bww::BeamType> beamList
     note->setTrack(0);
     xmlSetPitch(note, sao.s.toLatin1(), sao.a, sao.o);
     if (tieStart) {
-        mu::engraving::Tie* tie = new mu::engraving::Tie(score->dummy());
+        mu::engraving::Tie* tie = new mu::engraving::Tie(note);
         note->setTieFor(tie);
         tie->setStartNote(note);
         tie->setTrack(0);
@@ -457,7 +457,6 @@ void MsScWriter::header(const QString title, const QString type,
 
     mu::engraving::Part* part = score->staff(0)->part();
     part->setPlainLongName(instrumentName());
-    part->setPartName(instrumentName());
     part->instrument()->setTrackName(instrumentName());
     part->setMidiProgram(midiProgram() - 1);
 }
@@ -504,7 +503,7 @@ void MsScWriter::doTriplet(mu::engraving::Chord* cr, StartStop triplet)
         tuplet = new mu::engraving::Tuplet(currentMeasure);
         tuplet->setTrack(0);
         tuplet->setRatio(mu::engraving::Fraction(3, 2));
-//            tuplet->setTick(tick);
+        tuplet->setTick(tick);
         currentMeasure->add(tuplet);
     } else if (triplet == StartStop::ST_STOP) {
         if (tuplet) {

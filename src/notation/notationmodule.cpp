@@ -23,8 +23,10 @@
 
 #include "modularity/ioc.h"
 #include "project/inotationwritersregister.h"
+#include "global/api/ifilesystemapirestriction.h"
 
 #include "internal/notationconfiguration.h"
+#include "internal/notationcontextconfiguration.h"
 #include "internal/positionswriter.h"
 #include "internal/mscnotationwriter.h"
 #include "internal/instrumentsrepository.h"
@@ -36,32 +38,45 @@ using namespace mu::notation;
 using namespace muse;
 using namespace muse::modularity;
 
+static const std::string mname("notation");
+
 std::string NotationModule::moduleName() const
 {
-    return "notation";
+    return mname;
 }
 
 void NotationModule::registerExports()
 {
     m_configuration = std::make_shared<NotationConfiguration>();
-    m_instrumentsRepository = std::make_shared<InstrumentsRepository>(iocContext());
+    m_instrumentsRepository = std::make_shared<InstrumentsRepository>();
 
 #ifdef MUE_BUILD_ENGRAVING_FONTSCONTROLLER
     m_engravingFontsController = std::make_shared<EngravingFontsController>();
 #endif
 
-    ioc()->registerExport<INotationConfiguration>(moduleName(), m_configuration);
-    ioc()->registerExport<IInstrumentsRepository>(moduleName(), m_instrumentsRepository);
+    globalIoc()->registerExport<INotationConfiguration>(moduleName(), m_configuration);
+    globalIoc()->registerExport<IInstrumentsRepository>(mname, m_instrumentsRepository);
 }
 
 void NotationModule::resolveImports()
 {
-    auto writers = ioc()->resolve<project::INotationWritersRegister>(moduleName());
+    auto writers = globalIoc()->resolve<project::INotationWritersRegister>(mname);
     if (writers) {
-        writers->reg({ "spos" }, std::make_shared<PositionsWriter>(PositionsWriter::ElementType::SEGMENT, iocContext()));
-        writers->reg({ "mpos" }, std::make_shared<PositionsWriter>(PositionsWriter::ElementType::MEASURE, iocContext()));
+        writers->reg({ "spos" }, std::make_shared<PositionsWriter>(PositionsWriter::ElementType::SEGMENT));
+        writers->reg({ "mpos" }, std::make_shared<PositionsWriter>(PositionsWriter::ElementType::MEASURE));
         writers->reg({ "mscz" }, std::make_shared<MscNotationWriter>(engraving::MscIoMode::Zip));
         writers->reg({ "mscx" }, std::make_shared<MscNotationWriter>(engraving::MscIoMode::Dir));
+    }
+}
+
+void NotationModule::registerApi()
+{
+    auto fsRestriction = globalIoc()->resolve<muse::api::IFileSystemApiRestriction>(moduleName());
+    if (fsRestriction) {
+        fsRestriction->addAllowedPathBase("userStylesPath", m_configuration->userStylesPath());
+        m_configuration->userStylesPathChanged().onReceive(this, [fsRestriction](const muse::io::path_t& path) {
+            fsRestriction->addAllowedPathBase("userStylesPath", path);
+        });
     }
 }
 
@@ -77,7 +92,7 @@ void NotationModule::onInit(const IApplication::RunMode&)
     bool isVertical = m_configuration->canvasOrientation().val == muse::Orientation::Vertical;
     mu::engraving::MScore::setVerticalOrientation(isVertical);
 
-    auto pr = ioc()->resolve<diagnostics::IDiagnosticsPathsRegister>(moduleName());
+    auto pr = globalIoc()->resolve<diagnostics::IDiagnosticsPathsRegister>(mname);
     if (pr) {
         pr->reg("instruments", m_configuration->instrumentsXmlPath());
         pr->reg("score orders", m_configuration->scoreOrdersXmlPath());
@@ -87,4 +102,14 @@ void NotationModule::onInit(const IApplication::RunMode&)
             pr->reg("user instruments folder", userInstrumentsPath);
         }
     }
+}
+
+IContextSetup* NotationModule::newContext(const ContextPtr& ctx) const
+{
+    return new NotationContext(ctx);
+}
+
+void NotationContext::registerExports()
+{
+    ioc()->registerExport<INotationContextConfiguration>(mname, new NotationContextConfiguration(iocContext()));
 }

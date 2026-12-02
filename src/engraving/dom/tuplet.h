@@ -26,17 +26,11 @@
 
 #include "durationelement.h"
 #include "property.h"
+#include "../types/types.h"
 
 namespace mu::engraving {
 class Text;
 class Spanner;
-
-enum class TupletNumberType : unsigned char {
-    SHOW_NUMBER, SHOW_RELATION, NO_TEXT
-};
-enum class TupletBracketType : unsigned char {
-    AUTO_BRACKET, SHOW_BRACKET, SHOW_NO_BRACKET
-};
 
 //------------------------------------------------------------------------
 //   @@ Tuplet
@@ -54,11 +48,11 @@ class Tuplet final : public DurationElement
     DECLARE_CLASSOF(ElementType::TUPLET)
 
 public:
-    Tuplet(Measure* parent);
+    Tuplet(DummyParentOr<Measure> parent);
     Tuplet(const Tuplet&);
     ~Tuplet();
 
-    void setParent(Measure* parent);
+    void setOwnershipParent(DummyParentOr<Measure> parent);
 
     Tuplet* clone() const override { return new Tuplet(*this); }
     void setTrack(track_idx_t val) override;
@@ -77,7 +71,7 @@ public:
 
     void setSelected(bool f) override;
 
-    Measure* measure() const override { return toMeasure(explicitParent()); }
+    Measure* measure() const override { return toMeasure(ownershipParent()); }
 
     TupletNumberType numberType() const { return m_numberType; }
     TupletBracketType bracketType() const { return m_bracketType; }
@@ -104,9 +98,6 @@ public:
     void scanElements(std::function<void(EngravingItem*)> func) override;
 
     void reset() override;
-
-    int id() const { return m_id; }
-    void setId(int i) const { m_id = i; }
 
     TDuration baseLen() const { return m_baseLen; }
     void setBaseLen(const TDuration& d) { m_baseLen = d; }
@@ -157,6 +148,8 @@ public:
     bool calcHasBracket(const DurationElement* cr1, const DurationElement* cr2) const;
 
     static int computeTupletDenominator(int numerator, Fraction totalDuration);
+    // The number of normal notes for numerator notes, as in 2:3, 3:2, 4:3, 5:4, 6:4, 7:4, 8:6 and 9:8
+    static int conventionalTupletDenominator(int numerator);
 
     PointF bracketL[4];
     PointF bracketR[3];
@@ -197,7 +190,6 @@ private:
 
     PointF m_p1, m_p2;
     PointF m_userP1, m_userP2;      // user offset
-    mutable int m_id;                   // used during read/write
 
     Text* m_number = nullptr;
 };

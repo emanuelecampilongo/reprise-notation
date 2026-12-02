@@ -49,6 +49,7 @@ class Chord;
 class ChordLine;
 class Clef;
 
+class DummyParent;
 class Dynamic;
 
 class Expression;
@@ -105,6 +106,8 @@ class Slur;
 class SoundFlag;
 class Spacer;
 class StaffText;
+class StaveSharingChange;
+class StaveSharingLabel;
 class StaffTypeChange;
 class Sticking;
 class StringTunings;
@@ -129,10 +132,6 @@ class Volta;
 class VoltaSegment;
 }
 
-namespace mu::engraving::compat {
-class DummyElement;
-}
-
 namespace mu::engraving::rendering::single {
 class SingleLayout
 {
@@ -147,7 +146,7 @@ public:
 
         const engraving::MStyle& style() const;
         std::shared_ptr<engraving::IEngravingFont> engravingFont() const;
-        engraving::compat::DummyElement* dummyParent() const;
+        engraving::DummyParent* dummyParent() const;
 
         //! NOTE Temporarily, do not use
         engraving::Score* dontUseScore() const { return m_score; }
@@ -224,6 +223,8 @@ public:
     static void layout(SoundFlag* item, const Context& ctx);
     static void layout(Spacer* item, const Context&);
     static void layout(StaffText* item, const Context& ctx);
+    static void layout(StaveSharingChange* item, const Context& ctx);
+    static void layout(StaveSharingLabel* item, const Context& ctx);
     static void layout(StaffTypeChange* item, const Context& ctx);
     static void layout(Stem* item, const Context& ctx);
     static void layout(Sticking* item, const Context& ctx);
@@ -266,6 +267,8 @@ private:
     static void layoutLine(SLine* item, const Context& ctx);
     static void layoutLineSegment(LineSegment* item, const Context& ctx);
     static void layoutTextLineBaseSegment(TextLineBaseSegment* item, const Context& ctx);
+
+    static void layoutGroupBracket(Bracket* item, const Context& ctx);
 };
 }
 

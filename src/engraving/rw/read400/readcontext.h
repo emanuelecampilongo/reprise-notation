@@ -45,6 +45,7 @@
 namespace mu::engraving {
 class BarLine;
 class Beam;
+class DummyParent;
 class EngravingObject;
 class LinkedObjects;
 class Measure;
@@ -53,10 +54,6 @@ class Spanner;
 class Staff;
 class Tuplet;
 class MStyle;
-}
-
-namespace mu::engraving::compat {
-class DummyElement;
 }
 
 namespace mu::engraving::read400 {
@@ -107,7 +104,7 @@ public:
     bool forcePageMode() const { return m_forcePageMode; }
     void setForcePageMode(bool v) { m_forcePageMode = v; }
 
-    compat::DummyElement* dummy() const;
+    DummyParent* dummy() const;
 
     Staff* staff(staff_idx_t n);
 
@@ -137,10 +134,10 @@ public:
     void setCurrentMeasureIndex(int idx) { _curMeasureIdx = idx; }
     int currentMeasureIndex() const { return _curMeasureIdx; }
 
-    void addBeam(Beam* s);
+    void addBeam(int beamId, Beam* s);
     Beam* findBeam(int id) const { return muse::value(_beams, id, nullptr); }
 
-    void addTuplet(Tuplet* s);
+    void addTuplet(int tupletId, Tuplet* s);
     Tuplet* findTuplet(int id) const { return muse::value(_tuplets, id, nullptr); }
     std::unordered_map<int, Tuplet*>& tuplets() { return _tuplets; }
     void checkTuplets();

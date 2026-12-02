@@ -25,7 +25,7 @@
 #include "engraving/dom/box.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/system.h"
-#include "engraving/editing/undo.h"
+#include "engraving/editing/transaction/undostack.h"
 
 #include "utils/scorerw.h"
 #include "utils/scorecomp.h"
@@ -51,7 +51,7 @@ TEST_F(Engraving_BoxTests, undoRemoveVBox)
     String reference2(BOX_DATA_DIR + u"undoRemoveVBox2-ref.mscx");
 
     MasterScore* score = ScoreRW::readScore(readFile);
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
 
     score->doLayout();
 

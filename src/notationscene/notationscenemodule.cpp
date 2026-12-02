@@ -22,14 +22,16 @@
 #include "notationscenemodule.h"
 
 #include "modularity/ioc.h"
-#include "ui/iinteractiveuriregister.h"
-#include "ui/iuiactionsregister.h"
+#include "interactive/iinteractiveuriregister.h"
+#include "rcommand/icommandsregister.h"
+#include "rcommand/icommandsstate.h"
 
 #include "internal/notationsceneconfiguration.h"
 #include "internal/notationactioncontroller.h"
 #include "internal/midiinputoutputcontroller.h"
-#include "internal/notationuiactions.h"
-#include "internal/notationactionsshortcutsmigrator.h"
+#include "internal/notationcommandsregister.h"
+#include "internal/notationcommandsstate.h"
+#include "internal/notationactioncontroller.h"
 
 #include "widgets/breaksdialog.h"
 #include "widgets/editstaff.h"
@@ -47,33 +49,24 @@
 using namespace mu::notation;
 using namespace muse;
 using namespace muse::modularity;
-using namespace muse::ui;
-using namespace muse::actions;
-using namespace muse::uicomponents;
+
+static const std::string mname("notationscene");
 
 std::string NotationSceneModule::moduleName() const
 {
-    return "notationscene";
+    return mname;
 }
 
 void NotationSceneModule::registerExports()
 {
-    m_configuration = std::make_shared<NotationSceneConfiguration>(iocContext());
-    m_actionController = std::make_shared<NotationActionController>(iocContext());
-    m_notationUiActions = std::make_shared<NotationUiActions>(m_actionController, iocContext());
-    m_midiInputOutputController = std::make_shared<MidiInputOutputController>(iocContext());
+    m_configuration = std::make_shared<NotationSceneConfiguration>();
 
-    ioc()->registerExport<INotationSceneConfiguration>(moduleName(), m_configuration);
+    globalIoc()->registerExport<INotationSceneConfiguration>(mname, m_configuration);
 }
 
 void NotationSceneModule::resolveImports()
 {
-    auto ar = ioc()->resolve<IUiActionsRegister>(moduleName());
-    if (ar) {
-        ar->reg(m_notationUiActions);
-    }
-
-    auto ir = ioc()->resolve<IInteractiveUriRegister>(moduleName());
+    auto ir = globalIoc()->resolve<muse::interactive::IInteractiveUriRegister>("notationscene");
     if (ir) {
         ir->registerWidgetUri<EditStyle>(Uri("musescore://notation/style"));
         ir->registerWidgetUri<PageSettings>(Uri("musescore://notation/pagesettings"));
@@ -94,22 +87,44 @@ void NotationSceneModule::resolveImports()
         ir->registerQmlUri(Uri("musescore://notation/percussionpanelpadswap"), "MuseScore.NotationScene", "PercussionPanelPadSwapDialog");
         ir->registerQmlUri(Uri("musescore://notation/editpercussionshortcut"), "MuseScore.NotationScene", "EditPercussionShortcutDialog");
     }
-}
 
-void NotationSceneModule::onInit(const IApplication::RunMode& mode)
-{
-    m_configuration->init();
-    m_actionController->init();
-    m_notationUiActions->init();
-
-    if (mode == IApplication::RunMode::GuiApp) {
-        m_midiInputOutputController->init();
+    auto cr = globalIoc()->resolve<muse::rcommand::ICommandsRegister>(mname);
+    if (cr) {
+        cr->reg(std::make_shared<NotationCommandsRegister>());
     }
 }
 
-void NotationSceneModule::onAllInited(const IApplication::RunMode& mode)
+void NotationSceneModule::onInit(const IApplication::RunMode&)
 {
+    m_configuration->init();
+}
+
+IContextSetup* NotationSceneModule::newContext(const muse::modularity::ContextPtr& ctx) const
+{
+    return new NotationSceneContext(ctx);
+}
+
+void NotationSceneContext::registerExports()
+{
+    m_actionController = std::make_shared<NotationActionController>(iocContext());
+    m_midiInputOutputController = std::make_shared<MidiInputOutputController>(iocContext());
+
+    ioc()->registerExport<INotationCommandsController>(mname, m_actionController);
+}
+
+void NotationSceneContext::resolveImports()
+{
+    auto cs = ioc()->resolve<muse::rcommand::ICommandsState>(mname);
+    if (cs) {
+        cs->reg(std::make_shared<NotationCommandsState>(iocContext()));
+    }
+}
+
+void NotationSceneContext::onInit(const IApplication::RunMode& mode)
+{
+    m_actionController->init();
+
     if (mode == IApplication::RunMode::GuiApp) {
-        NotationActionsShortcutsMigrator::migrate();
+        m_midiInputOutputController->init();
     }
 }

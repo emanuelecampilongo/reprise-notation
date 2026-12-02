@@ -23,37 +23,47 @@
 #include "compatutils.h"
 
 #include "dom/articulation.h"
+#include "dom/capo.h"
 #include "dom/chord.h"
+#include "dom/chordline.h"
 #include "dom/dynamic.h"
+#include "dom/excerpt.h"
 #include "dom/expression.h"
+#include "dom/factory.h"
 #include "dom/harmony.h"
 #include "dom/image.h"
+#include "dom/instrchange.h"
+#include "dom/key.h"
+#include "dom/keylist.h"
 #include "dom/laissezvib.h"
-#include "dom/masterscore.h"
-#include "dom/note.h"
-#include "dom/score.h"
-#include "dom/excerpt.h"
-#include "dom/part.h"
-#include "dom/stem.h"
 #include "dom/linkedobjects.h"
+#include "dom/masterscore.h"
 #include "dom/measure.h"
-#include "dom/factory.h"
+#include "dom/note.h"
+#include "dom/noteline.h"
 #include "dom/ornament.h"
+#include "dom/part.h"
+#include "dom/playtechannotation.h"
 #include "dom/rest.h"
+#include "dom/score.h"
+#include "dom/staff.h"
+#include "dom/staffstate.h"
 #include "dom/stafftext.h"
 #include "dom/stafftextbase.h"
-#include "dom/playtechannotation.h"
-#include "dom/capo.h"
-#include "dom/noteline.h"
-#include "dom/textline.h"
-#include "style/styledef.h"
-#include "style/defaultstyle.h"
+#include "dom/stem.h"
 #include "dom/tempotext.h"
+#include "dom/textline.h"
 
 #include "editing/editchord.h"
+#include "editing/editkeysig.h"
+#include "editing/transaction/transaction.h"
 #include "editing/transpose.h"
 
-#include "engraving/style/textstyle.h"
+#include "style/defaultstyle.h"
+#include "style/styledef.h"
+#include "style/textstyle.h"
+
+#include "../xmlreader.h"
 
 #include "types/string.h"
 
@@ -184,6 +194,10 @@ void CompatUtils::doCompatibilityConversions(MasterScore* masterScore)
     if (masterScore->mscVersion() < 450) {
         convertTextLineToNoteAnchoredLine(masterScore);
         convertLaissezVibArticToTie(masterScore);
+    }
+
+    if (masterScore->mscVersion() < 500) {
+        removeMMRestElements(masterScore);
     }
 }
 
@@ -344,10 +358,9 @@ void CompatUtils::replaceOldWithNewOrnaments(MasterScore* score)
     }
 
     for (Articulation* oldOrnament : oldOrnaments) {
-        Chord* parentChord = toChord(oldOrnament->parentItem());
+        Chord* parentChord = toChord(oldOrnament->chordRest());
 
-        Ornament* newOrnament = Factory::createOrnament(score->dummy()->chord());
-        newOrnament->setParent(parentChord);
+        Ornament* newOrnament = Factory::createOrnament(parentChord);
         newOrnament->setTrack(oldOrnament->track());
         newOrnament->setSymId(oldOrnament->symId());
         newOrnament->setPos(oldOrnament->pos());
@@ -391,10 +404,9 @@ void CompatUtils::replaceOldWithNewExpressions(MasterScore* score)
     }
 
     for (StaffText* oldExpression : oldExpressions) {
-        Segment* parentSegment = toSegment(oldExpression->parentItem(true));
+        Segment* parentSegment = oldExpression->segment();
 
-        Expression* newExpression = Factory::createExpression(score->dummy()->segment());
-        newExpression->setParent(parentSegment);
+        Expression* newExpression = Factory::createExpression(parentSegment);
         newExpression->setTrack(oldExpression->track());
         newExpression->setXmlText(oldExpression->xmlText());
         newExpression->mapPropertiesFromOldExpressions(oldExpression);
@@ -471,15 +483,14 @@ void CompatUtils::splitArticulations(MasterScore* masterScore)
     // separate into individual articulations
     for (Articulation* combinedArtic : toRemove) {
         auto components = mu::engraving::splitArticulations({ combinedArtic->symId() });
-        Chord* parentChord = toChord(combinedArtic->parentItem());
+        Chord* parentChord = toChord(combinedArtic->chordRest());
         for (SymId id : components) {
-            Articulation* newArtic = Factory::createArticulation(masterScore->dummy()->chord());
+            Articulation* newArtic = Factory::createArticulation(parentChord);
             newArtic->setSymId(id);
             if (parentChord->hasArticulation(newArtic)) {
                 delete newArtic;
                 continue;
             }
-            newArtic->setParent(parentChord);
             newArtic->setTrack(combinedArtic->track());
             newArtic->setPos(combinedArtic->pos());
             newArtic->setDirection(combinedArtic->direction());
@@ -506,7 +517,7 @@ void CompatUtils::splitArticulations(MasterScore* masterScore)
                     continue;
                 }
                 Articulation* oldArtic = toArticulation(linkedItem);
-                Chord* oldParent = toChord(oldArtic->parentItem());
+                Chord* oldParent = toChord(oldArtic->chordRest());
                 oldParent->add(newArtic->linkedClone());
             }
         }
@@ -515,7 +526,7 @@ void CompatUtils::splitArticulations(MasterScore* masterScore)
     for (Articulation* combinedArtic : toRemove) {
         LinkedObjects* links = combinedArtic->links();
         if (!links || links->empty()) {
-            Chord* parentChord = toChord(combinedArtic->parentItem());
+            Chord* parentChord = toChord(combinedArtic->chordRest());
             parentChord->remove(combinedArtic);
             delete combinedArtic;
             continue;
@@ -529,12 +540,12 @@ void CompatUtils::splitArticulations(MasterScore* masterScore)
         }
         for (Articulation* linkedArtic : removeLinks) {
             if (linkedArtic != combinedArtic) {
-                Chord* linkedParent = toChord(linkedArtic->parentItem());
+                Chord* linkedParent = toChord(linkedArtic->chordRest());
                 linkedParent->remove(linkedArtic);
                 delete linkedArtic;
             }
         }
-        Chord* parentChord = toChord(combinedArtic->parentItem());
+        Chord* parentChord = toChord(combinedArtic->chordRest());
         parentChord->remove(combinedArtic);
         delete combinedArtic;
     }
@@ -590,9 +601,7 @@ double CompatUtils::convertChordExtModUnits(double val)
     // The best we can do for conversion of old files is to assume a default spatium of 1.75mm and a default font size of 10pt
     // The height value is calculated from Edwin at 10pt using FontMetrics::capHeight
     const double DEFAULT_SPATIUM = StyleDef::styleValues[static_cast<size_t>(Sid::spatium)].defaultValue.toDouble();
-    muse::draw::Font f(u"Edwin", muse::draw::Font::Type::Text);
-    f.setPointSizeF(10);
-    const double DEFAULT_FONT_CAP_HEIGHT = muse::draw::FontMetrics::capHeight(f);   // 121
+    const double DEFAULT_FONT_CAP_HEIGHT = 121; // Edwin at 10pt
 
     return ((val / 5) * DEFAULT_SPATIUM) / DEFAULT_FONT_CAP_HEIGHT;
 }
@@ -752,7 +761,8 @@ void CompatUtils::addMissingInitKeyForTransposingInstrument(MasterScore* score)
                     }
                     kse.setConcertKey(cKey);
                     kse.setKey(key);
-                    score->undoChangeKeySig(staff, Fraction(0, 1), kse);
+                    EditKeySig::undoChangeKeySig(score->transactionManager()->currentOrDummyTransaction(), score, staff,
+                                                 Fraction(0, 1), kse);
                 }
             }
         }
@@ -817,12 +827,15 @@ void CompatUtils::mapHeaderFooterStyles(MasterScore* score)
 
 NoteLine* CompatUtils::createNoteLineFromTextLine(TextLine* textLine)
 {
-    assert(textLine->anchor() == Spanner::Anchor::NOTE);
+    IF_ASSERT_FAILED((textLine->startElement() && textLine->startElement()->isNote())
+                     && (textLine->endElement() && textLine->endElement()->isNote())) {
+        LOGW("Skipping textline with non note endpoints");
+        return nullptr;
+    }
     Note* startNote = toNote(textLine->startElement());
     Note* endNote = toNote(textLine->endElement());
 
     NoteLine* noteLine = Factory::createNoteLine(startNote);
-    noteLine->setParent(startNote);
     noteLine->setStartElement(startNote);
     noteLine->setTrack(textLine->track());
     noteLine->setTick(textLine->tick());
@@ -838,7 +851,7 @@ NoteLine* CompatUtils::createNoteLineFromTextLine(TextLine* textLine)
     }
 
     for (const SpannerSegment* oldSeg : textLine->spannerSegments()) {
-        LineSegment* newSeg = noteLine->createLineSegment(toSystem(oldSeg->parent()));
+        LineSegment* newSeg = noteLine->createLineSegment();
         newSeg->setOffset(oldSeg->offset());
         newSeg->setUserOff2(oldSeg->userOff2());
 
@@ -871,7 +884,7 @@ void CompatUtils::convertTextLineToNoteAnchoredLine(MasterScore* masterScore)
                 Chord* chord = toChord(el);
                 for (Note* note : chord->notes()) {
                     for (Spanner* spanner : note->spannerFor()) {
-                        if (!spanner->isTextLine() || spanner->anchor() != Spanner::Anchor::NOTE) {
+                        if (!spanner->isTextLine()) {
                             continue;
                         }
 
@@ -883,8 +896,7 @@ void CompatUtils::convertTextLineToNoteAnchoredLine(MasterScore* masterScore)
                         }
 
                         for (EngravingObject* linked : *links) {
-                            if (linked != spanner && linked && linked->isTextLine()
-                                && toTextLine(linked)->anchor() == Spanner::Anchor::NOTE) {
+                            if (linked != spanner && linked && linked->isTextLine()) {
                                 oldLines.insert(toTextLine(linked));
                             }
                         }
@@ -896,7 +908,12 @@ void CompatUtils::convertTextLineToNoteAnchoredLine(MasterScore* masterScore)
 
     for (TextLine* oldLine : oldLines) {
         NoteLine* newLine = createNoteLineFromTextLine(oldLine);
-        EngravingItem* parent = newLine->parentItem();
+        if (!newLine) {
+            oldLine->ownershipParentItem()->remove(oldLine);
+            delete oldLine;
+            continue;
+        }
+        EngravingItem* parent = newLine->ownershipParentItem();
 
         parent->remove(oldLine);
         parent->add(newLine);
@@ -941,13 +958,12 @@ void CompatUtils::convertLaissezVibArticToTie(MasterScore* masterScore)
     }
 
     for (Articulation* oldArtic : oldArtics) {
-        Chord* parentChord = toChord(oldArtic->parentItem());
+        Chord* parentChord = toChord(oldArtic->chordRest());
         Note* parentNote = oldArtic->up() ? parentChord->upNote() : parentChord->downNote();
 
         parentChord->remove(oldArtic);
 
         LaissezVib* lv = Factory::createLaissezVib(parentNote);
-        lv->setParent(parentNote);
         parentNote->add(lv);
 
         delete oldArtic;
@@ -974,7 +990,7 @@ void CompatUtils::setPositionStylesFromAlign(MStyle* style, std::vector<Sid> ign
         if (muse::contains(ignoreSids, st.sid)) {
             continue;
         }
-        Sid positionSid = compat::CompatUtils::positionStyleFromAlign(st.sid);
+        Sid positionSid = CompatUtils::positionStyleFromAlign(st.sid);
         if (positionSid == Sid::NOSTYLE) {
             continue;
         }
@@ -1015,7 +1031,7 @@ void CompatUtils::resetHookHeightSign(TextLineBase* tl)
     }
 }
 
-void compat::CompatUtils::setMusicSymbolSize470(MStyle* style)
+void CompatUtils::setMusicSymbolSize470(MStyle& style)
 {
     // Music symbols have their own point size in 4.7
     // Initialize this to the text type's default font size
@@ -1042,16 +1058,16 @@ void compat::CompatUtils::setMusicSymbolSize470(MStyle* style)
             continue;
         }
 
-        double size = style->value(fontSizeSid).toDouble();
+        double size = style.value(fontSizeSid).toDouble();
         if (textStyleType == TextStyleType::TEMPO) {
             size *= TempoText::DEFAULT_SYM_SIZE_RATIO;
         }
 
-        style->set(musicSymbolSizeSid, size);
+        style.set(musicSymbolSizeSid, size);
     }
 }
 
-void mu::engraving::compat::CompatUtils::doMigrateNoteParens(EngravingItem* item)
+void CompatUtils::doMigrateNoteParens(EngravingItem* item)
 {
     if (!item->isNote()) {
         return;
@@ -1076,7 +1092,7 @@ void mu::engraving::compat::CompatUtils::doMigrateNoteParens(EngravingItem* item
 
 static constexpr double PRE_470_DPI = 360;
 
-Spatium mu::engraving::compat::CompatUtils::convertPre470FrameRadius(double frameRadius)
+Spatium CompatUtils::convertPre470FrameRadius(double frameRadius)
 {
     // The frame radius used to be expressed in raster units and divided by 2 at drawing. Since 4.7 it is expressed in spatium.
     return Spatium(frameRadius * (DPI / PRE_470_DPI) / DefaultStyle::baseStyle().value(Sid::spatium).toDouble()) / 2;
@@ -1087,5 +1103,168 @@ void CompatUtils::convertPre470ImageSize(Image* image)
     if (image->size().isNull() && image->score()->mscVersion() < 470) {
         image->init();
         image->setSize(image->size() * (DPI / PRE_470_DPI));
+    }
+}
+
+PointF CompatUtils::getAdjustedOffset(EngravingItem* item, PointF offset)
+{
+    PointF defaultOffset = item->defaultPos();
+    return offset - defaultOffset;
+}
+
+void CompatUtils::migrateOffset500(EngravingItem* item, PropertyValue& offset)
+{
+    if (!item->isTextBase() && !item->isSpanner() && !item->isSpannerSegment()) {
+        return;
+    }
+
+    // We need additional context for items with voice assignment properties
+    // Migrate in EngravingCompat after layout
+    if (item->hasVoiceAssignmentProperties()) {
+        return;
+    }
+
+    offset = getAdjustedOffset(item, offset.value<PointF>());
+}
+
+void CompatUtils::migrateOffsetPre302(EngravingItem* item, int mscVersion)
+{
+    if (mscVersion > 301 || item->offset().isNull()) {
+        return;
+    }
+
+    PropertyValue offset = item->getProperty(Pid::OFFSET);
+    CompatUtils::migrateOffset500(item, offset);
+    item->setProperty(Pid::OFFSET, offset);
+}
+
+static void reregisterInstrumentChanges(Score* score)
+{
+    /* When reading the <5.0 InstrumentChange MMRest copy, it has overwritten the Part's InstrumentList
+     * entry for this segment's tick. Deleting the copies unregistered their Instruments from the
+     * InstrumentList. So we need to restore the InstrumentList entries with the originals. */
+    for (MeasureBase* mb = score->first(); mb; mb = mb->next()) {
+        if (!mb->isMeasure()) {
+            continue;
+        }
+        for (Segment& seg : toMeasure(mb)->segments()) {
+            for (EngravingItem* annotation : seg.annotations()) {
+                Instrument* instr = nullptr;
+                if (annotation->isInstrumentChange()) {
+                    instr = toInstrumentChange(annotation)->instrument();
+                } else if (annotation->isStaffState() && toStaffState(annotation)->staffStateType() == StaffStateType::INSTRUMENT) {
+                    instr = toStaffState(annotation)->instrument();
+                }
+                if (instr) {
+                    annotation->part()->setInstrument(instr, seg.tick());
+                }
+            }
+        }
+    }
+}
+
+void CompatUtils::removeMMRestElements(MasterScore* masterScore)
+{
+    // <5.0 MMRests had copies of underlying elements. We now move the element when toggling the rests.
+    // Remove redundant copies which are written to the file
+
+    for (Score* score : masterScore->scoreList()) {
+        bool removedInstrumentChange = false;
+
+        for (MeasureBase* mb = score->first(); mb; mb = mb->next()) {
+            if (!mb->isMeasure()) {
+                continue;
+            }
+            Measure* m = toMeasure(mb);
+            Measure* mmrest = m->mmRest();
+
+            if (!mmrest) {
+                continue;
+            }
+
+            // Remove jumps/markers/layout breaks
+            std::vector<EngravingItem*> measureEls = mmrest->el();
+            for (EngravingItem* el : measureEls) {
+                el->unlink();
+                score->removeElement(el);
+                delete el;
+            }
+
+            // Remove annotations
+            for (Segment& seg : mmrest->segments()) {
+                std::vector<EngravingItem*> annotations = seg.annotations();
+                for (EngravingItem* annotation : annotations) {
+                    removedInstrumentChange |= annotation->isInstrumentChange()
+                                               || (annotation->isStaffState()
+                                                   && toStaffState(annotation)->staffStateType() == StaffStateType::INSTRUMENT);
+                    annotation->unlink();
+                    score->removeElement(annotation);
+                    delete annotation;
+                }
+                if (seg.isChordRestType()) {
+                    continue;
+                }
+                // Remove time sigs, key sigs, clefs, ambitus, breaths, barlines
+                for (staff_idx_t staffIdx = 0; staffIdx < score->nstaves(); ++staffIdx) {
+                    EngravingItem* el = seg.element(staff2track(staffIdx));
+                    if (!el) {
+                        continue;
+                    }
+                    el->unlink();
+                    score->removeElement(el);
+                    delete el;
+                }
+            }
+        }
+        if (removedInstrumentChange) {
+            reregisterInstrumentChanges(score);
+        }
+    }
+}
+
+void CompatUtils::readChordLinePath(ChordLine* chordLine, XmlReader& e)
+{
+    /* Before 5.0, a manually edited chord line stored its whole path.
+     * Now only the offsets of its points from the default shape are stored. */
+
+    std::vector<PointF> points;
+    while (e.readNextStartElement()) {
+        if (e.name() == "Element") {
+            points.emplace_back(e.doubleAttribute("x"), e.doubleAttribute("y"));
+            e.skipCurrentElement();
+        } else {
+            e.unknown();
+        }
+    }
+
+    std::vector<ChordLine::Point> pointTypes;
+    if (points.size() == 2) {
+        pointTypes = { ChordLine::Point::START, ChordLine::Point::END };
+    } else if (points.size() == size_t(ChordLine::Point::POINTS_COUNT)) {
+        pointTypes = { ChordLine::Point::START, ChordLine::Point::BEZIER1, ChordLine::Point::BEZIER2, ChordLine::Point::END };
+    } else {
+        LOGW() << "Unexpected number of chord line path elements: " << points.size();
+        return;
+    }
+
+    // The saved path was in spatium units of the chord's staff
+    const EngravingObject* parent = chordLine->ownershipParent();
+    const Chord* chord = parent && parent->isChord() ? toChord(parent) : nullptr;
+    const double spatium = chord ? chord->spatium() : chordLine->spatium();
+    const double mag = chord ? chord->intrinsicMag() : 1.0;
+    const ChordLine::Points defaultPoints = chordLine->defaultPoints();
+
+    for (size_t i = 0; i < points.size(); ++i) {
+        // the old line was drawn at the saved point * spatium; layout will draw (default * spatium + offset) * mag
+        const ChordLine::Point point = pointTypes.at(i);
+        PointF offset = points.at(i) * spatium / mag - defaultPoints[size_t(point)] * spatium;
+        // ignore rounding errors, so unedited points remain unedited:
+        if (std::abs(offset.x()) < 0.001 * spatium) {
+            offset.setX(0.0);
+        }
+        if (std::abs(offset.y()) < 0.001 * spatium) {
+            offset.setY(0.0);
+        }
+        chordLine->setBezierOffset(point, offset);
     }
 }

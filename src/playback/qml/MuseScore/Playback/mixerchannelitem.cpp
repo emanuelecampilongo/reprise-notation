@@ -5,7 +5,7 @@
  * MuseScore Studio
  * Music Composition & Notation
  *
- * Copyright (C) 2021 MuseScore Limited and others
+ * Copyright (C) 2026 MuseScore Limited and others
  *
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License version 3 as
@@ -26,9 +26,18 @@
 #include "translation.h"
 #include "log.h"
 
+#include "notation/imasternotation.h" // IWYU pragma: keep
+#include "notation/inotationplayback.h"
+
+#include "project/inotationproject.h"
+
+#include "vst/vstcommands.h"
+
 using namespace mu::playback;
 using namespace muse;
 using namespace muse::audio;
+using namespace muse::vst;
+using namespace mu::project;
 
 static constexpr volume_dbfs_t MAX_DISPLAYED_DBFS = volume_dbfs_t::make(0.f);   // 100%
 static constexpr volume_dbfs_t MIN_DISPLAYED_DBFS = volume_dbfs_t::make(-60.f); // 0%
@@ -36,9 +45,6 @@ static constexpr volume_dbfs_t MIN_DISPLAYED_DBFS = volume_dbfs_t::make(-60.f); 
 static constexpr float BALANCE_SCALING_FACTOR = 100.f;
 
 static constexpr int OUTPUT_RESOURCE_COUNT_LIMIT = 4;
-
-static const std::string VSTFX_EDITOR_ACTION("action://vst/fx_editor");
-static const std::string VSTI_EDITOR_ACTION("action://vst/instrument_editor");
 
 static const std::string TRACK_ID_KEY("trackId");
 static const std::string RESOURCE_ID_KEY("resourceId");
@@ -92,6 +98,8 @@ const mu::engraving::InstrumentTrackId& MixerChannelItem::instrumentTrackId() co
 void MixerChannelItem::setInstrumentTrackId(const mu::engraving::InstrumentTrackId& instrumentTrackId)
 {
     m_instrumentTrackId = instrumentTrackId;
+
+    updateHasAutomationFlags();
 }
 
 QString MixerChannelItem::title() const
@@ -111,12 +119,42 @@ float MixerChannelItem::rightChannelPressure() const
 
 float MixerChannelItem::volumeLevel() const
 {
-    return m_outParams.volume;
+    return m_volumeLevel;
+}
+
+float MixerChannelItem::volumeLevelMin() const
+{
+    return audio::VOLUME_DB_MIN.raw();
+}
+
+float MixerChannelItem::volumeLevelMax() const
+{
+    return audio::VOLUME_DB_MAX.raw();
 }
 
 int MixerChannelItem::balance() const
 {
-    return m_outParams.balance * BALANCE_SCALING_FACTOR;
+    return m_balance;
+}
+
+int MixerChannelItem::balanceMin() const
+{
+    return audio::BALANCE_MIN.raw() * BALANCE_SCALING_FACTOR;
+}
+
+int MixerChannelItem::balanceMax() const
+{
+    return audio::BALANCE_MAX.raw() * BALANCE_SCALING_FACTOR;
+}
+
+bool MixerChannelItem::hasVolumeAutomation() const
+{
+    return m_hasVolumeAutomation;
+}
+
+bool MixerChannelItem::hasBalanceAutomation() const
+{
+    return m_hasBalanceAutomation;
 }
 
 bool MixerChannelItem::solo() const
@@ -180,7 +218,7 @@ void MixerChannelItem::addBlankSlots(size_t count)
     for (size_t i = 0; i < count; ++i) {
         AudioFxParams params;
         params.chainOrder = resolveNewBlankOutputResourceItemOrder();
-        m_outputResourceItems.insert(params.chainOrder, buildOutputResourceItem(std::move(params)));
+        m_outputResourceItems.insert(params.chainOrder, buildOutputResourceItem(params));
     }
 
     emit outputResourceItemListChanged();
@@ -235,12 +273,16 @@ void MixerChannelItem::loadOutputParams(const AudioOutputParams& newParams)
 {
     if (!muse::RealIsEqual(m_outParams.volume, newParams.volume)) {
         m_outParams.volume = newParams.volume;
-        emit volumeLevelChanged(newParams.volume);
+        if (!m_hasVolumeAutomation) {
+            setDisplayedVolumeLevel(m_outParams.volume);
+        }
     }
 
     if (!muse::RealIsEqual(m_outParams.balance, newParams.balance)) {
         m_outParams.balance = newParams.balance;
-        emit balanceChanged(newParams.balance);
+        if (!m_hasBalanceAutomation) {
+            setDisplayedBalance(m_outParams.balance.raw() * BALANCE_SCALING_FACTOR);
+        }
     }
 
     if (m_outParams.solo != newParams.solo) {
@@ -364,7 +406,7 @@ void MixerChannelItem::loadSoloMuteState(const notation::INotationSoloMuteState:
     }
 }
 
-void MixerChannelItem::subscribeOnAudioSignalChanges(AudioSignalChanges&& audioSignalChanges)
+void MixerChannelItem::subscribeOnAudioSignalChanges(AudioSignalChanges& audioSignalChanges)
 {
     m_audioSignalChanges = audioSignalChanges;
 
@@ -387,6 +429,21 @@ void MixerChannelItem::subscribeOnAudioSignalChanges(AudioSignalChanges&& audioS
             } else {
                 setAudioChannelVolumePressure(audioChNum, newPressure);
             }
+        }
+    });
+}
+
+void MixerChannelItem::subscribeOnAutomatedControlParamsChanges(AutomatedControlParamsChanges& changes)
+{
+    m_automatedControlParamsChanges = changes;
+
+    m_automatedControlParamsChanges.onReceive(this, [this](const AutomatedControlParams& params) {
+        if (m_hasVolumeAutomation) {
+            setDisplayedVolumeLevel(params.volume.raw());
+        }
+
+        if (m_hasBalanceAutomation) {
+            setDisplayedBalance(params.balance.raw() * BALANCE_SCALING_FACTOR);
         }
     });
 }
@@ -428,19 +485,19 @@ void MixerChannelItem::setVolumeLevel(float volumeLevel)
     }
 
     m_outParams.volume = volumeLevel;
-    emit volumeLevelChanged(m_outParams.volume);
-    emit outputParamsChanged(m_outParams);
+    setDisplayedVolumeLevel(volumeLevel);
+    emit controlParamsChanged(m_outParams);
 }
 
 void MixerChannelItem::setBalance(int balance)
 {
-    if (m_outParams.balance * BALANCE_SCALING_FACTOR == balance) {
+    if (m_outParams.balance.raw() * BALANCE_SCALING_FACTOR == balance) {
         return;
     }
 
     m_outParams.balance = balance / BALANCE_SCALING_FACTOR;
-    emit balanceChanged(balance);
-    emit outputParamsChanged(m_outParams);
+    setDisplayedBalance(balance);
+    emit controlParamsChanged(m_outParams);
 }
 
 void MixerChannelItem::setSolo(bool solo)
@@ -485,8 +542,79 @@ void MixerChannelItem::setMuted(bool mute)
 
 mu::notation::INotationPlaybackPtr MixerChannelItem::notationPlayback() const
 {
-    project::INotationProjectPtr project = context()->currentProject();
+    project::INotationProjectPtr project = context()->project();
     return project ? project->masterNotation()->playback() : nullptr;
+}
+
+std::optional<notation::AutomationCurveKey> MixerChannelItem::automationCurveKey(notation::AutomationType type) const
+{
+    if (m_type == Type::Master) {
+        return notation::AutomationCurveKey::global(type);
+    }
+
+    if (m_instrumentTrackId.isValid()) {
+        return notation::AutomationCurveKey::instrument(type, m_instrumentTrackId);
+    }
+
+    return std::nullopt;
+}
+
+bool MixerChannelItem::hasAutomationCurve(notation::AutomationType type) const
+{
+    const std::optional<notation::AutomationCurveKey> key = automationCurveKey(type);
+    if (!key) {
+        return false;
+    }
+
+    const INotationProjectPtr project = context()->project();
+    if (!project) {
+        return false;
+    }
+
+    const notation::AutomationDataConstPtr automationData = project->masterNotation()->automation()->automationData();
+    return automationData && !automationData->curve(*key).empty();
+}
+
+void MixerChannelItem::updateHasAutomationFlags()
+{
+    const bool hasVolumeAutomation = hasAutomationCurve(notation::AutomationType::Volume);
+    const bool hasBalanceAutomation = hasAutomationCurve(notation::AutomationType::Pan);
+
+    if (m_hasVolumeAutomation != hasVolumeAutomation) {
+        m_hasVolumeAutomation = hasVolumeAutomation;
+        emit hasVolumeAutomationChanged();
+        if (!m_hasVolumeAutomation) {
+            setDisplayedVolumeLevel(m_outParams.volume);
+        }
+    }
+
+    if (m_hasBalanceAutomation != hasBalanceAutomation) {
+        m_hasBalanceAutomation = hasBalanceAutomation;
+        emit hasBalanceAutomationChanged();
+        if (!m_hasBalanceAutomation) {
+            setDisplayedBalance(m_outParams.balance.raw() * BALANCE_SCALING_FACTOR);
+        }
+    }
+}
+
+void MixerChannelItem::setDisplayedVolumeLevel(float volumeLevel)
+{
+    if (muse::RealIsEqual(m_volumeLevel, volumeLevel)) {
+        return;
+    }
+
+    m_volumeLevel = volumeLevel;
+    emit volumeLevelChanged(m_volumeLevel);
+}
+
+void MixerChannelItem::setDisplayedBalance(int balance)
+{
+    if (m_balance == balance) {
+        return;
+    }
+
+    m_balance = balance;
+    emit balanceChanged(m_balance);
 }
 
 void MixerChannelItem::setAudioChannelVolumePressure(const audio::audioch_t chNum, const float newValue)
@@ -541,7 +669,7 @@ InputResourceItem* MixerChannelItem::buildInputResourceItem()
         }
 
         if (auxParamsChanged) {
-            emit outputParamsChanged(m_outParams);
+            emit auxSendsParamsChanged(m_outParams);
         }
     });
 
@@ -552,7 +680,7 @@ InputResourceItem* MixerChannelItem::buildInputResourceItem()
             return;
         }
 
-        actions::ActionQuery aq(VSTI_EDITOR_ACTION);
+        rcommand::CommandQuery aq(VST_OPEN_INSTRUMENT_EDITOR_COMMAND);
         aq.addParam(TRACK_ID_KEY, Val(m_trackId));
         aq.addParam(RESOURCE_ID_KEY, Val(newItem->params().resourceMeta.id));
 
@@ -581,7 +709,7 @@ OutputResourceItem* MixerChannelItem::buildOutputResourceItem(const audio::Audio
             m_outParams.fxChain.insert({ item->params().chainOrder, item->params() });
         }
 
-        emit outputParamsChanged(m_outParams);
+        emit fxChainParamsChanged(m_outParams);
     });
 
     connect(newItem, &OutputResourceItem::nativeEditorViewLaunchRequested, this, [this, newItem]() {
@@ -589,12 +717,9 @@ OutputResourceItem* MixerChannelItem::buildOutputResourceItem(const audio::Audio
             return;
         }
 
-        actions::ActionQuery aq(VSTFX_EDITOR_ACTION);
+        rcommand::CommandQuery aq(VST_OPEN_FX_EDITOR_COMMAND);
 
-        if (m_type != Type::Master) {
-            aq.addParam(TRACK_ID_KEY, Val(m_trackId));
-        }
-
+        aq.addParam(TRACK_ID_KEY, Val(m_trackId));
         aq.addParam(RESOURCE_ID_KEY, Val(newItem->params().resourceMeta.id));
         aq.addParam(CHAIN_ORDER_KEY, Val(newItem->params().chainOrder));
 
@@ -623,7 +748,7 @@ AuxSendItem* MixerChannelItem::buildAuxSendItem(aux_channel_idx_t index, const A
         }
 
         m_outParams.auxSends[index].active = active;
-        emit outputParamsChanged(m_outParams);
+        emit auxSendsParamsChanged(m_outParams);
     });
 
     connect(newItem, &AuxSendItem::audioSignalPercentageChanged, this, [this, index](int percentage) {
@@ -632,38 +757,38 @@ AuxSendItem* MixerChannelItem::buildAuxSendItem(aux_channel_idx_t index, const A
         }
 
         m_outParams.auxSends[index].signalAmount = static_cast<float>(percentage) / 100.f;
-        emit outputParamsChanged(m_outParams);
+        emit auxSendsParamsChanged(m_outParams);
     });
 
     return newItem;
 }
 
-void MixerChannelItem::openEditor(AbstractAudioResourceItem* item, const actions::ActionQuery& action)
+void MixerChannelItem::openEditor(AbstractAudioResourceItem* item, const rcommand::CommandQuery& command)
 {
-    if (item->editorAction() != action) {
-        if (item->editorAction().isValid()) {
+    if (item->editorCommand() != command) {
+        if (item->editorCommand().isValid()) {
             // make and send close
-            actions::ActionQuery closeAction = item->editorAction();
-            closeAction.addParam("operation", Val("close"));
-            closeAction.addParam("sync", Val(true));
-            dispatcher()->dispatch(closeAction);
+            rcommand::CommandQuery closeCommand = item->editorCommand();
+            closeCommand.addParam("operation", Val("close"));
+            closeCommand.addParam("sync", Val(true));
+            commandDispatcher()->dispatch(closeCommand);
         }
         // set new action
-        item->setEditorAction(action);
+        item->setEditorCommand(command);
     }
 
-    dispatcher()->dispatch(action);
+    commandDispatcher()->dispatch(command);
 }
 
 void MixerChannelItem::closeEditor(AbstractAudioResourceItem* item)
 {
     // make and send close
-    actions::ActionQuery closeAction = item->editorAction();
-    closeAction.addParam("operation", Val("close"));
-    closeAction.addParam("sync", Val(true));
-    dispatcher()->dispatch(closeAction);
+    rcommand::CommandQuery closeCommand = item->editorCommand();
+    closeCommand.addParam("operation", Val("close"));
+    closeCommand.addParam("sync", Val(true));
+    commandDispatcher()->dispatch(closeCommand);
 
-    item->setEditorAction(UriQuery());
+    item->setEditorCommand({});
 }
 
 bool MixerChannelItem::askAboutChangingSound()

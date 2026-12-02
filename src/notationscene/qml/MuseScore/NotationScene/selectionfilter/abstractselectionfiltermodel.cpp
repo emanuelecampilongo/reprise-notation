@@ -24,7 +24,12 @@
 
 #include "log.h"
 
+#include "notation/inotation.h"
+#include "notation/inotationinteraction.h"
+#include "notation/inotationselectionfilter.h"
+
 using namespace mu::notation;
+using namespace mu::engraving;
 
 AbstractSelectionFilterModel::AbstractSelectionFilterModel(QObject* parent)
     : QAbstractListModel(parent), muse::Contextable(muse::iocCtxForQmlObject(this))
@@ -41,7 +46,7 @@ void AbstractSelectionFilterModel::load()
 
     onNotationChanged();
 
-    globalContext()->currentNotationChanged().onNotify(this, [this]() {
+    projectSession()->currentNotationChanged().onNotify(this, [this]() {
         onNotationChanged();
     });
 
@@ -141,7 +146,7 @@ bool AbstractSelectionFilterModel::isNoneSelected() const
 
 INotationPtr AbstractSelectionFilterModel::currentNotation() const
 {
-    return globalContext()->currentNotation();
+    return projectSession()->currentNotation();
 }
 
 INotationInteractionPtr AbstractSelectionFilterModel::currentNotationInteraction() const

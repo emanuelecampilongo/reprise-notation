@@ -22,8 +22,11 @@
 
 #include <gtest/gtest.h>
 
+#include "engraving/dom/box.h"
+#include "engraving/dom/measure.h" // IWYU pragma: keep
 #include "engraving/dom/system.h"
 #include "engraving/editing/editsystemlocks.h"
+#include "engraving/editing/transaction/transaction.h"
 
 #include "utils/scorerw.h"
 #include "utils/scorecomp.h"
@@ -40,9 +43,9 @@ class Engraving_SystemLocksTests : public ::testing::Test
 TEST_F(Engraving_SystemLocksTests, readLocksFromFile)
 {
     MasterScore* score = ScoreRW::readScore(SYSTEM_LOCKS_DATA_DIR + u"system_locks-1.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
 
-    std::vector<const SystemLock*> locks = score->systemLocks()->allLocks();
+    std::vector<const RangeLock*> locks = score->systemLocks()->allLocks();
     EXPECT_FALSE(locks.empty());
 
     for (MeasureBase* mb = score->first(); mb; mb = mb->next()) {
@@ -53,7 +56,7 @@ TEST_F(Engraving_SystemLocksTests, readLocksFromFile)
         EXPECT_TRUE(sys->isLocked());
     }
 
-    for (const SystemLock* lock : locks) {
+    for (const RangeLock* lock : locks) {
         int measureCount = 0;
         for (MeasureBase* mb = lock->startMB(); mb && mb->isBeforeOrEqual(lock->endMB()); mb = mb->next()) {
             ++measureCount;
@@ -67,19 +70,19 @@ TEST_F(Engraving_SystemLocksTests, readLocksFromFile)
 TEST_F(Engraving_SystemLocksTests, lockMeasuresPerSystem)
 {
     MasterScore* score = ScoreRW::readScore(SYSTEM_LOCKS_DATA_DIR + u"system_locks-1.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
 
-    const SystemLocks* systemLocks = score->systemLocks();
-    std::vector<const SystemLock*> allLocks = systemLocks->allLocks();
+    const RangeLocks* systemLocks = score->systemLocks();
+    std::vector<const RangeLock*> allLocks = systemLocks->allLocks();
     EXPECT_FALSE(allLocks.empty());
 
     score->startCmd(TranslatableString::untranslatable("Engraving system locks tests"));
     score->cmdSelectAll();
     score->endCmd();
 
-    score->startCmd(TranslatableString::untranslatable("Engraving system locks tests"));
-    EditSystemLocks::addRemoveSystemLocks(score, 0, false); // Remove all locks
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Engraving system locks tests"), [&](auto& tx) {
+        EditSystemLocks::addRemoveSystemLocks(tx, score, 0, false); // Remove all locks
+    });
 
     allLocks = systemLocks->allLocks();
     EXPECT_TRUE(allLocks.empty());
@@ -91,9 +94,9 @@ TEST_F(Engraving_SystemLocksTests, lockMeasuresPerSystem)
         measuresAtSystemEnd.push_back(sys->last());
     }
 
-    score->startCmd(TranslatableString::untranslatable("Engraving system locks tests"));
-    EditSystemLocks::addRemoveSystemLocks(score, 0, true); // Lock current layout
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Engraving system locks tests"), [&](auto& tx) {
+        EditSystemLocks::addRemoveSystemLocks(tx, score, 0, true); // Lock current layout
+    });
 
     for (MeasureBase* mb : measuresAtSystemStart) {
         EXPECT_TRUE(mb->isStartOfSystemLock());
@@ -102,12 +105,12 @@ TEST_F(Engraving_SystemLocksTests, lockMeasuresPerSystem)
         EXPECT_TRUE(mb->isEndOfSystemLock());
     }
 
-    score->startCmd(TranslatableString::untranslatable("Engraving system locks tests"));
-    EditSystemLocks::addRemoveSystemLocks(score, 4, false); // Add locks every 4 measures
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Engraving system locks tests"), [&](auto& tx) {
+        EditSystemLocks::addRemoveSystemLocks(tx, score, 4, false); // Add locks every 4 measures
+    });
 
     allLocks = systemLocks->allLocks();
-    for (const SystemLock* lock : allLocks) {
+    for (const RangeLock* lock : allLocks) {
         int measureCount = 0;
         for (MeasureBase* mb = lock->startMB(); mb && mb->isBeforeOrEqual(lock->endMB()); mb = mb->next()) {
             ++measureCount;
@@ -121,18 +124,18 @@ TEST_F(Engraving_SystemLocksTests, lockMeasuresPerSystem)
 TEST_F(Engraving_SystemLocksTests, makeIntoSystem)
 {
     MasterScore* score = ScoreRW::readScore(SYSTEM_LOCKS_DATA_DIR + u"system_locks-1.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
 
     MeasureBase* thirdMeasure = score->first()->next()->next();
-    EXPECT_TRUE(thirdMeasure);
+    ASSERT_TRUE(thirdMeasure);
     MeasureBase* sixthMeasure = thirdMeasure->next()->next()->next();
-    EXPECT_TRUE(sixthMeasure);
+    ASSERT_TRUE(sixthMeasure);
 
     EXPECT_NE(thirdMeasure->system(), sixthMeasure->system());
 
-    score->startCmd(TranslatableString::untranslatable("Engraving system locks tests"));
-    EditSystemLocks::makeIntoSystem(score, thirdMeasure, sixthMeasure);
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Engraving system locks tests"), [&](auto& tx) {
+        EditSystemLocks::makeIntoSystem(tx, score, thirdMeasure, sixthMeasure);
+    });
 
     EXPECT_TRUE(thirdMeasure->prev()->isEndOfSystemLock());
 
@@ -147,25 +150,25 @@ TEST_F(Engraving_SystemLocksTests, makeIntoSystem)
 TEST_F(Engraving_SystemLocksTests, moveToPreviousNext)
 {
     MasterScore* score = ScoreRW::readScore(SYSTEM_LOCKS_DATA_DIR + u"system_locks-1.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
 
     MeasureBase* thirdMeasure = score->first()->next()->next();
-    EXPECT_TRUE(thirdMeasure);
+    ASSERT_TRUE(thirdMeasure);
     MeasureBase* sixthMeasure = thirdMeasure->next()->next()->next();
-    EXPECT_TRUE(sixthMeasure);
+    ASSERT_TRUE(sixthMeasure);
 
     EXPECT_NE(thirdMeasure->system(), sixthMeasure->system());
 
-    score->startCmd(TranslatableString::untranslatable("Engraving system locks tests"));
-    EditSystemLocks::moveMeasureToPrevSystem(score, sixthMeasure);
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Engraving system locks tests"), [&](auto& tx) {
+        EditSystemLocks::moveMeasureToPrevSystem(tx, score, sixthMeasure);
+    });
 
     EXPECT_TRUE(sixthMeasure->isEndOfSystemLock());
     EXPECT_TRUE(sixthMeasure->next()->isStartOfSystemLock());
 
-    score->startCmd(TranslatableString::untranslatable("Engraving system locks tests"));
-    EditSystemLocks::moveMeasureToNextSystem(score, thirdMeasure);
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Engraving system locks tests"), [&](auto& tx) {
+        EditSystemLocks::moveMeasureToNextSystem(tx, score, thirdMeasure);
+    });
 
     EXPECT_TRUE(thirdMeasure->prev()->isEndOfSystemLock());
     EXPECT_TRUE(thirdMeasure->isStartOfSystemLock());
@@ -176,39 +179,91 @@ TEST_F(Engraving_SystemLocksTests, moveToPreviousNext)
 TEST_F(Engraving_SystemLocksTests, toggleSystemLock)
 {
     MasterScore* score = ScoreRW::readScore(SYSTEM_LOCKS_DATA_DIR + u"system_locks-1.mscx");
-    EXPECT_TRUE(score);
+    ASSERT_TRUE(score);
 
     EXPECT_TRUE(score->systems().front()->isLocked());
 
     score->select(score->first(), SelectType::RANGE);
 
-    score->startCmd(TranslatableString::untranslatable("Engraving system locks tests"));
-    EditSystemLocks::toggleSystemLock(score, score->selection().selectedSystems());
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Engraving system locks tests"), [&](auto& tx) {
+        EditSystemLocks::toggleSystemLock(tx, score, score->selection().selectedSystems());
+    });
 
     EXPECT_FALSE(score->systems().front()->isLocked());
 
-    score->startCmd(TranslatableString::untranslatable("Engraving system locks tests"));
-    EditSystemLocks::toggleSystemLock(score, score->selection().selectedSystems());
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Engraving system locks tests"), [&](auto& tx) {
+        EditSystemLocks::toggleSystemLock(tx, score, score->selection().selectedSystems());
+    });
 
     EXPECT_TRUE(score->systems().front()->isLocked());
 
-    score->startCmd(TranslatableString::untranslatable("Engraving system locks tests"));
-    EditSystemLocks::toggleScoreLock(score);
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Engraving system locks tests"), [&](auto& tx) {
+        EditSystemLocks::toggleScoreLock(tx, score);
+    });
 
     for (System* sys : score->systems()) {
         EXPECT_FALSE(sys->isLocked());
     }
 
-    score->startCmd(TranslatableString::untranslatable("Engraving system locks tests"));
-    EditSystemLocks::toggleScoreLock(score);
-    score->endCmd();
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Engraving system locks tests"), [&](auto& tx) {
+        EditSystemLocks::toggleScoreLock(tx, score);
+    });
 
     for (System* sys : score->systems()) {
         EXPECT_TRUE(sys->isLocked());
     }
+
+    delete score;
+}
+
+// Create a new system with a range starting/ending on frames (boxes)...
+TEST_F(Engraving_SystemLocksTests, systemLockFrameRange)
+{
+    MasterScore* score = ScoreRW::readScore(SYSTEM_LOCKS_DATA_DIR + u"system_locks-frames.mscx");
+    EXPECT_TRUE(score);
+
+    HBox* startBox = nullptr;
+
+    //! [GIVEN] A range starting at the second HBox (horizontal frame) in the given score, and
+    //! ending at the final HBox...
+    int boxesFound = 0;
+    for (MeasureBase* mb = score->first(); mb; mb = mb->next()) {
+        if (mb->isHBox() && !startBox) {
+            boxesFound++;
+            if (boxesFound > 1) {
+                startBox = toHBox(mb);
+            }
+        }
+    }
+
+    MeasureBase* last = score->last();
+    HBox* endBox = last && last->isHBox() ? toHBox(last) : nullptr;
+
+    IF_ASSERT_FAILED(startBox && endBox) {
+        delete score;
+        return;
+    }
+
+    score->select(startBox, SelectType::SINGLE);
+    score->select(endBox, SelectType::RANGE);
+
+    const Selection& sel = score->selection();
+    EXPECT_TRUE(sel.isRange());
+    EXPECT_TRUE(sel.startMeasureBase() && sel.startMeasureBase()->isHBox());
+    EXPECT_TRUE(sel.endMeasureBase() && sel.endMeasureBase()->isHBox());
+
+    //! [WHEN] Adding a system lock over the current selection...
+    score->transactionManager()->transaction(TranslatableString::untranslatable("Engraving system locks tests"), [&](auto& tx) {
+        EditSystemLocks::applyLockToSelection(tx, score);
+    });
+
+    //! [THEN] A system lock spans the selected frames...
+    EXPECT_TRUE(startBox->isStartOfSystemLock());
+    EXPECT_TRUE(endBox->isEndOfSystemLock());
+    const RangeLock* lock = score->systemLocks()->lockContaining(startBox);
+    ASSERT_TRUE(lock);
+    EXPECT_EQ(lock->startMB(), startBox);
+    EXPECT_EQ(lock->endMB(), endBox);
 
     delete score;
 }

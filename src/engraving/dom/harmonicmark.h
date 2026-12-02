@@ -38,7 +38,7 @@ class HarmonicMarkSegment final : public TextLineBaseSegment
     DECLARE_CLASSOF(ElementType::HARMONIC_MARK_SEGMENT)
 
 public:
-    HarmonicMarkSegment(HarmonicMark* sp, System* parent);
+    HarmonicMarkSegment(HarmonicMark* sp);
 
     HarmonicMarkSegment* clone() const override { return new HarmonicMarkSegment(*this); }
 
@@ -57,15 +57,21 @@ class HarmonicMark final : public ChordTextLineBase
     DECLARE_CLASSOF(ElementType::HARMONIC_MARK)
 
 public:
-    HarmonicMark(EngravingItem* parent);
+    HarmonicMark(DummyParent* parent);
 
     HarmonicMark* clone() const override { return new HarmonicMark(*this); }
+    void setOwnershipParent(EngravingObject*) = delete;
 
-    LineSegment* createLineSegment(System* parent) override;
+    Anchor anchor() const override { return Anchor::SEGMENT; }
+
+    LineSegment* createLineSegment() override;
 
     PropertyValue propertyDefault(Pid propertyId) const override;
     Sid getPropertyStyle(Pid) const override;
     bool setProperty(Pid propertyId, const PropertyValue& value) override;
+
+protected:
+    Sid defaultPosSid() const override;
 
 private:
 

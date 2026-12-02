@@ -28,6 +28,20 @@ QColor NotationConfigurationStub::notationColor() const
     return QColor();
 }
 
+void NotationConfigurationStub::setNotationColor(const QColor&)
+{
+}
+
+muse::async::Notification NotationConfigurationStub::notationColorChanged() const
+{
+    static muse::async::Notification n;
+    return n;
+}
+
+void NotationConfigurationStub::resetNotationColor()
+{
+}
+
 QColor NotationConfigurationStub::backgroundColor() const
 {
     return QColor();
@@ -263,6 +277,21 @@ QList<int> NotationConfigurationStub::possibleZoomPercentageList() const
     return QList<int>();
 }
 
+AutomationLane NotationConfigurationStub::currentAutomationLane() const
+{
+    return AutomationLane::Dynamics;
+}
+
+void NotationConfigurationStub::setCurrentAutomationLane(AutomationLane)
+{
+}
+
+muse::async::Notification NotationConfigurationStub::currentAutomationLaneChanged() const
+{
+    static muse::async::Notification n;
+    return n;
+}
+
 qreal NotationConfigurationStub::scalingFromZoomPercentage(int) const
 {
     return 0.0;
@@ -368,6 +397,21 @@ void NotationConfigurationStub::setAddAccidentalDotsArticulationsToNextNoteEnter
 }
 
 muse::async::Notification NotationConfigurationStub::addAccidentalDotsArticulationsToNextNoteEnteredChanged() const
+{
+    static muse::async::Notification n;
+    return n;
+}
+
+engraving::TupletSelectedDuration NotationConfigurationStub::tupletCommandsSelectedDurationAs() const
+{
+    return engraving::TupletSelectedDuration::SUBDIVISION;
+}
+
+void NotationConfigurationStub::setTupletCommandsSelectedDurationAs(engraving::TupletSelectedDuration)
+{
+}
+
+muse::async::Notification NotationConfigurationStub::tupletCommandsSelectedDurationAsChanged() const
 {
     static muse::async::Notification n;
     return n;
@@ -529,12 +573,12 @@ void NotationConfigurationStub::setIsCountInEnabled(bool)
 {
 }
 
-double NotationConfigurationStub::guiScaling() const
+double NotationConfigurationStub::guiScaling(const muse::modularity::ContextPtr&) const
 {
     return 1.0;
 }
 
-double NotationConfigurationStub::notationScaling() const
+double NotationConfigurationStub::notationScaling(const muse::modularity::ContextPtr&) const
 {
     return 1.0;
 }

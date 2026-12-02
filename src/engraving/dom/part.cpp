@@ -23,6 +23,9 @@
 #include "part.h"
 
 #include "containers.h"
+
+#include "iengravingconfiguration.h"
+
 #include "style/style.h"
 #include "rw/xmlwriter.h"
 
@@ -36,7 +39,9 @@
 #include "masterscore.h"
 #include "measure.h"
 #include "score.h"
+#include "sharedpart.h"
 #include "staff.h"
+#include "system.h"
 #include "stringtunings.h"
 
 #include "log.h"
@@ -50,10 +55,9 @@ const Fraction Part::MAIN_INSTRUMENT_TICK = Fraction(-1, 1);
 //   Part
 //---------------------------------------------------------
 
-Part::Part(Score* s)
-    : EngravingObject(ElementType::PART, s)
+Part::Part(Score* s, ElementType type)
+    : EngravingObject(type, s)
 {
-    m_color   = DEFAULT_COLOR;
     m_show    = true;
     m_soloist = false;
     m_instruments.setInstrument(new Instrument, -1);     // default instrument
@@ -66,7 +70,6 @@ Part::Part(Score* s)
 
 void Part::initFromInstrTemplate(const InstrumentTemplate* t)
 {
-    m_partName = !t->longNames.empty() ? t->longNames.front().name() : t->trackName;
     setInstrument(Instrument::fromTemplate(t));
 }
 
@@ -150,9 +153,31 @@ Part* Part::masterPart()
     return const_cast<Part*>(const_cast<const Part*>(this)->masterPart());
 }
 
+const Part* Part::originPart(track_idx_t, const Fraction&) const
+{
+    return this;
+}
+
+Part* Part::originPart(track_idx_t track, const Fraction& tick)
+{
+    return const_cast<Part*>(const_cast<const Part*>(this)->originPart(track, tick));
+}
+
 size_t Part::nstaves() const
 {
     return m_staves.size();
+}
+
+size_t Part::visibleStavesCount() const
+{
+    size_t result = 0;
+    for (const Staff* staff : m_staves) {
+        if (staff->show()) {
+            ++result;
+        }
+    }
+
+    return result;
 }
 
 const std::vector<Staff*>& Part::staves() const
@@ -183,20 +208,6 @@ void Part::appendStaff(Staff* staff)
 void Part::clearStaves()
 {
     m_staves.clear();
-}
-
-//---------------------------------------------------------
-//   setLongNames
-//---------------------------------------------------------
-
-void Part::setLongNames(const StaffNameList& name, const Fraction& tick)
-{
-    instrument(tick)->setLongNames(name);
-}
-
-void Part::setShortNames(const StaffNameList& name, const Fraction& tick)
-{
-    instrument(tick)->setShortNames(name);
 }
 
 //---------------------------------------------------------
@@ -251,6 +262,16 @@ void Part::removeStaff(Staff* staff)
     }
 }
 
+bool Part::show() const
+{
+    if (score()->configuration()->debuggingOptions().showOriginAndCombinedStaves) {
+        return m_show;
+    }
+
+    bool sharedPartEnabled = sharedPart() && sharedPart()->enabled();
+    return m_show && !sharedPartEnabled;
+}
+
 //---------------------------------------------------------
 //   setMidiProgram
 //---------------------------------------------------------
@@ -269,22 +290,6 @@ void Part::setMidiProgram(int program, int bank)
 int Part::midiProgram() const
 {
     return instrument()->playbackChannel(0, masterScore())->program();
-}
-
-//---------------------------------------------------------
-//   capoFret
-//---------------------------------------------------------
-int Part::capoFret() const
-{
-    return m_capoFret;
-}
-
-//---------------------------------------------------------
-//   setCapoFret
-//---------------------------------------------------------
-void Part::setCapoFret(int capoFret)
-{
-    m_capoFret = capoFret;
 }
 
 //---------------------------------------------------------
@@ -362,11 +367,15 @@ void Part::setInstruments(const InstrumentList& instruments)
 //   removeInstrument
 //---------------------------------------------------------
 
-void Part::removeInstrument(const Fraction& tick)
+void Part::removeInstrument(Instrument* instr, const Fraction& tick)
 {
     auto i = m_instruments.find(tick.ticks());
     if (i == m_instruments.end()) {
         LOGD("Part::removeInstrument: not found at tick %d", tick.ticks());
+        return;
+    }
+    if (i->second != instr) {
+        LOGD("Part::removeInstrument: item at tick %d (%p) != instr (%p)", tick.ticks(), i->second, instr);
         return;
     }
     m_instruments.erase(i);
@@ -469,14 +478,24 @@ const StringData* Part::stringData(const Fraction& tick, staff_idx_t staffIdx) c
 
 void Part::addStringTunings(StringTunings* stringTunings)
 {
+    DO_ASSERT(!isSharedPart());
     m_stringTunings[stringTunings->segment()->tick().ticks()] = stringTunings;
 }
 
 void Part::removeStringTunings(StringTunings* stringTunings)
 {
-    if (m_stringTunings[stringTunings->segment()->tick().ticks()] == stringTunings) {
-        m_stringTunings.erase(stringTunings->segment()->tick().ticks());
+    int tick = stringTunings->segment()->tick().ticks();
+    auto it = m_stringTunings.find(tick);
+
+    if (it != m_stringTunings.end() && it->second == stringTunings) {
+        m_stringTunings.erase(it);
     }
+}
+
+StringTunings* Part::nextStringTuning(const Fraction& tick) const
+{
+    auto i = m_stringTunings.upper_bound(tick.ticks());
+    return (i == m_stringTunings.end()) ? nullptr : i->second;
 }
 
 //---------------------------------------------------------
@@ -494,8 +513,7 @@ String Part::instrumentId(const Fraction& tick) const
 
 String Part::longName(const Fraction& tick) const
 {
-    const StaffNameList& nl = longNames(tick);
-    return nl.empty() ? String() : nl.front().name();
+    return instrument(tick)->longName();
 }
 
 //---------------------------------------------------------
@@ -513,26 +531,25 @@ String Part::instrumentName(const Fraction& tick) const
 
 String Part::shortName(const Fraction& tick) const
 {
-    const StaffNameList& nl = shortNames(tick);
-    return nl.empty() ? String() : nl.front().name();
+    return instrument(tick)->shortName();
 }
 
 //---------------------------------------------------------
 //   setLongName
 //---------------------------------------------------------
 
-void Part::setLongName(const String& s)
+void Part::setLongName(const String& s, const Fraction& tick)
 {
-    instrument()->setLongName(s);
+    instrument(tick)->setLongName(s);
 }
 
 //---------------------------------------------------------
 //   setShortName
 //---------------------------------------------------------
 
-void Part::setShortName(const String& s)
+void Part::setShortName(const String& s, const Fraction& tick)
 {
-    instrument()->setShortName(s);
+    instrument(tick)->setShortName(s);
 }
 
 //---------------------------------------------------------
@@ -555,6 +572,26 @@ void Part::setShortNameAll(const String& s)
     for (auto instrument : m_instruments) {
         instrument.second->setShortName(s);
     }
+}
+
+int Part::number(const Fraction& tick) const
+{
+    return instrument(tick)->number();
+}
+
+void Part::setNumber(int v, const Fraction& tick)
+{
+    instrument(tick)->setNumber(v);
+}
+
+String Part::transposition(const Fraction& tick) const
+{
+    return instrument(tick)->transposition();
+}
+
+void Part::setTransposition(const String& s, const Fraction& tick)
+{
+    instrument(tick)->setTransposition(s);
 }
 
 //---------------------------------------------------------
@@ -645,30 +682,14 @@ bool Part::setProperty(Pid id, const PropertyValue& property)
     return true;
 }
 
-//---------------------------------------------------------
-//   startTrack
-//---------------------------------------------------------
-
-track_idx_t Part::startTrack() const
+TrackRange Part::trackRange() const
 {
     IF_ASSERT_FAILED(!m_staves.empty()) {
-        return muse::nidx;
+        return {};
     }
 
-    return m_staves.front()->idx() * VOICES;
-}
-
-//---------------------------------------------------------
-//   endTrack
-//---------------------------------------------------------
-
-track_idx_t Part::endTrack() const
-{
-    IF_ASSERT_FAILED(!m_staves.empty()) {
-        return muse::nidx;
-    }
-
-    return m_staves.back()->idx() * VOICES + VOICES;
+    const track_idx_t startTrack = m_staves.front()->idx() * VOICES;
+    return { startTrack, startTrack + m_staves.size() * VOICES };
 }
 
 InstrumentTrackIdList Part::instrumentTrackIdList() const
@@ -718,7 +739,7 @@ void Part::insertTime(const Fraction& tick, const Fraction& len)
         m_instruments.erase(si, ei);
 
         // remove harp pedal diagrams between tickpo >= tick
-        harpDiagrams.erase(harpDiagrams.lower_bound(tick.ticks()), harpDiagrams.lower_bound((tick - len).ticks()));
+        m_harpDiagrams.erase(m_harpDiagrams.lower_bound(tick.ticks()), m_harpDiagrams.lower_bound((tick - len).ticks()));
     }
 
     InstrumentList il;
@@ -732,13 +753,13 @@ void Part::insertTime(const Fraction& tick, const Fraction& len)
     m_instruments.insert(il.begin(), il.end());
 
     std::map<int, HarpPedalDiagram*> hd2;
-    for (auto h = harpDiagrams.lower_bound(tick.ticks()); h != harpDiagrams.end();) {
+    for (auto h = m_harpDiagrams.lower_bound(tick.ticks()); h != m_harpDiagrams.end();) {
         HarpPedalDiagram* diagram = h->second;
         int t = h->first;
-        harpDiagrams.erase(h++);
+        m_harpDiagrams.erase(h++);
         hd2[t + len.ticks()] = diagram;
     }
-    harpDiagrams.insert(hd2.begin(), hd2.end());
+    m_harpDiagrams.insert(hd2.begin(), hd2.end());
 }
 
 //---------------------------------------------------------
@@ -747,7 +768,8 @@ void Part::insertTime(const Fraction& tick, const Fraction& len)
 
 void Part::addHarpDiagram(HarpPedalDiagram* harpDiagram)
 {
-    harpDiagrams[harpDiagram->segment()->tick().ticks()] = harpDiagram;
+    DO_ASSERT(!isSharedPart());
+    m_harpDiagrams[harpDiagram->segment()->tick().ticks()] = harpDiagram;
 }
 
 //---------------------------------------------------------
@@ -756,8 +778,11 @@ void Part::addHarpDiagram(HarpPedalDiagram* harpDiagram)
 
 void Part::removeHarpDiagram(HarpPedalDiagram* harpDiagram)
 {
-    if (harpDiagrams[harpDiagram->segment()->tick().ticks()] == harpDiagram) {
-        harpDiagrams.erase(harpDiagram->segment()->tick().ticks());
+    int tick = harpDiagram->segment()->tick().ticks();
+    auto it = m_harpDiagrams.find(tick);
+
+    if (it != m_harpDiagrams.end() && it->second == harpDiagram) {
+        m_harpDiagrams.erase(it);
     }
 }
 
@@ -767,7 +792,7 @@ void Part::removeHarpDiagram(HarpPedalDiagram* harpDiagram)
 
 void Part::clearHarpDiagrams()
 {
-    harpDiagrams.clear();
+    m_harpDiagrams.clear();
 }
 
 //---------------------------------------------------------
@@ -776,11 +801,11 @@ void Part::clearHarpDiagrams()
 
 HarpPedalDiagram* Part::currentHarpDiagram(const Fraction& tick) const
 {
-    auto i = harpDiagrams.upper_bound(tick.ticks());
-    if (i != harpDiagrams.begin()) {
+    auto i = m_harpDiagrams.upper_bound(tick.ticks());
+    if (i != m_harpDiagrams.begin()) {
         --i;
     }
-    if (i == harpDiagrams.end()) {
+    if (i == m_harpDiagrams.end()) {
         return nullptr;
     } else if (tick < Fraction::fromTicks(i->first)) {
         return nullptr;
@@ -794,8 +819,8 @@ HarpPedalDiagram* Part::currentHarpDiagram(const Fraction& tick) const
 
 HarpPedalDiagram* Part::nextHarpDiagram(const Fraction& tick) const
 {
-    auto i = harpDiagrams.upper_bound(tick.ticks());
-    return (i == harpDiagrams.end()) ? nullptr : i->second;
+    auto i = m_harpDiagrams.upper_bound(tick.ticks());
+    return (i == m_harpDiagrams.end()) ? nullptr : i->second;
 }
 
 //---------------------------------------------------------
@@ -804,8 +829,8 @@ HarpPedalDiagram* Part::nextHarpDiagram(const Fraction& tick) const
 
 HarpPedalDiagram* Part::prevHarpDiagram(const Fraction& tick) const
 {
-    auto i = harpDiagrams.lower_bound(tick.ticks());
-    if (i == harpDiagrams.begin()) {
+    auto i = m_harpDiagrams.lower_bound(tick.ticks());
+    if (i == m_harpDiagrams.begin()) {
         return nullptr;
     }
     i--;
@@ -818,15 +843,34 @@ HarpPedalDiagram* Part::prevHarpDiagram(const Fraction& tick) const
 
 Fraction Part::currentHarpDiagramTick(const Fraction& tick) const
 {
-    if (harpDiagrams.empty()) {
+    if (m_harpDiagrams.empty()) {
         return Fraction(0, 1);
     }
-    auto i = harpDiagrams.upper_bound(tick.ticks());
-    if (i == harpDiagrams.begin()) {
+    auto i = m_harpDiagrams.upper_bound(tick.ticks());
+    if (i == m_harpDiagrams.begin()) {
         return Fraction(0, 1);
     }
     --i;
     return Fraction::fromTicks(i->first);
+}
+
+String Part::partName() const
+{
+    const Instrument* i = instrument();
+    String fullName = i->longName();
+
+    const String& transp = i->transposition();
+    if (!transp.empty()) {
+        //: For instrument transposition, e.g. Horn in F
+        fullName += u" " + muse::mtrc("notation", "in") + u" " + transp;
+    }
+
+    int n = number();
+    if (n != 0) {
+        fullName += u" " + String::number(n);
+    }
+
+    return fullName;
 }
 
 bool Part::isVisible() const
@@ -850,8 +894,9 @@ int Part::lyricCount() const
 
     size_t count = 0;
     SegmentType st = SegmentType::ChordRest;
+    const TrackRange range = trackRange();
     for (Segment* seg = score()->firstMeasure()->first(st); seg; seg = seg->next1(st)) {
-        for (track_idx_t i = startTrack(); i < endTrack(); ++i) {
+        for (track_idx_t i = range.startTrack; i < range.endTrack; ++i) {
             ChordRest* cr = toChordRest(seg->element(i));
             if (cr) {
                 count += cr->lyrics().size();
@@ -878,10 +923,11 @@ int Part::harmonyCount() const
 
     SegmentType st = SegmentType::ChordRest;
     int count = 0;
+    const TrackRange range = trackRange();
     for (const Segment* seg = firstM->first(st); seg; seg = seg->next1(st)) {
         for (const EngravingItem* e : seg->annotations()) {
-            if ((e->isHarmony() || (e->isFretDiagram() && toFretDiagram(e)->harmony())) && e->track() >= startTrack()
-                && e->track() < endTrack()) {
+            if ((e->isHarmony() || (e->isFretDiagram() && toFretDiagram(e)->harmony())) && e->track() >= range.startTrack
+                && e->track() < range.endTrack) {
                 count++;
             }
         }

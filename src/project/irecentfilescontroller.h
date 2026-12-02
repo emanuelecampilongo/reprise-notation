@@ -19,15 +19,15 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-#ifndef MU_PROJECT_IRECENTFILESCONTROLLER_H
-#define MU_PROJECT_IRECENTFILESCONTROLLER_H
+
+#pragma once
 
 #include "modularity/imoduleinterface.h"
 
-#include "async/notification.h"
+#include "async/channel.h"
 #include "async/promise.h"
 
-#include "types/projecttypes.h"
+#include "types/recentfile.h"
 
 class QPixmap;
 
@@ -40,14 +40,13 @@ public:
     virtual ~IRecentFilesController() = default;
 
     virtual const RecentFilesList& recentFilesList() const = 0;
-    virtual muse::async::Notification recentFilesListChanged() const = 0;
+    virtual muse::async::Channel<RecentFilesChange> recentFilesListChanged() const = 0;
 
     virtual void prependRecentFile(const RecentFile& file) = 0;
     virtual void moveRecentFile(const muse::io::path_t& before, const RecentFile& after) = 0;
+    virtual void removeRecentFile(const muse::io::path_t& path) = 0;
     virtual void clearRecentFiles() = 0;
 
     virtual muse::async::Promise<QPixmap> thumbnail(const muse::io::path_t& filePath) const = 0;
 };
 }
-
-#endif // MU_PROJECT_IRECENTFILESCONTROLLER_H

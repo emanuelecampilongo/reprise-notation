@@ -156,6 +156,7 @@ std::vector<int> TConv::fromXml(const String& tag, const std::vector<int>& def)
 String TConv::toXml(const std::vector<string_idx_t>& v)
 {
     std::vector<int> _v;
+    _v.reserve(v.size());
     for (string_idx_t string : v) {
         _v.push_back(static_cast<int>(string));
     }
@@ -166,12 +167,14 @@ String TConv::toXml(const std::vector<string_idx_t>& v)
 std::vector<string_idx_t> TConv::fromXml(const String& tag, const std::vector<string_idx_t>& def)
 {
     std::vector<int> _def;
+    _def.reserve(def.size());
     for (string_idx_t string : def) {
         _def.push_back(static_cast<int>(string));
     }
 
     std::vector<string_idx_t> v;
     std::vector<int> _v = fromXml(tag, _def);
+    v.reserve(_v.size());
 
     for (int string : _v) {
         v.push_back(static_cast<string_idx_t>(string));
@@ -190,6 +193,9 @@ static const std::array ELEMENT_TYPES {
     Item{ ElementType::PART, "Part",
           TranslatableString("engraving", "part(s)", nullptr, 1),
           TranslatableString("engraving", "Part(s)", nullptr, 1) },
+    Item{ ElementType::SHARED_PART, "SharedPart",
+          TranslatableString("engraving", "shared part(s)", nullptr, 1),
+          TranslatableString("engraving", "Shared part(s)", nullptr, 1) },
     Item{ ElementType::STAFF, "Staff",
           TranslatableString("engraving", "staff/staves", nullptr, 1),
           TranslatableString("engraving", "Staff/Staves", nullptr, 1) },
@@ -340,6 +346,12 @@ static const std::array ELEMENT_TYPES {
     Item{ ElementType::STAFF_TEXT, "StaffText",
           TranslatableString("engraving", "staff text(s)", nullptr, 1),
           TranslatableString("engraving", "Staff text(s)", nullptr, 1) },
+    Item{ ElementType::STAVE_SHARING_CHANGE, "StaveSharingChange",
+          TranslatableString("engraving", "stave sharing change(s)", nullptr, 1),
+          TranslatableString("engraving", "Stave sharing change(s)", nullptr, 1) },
+    Item{ ElementType::STAVE_SHARING_LABEL, "StaveSharingLabel",
+          TranslatableString("engraving", "stave sharing label(s)", nullptr, 1),
+          TranslatableString("engraving", "Stave sharing label(s)", nullptr, 1) },
     Item{ ElementType::SYSTEM_TEXT, "SystemText",
           TranslatableString("engraving", "system text(s)", nullptr, 1),
           TranslatableString("engraving", "System text(s)", nullptr, 1) },
@@ -487,6 +499,9 @@ static const std::array ELEMENT_TYPES {
     Item{ ElementType::PAGE, "Page",
           TranslatableString("engraving", "page(s)", nullptr, 1),
           TranslatableString("engraving", "Page(s)", nullptr, 1) },
+    Item{ ElementType::PAGE_LOCK_INDICATOR, "pageLockIndicator",
+          TranslatableString("engraving", "page lock(s)", nullptr, 1),
+          TranslatableString("engraving", "Page lock(s)", nullptr, 1) },
     Item{ ElementType::PARENTHESIS, "Parenthesis",
           TranslatableString("engraving", "parenthesis", nullptr, 1),
           TranslatableString("engraving", "Parenthesis", nullptr, 1) },
@@ -628,6 +643,12 @@ static const std::array ELEMENT_TYPES {
     Item{ ElementType::TAPPING_TEXT, "TappingText",
           TranslatableString("engraving", "tapping text(s)", nullptr, 1),
           TranslatableString("engraving", "Tapping text(s)", nullptr, 1) },
+    Item{ ElementType::JIANPU_OCTAVE_DOT, "JianpuOctaveDot",
+          TranslatableString("engraving", "jianpu octave dot"),
+          TranslatableString("engraving", "Jianpu octave dot") },
+    Item{ ElementType::JIANPU_DURATION_LINE, "JianpuDurationLine",
+          TranslatableString("engraving", "jianpu duration line"),
+          TranslatableString("engraving", "Jianpu duration line") },
     Item{ ElementType::ROOT_ITEM, "RootItem",
           TranslatableString::untranslatable("root item"),
           TranslatableString::untranslatable("Root item") },
@@ -1089,6 +1110,27 @@ Orientation TConv::fromXml(const AsciiStringView& tag, Orientation def)
     return findTypeByXmlTag<Orientation>(ORIENTATION, tag, def);
 }
 
+static const std::array<Item<SharedLabelOrientation>, 3> SHARED_LABEL_ORIENTATION = { {
+    { SharedLabelOrientation::VERTICAL,    "vertical",     muse::TranslatableString("engraving", "Vertical") },
+    { SharedLabelOrientation::HORIZONTAL,  "horizontal",   muse::TranslatableString("engraving", "Horizontal") },
+    { SharedLabelOrientation::VOICE,       "voice",        muse::TranslatableString("engraving", "Voice") },
+} };
+
+String TConv::translatedUserName(SharedLabelOrientation v)
+{
+    return findCapitalizedUserNameByType(SHARED_LABEL_ORIENTATION, v).translated();
+}
+
+AsciiStringView TConv::toXml(SharedLabelOrientation v)
+{
+    return findXmlTagByType<SharedLabelOrientation>(SHARED_LABEL_ORIENTATION, v);
+}
+
+SharedLabelOrientation TConv::fromXml(const AsciiStringView& tag, SharedLabelOrientation def)
+{
+    return findTypeByXmlTag<SharedLabelOrientation>(SHARED_LABEL_ORIENTATION, tag, def);
+}
+
 static const std::array<Item<NoteHeadType>, 5> NOTEHEAD_TYPES = { {
     { NoteHeadType::HEAD_AUTO,      "auto",    muse::TranslatableString("engraving", "Auto") },
     { NoteHeadType::HEAD_WHOLE,     "whole",   muse::TranslatableString("engraving/noteheadtype", "Whole") },
@@ -1142,6 +1184,28 @@ AsciiStringView TConv::toXml(NoteHeadScheme v)
 NoteHeadScheme TConv::fromXml(const AsciiStringView& tag, NoteHeadScheme def)
 {
     return findTypeByXmlTag<NoteHeadScheme>(NOTEHEAD_SCHEMES, tag, def);
+}
+
+static const std::vector<Item<InstrumentLabelVisibility> > INSTRUMENT_LABEL_VISIBILITIES = {
+    { InstrumentLabelVisibility::AUTO,  "auto",  muse::TranslatableString("engraving", "Auto") },
+    { InstrumentLabelVisibility::LONG,  "long",  muse::TranslatableString("engraving", "Long") },
+    { InstrumentLabelVisibility::SHORT, "short", muse::TranslatableString("engraving", "Short") },
+    { InstrumentLabelVisibility::HIDE,  "hide",  muse::TranslatableString("engraving", "Hide") }
+};
+
+String TConv::translatedUserName(InstrumentLabelVisibility v)
+{
+    return findCapitalizedUserNameByType(INSTRUMENT_LABEL_VISIBILITIES, v).translated();
+}
+
+AsciiStringView TConv::toXml(InstrumentLabelVisibility v)
+{
+    return findXmlTagByType<InstrumentLabelVisibility>(INSTRUMENT_LABEL_VISIBILITIES, v);
+}
+
+InstrumentLabelVisibility TConv::fromXml(const AsciiStringView& tag, InstrumentLabelVisibility def)
+{
+    return findTypeByXmlTag<InstrumentLabelVisibility>(INSTRUMENT_LABEL_VISIBILITIES, tag, def);
 }
 
 static const std::vector<Item<NoteHeadGroup> > NOTEHEAD_GROUPS = {
@@ -1362,74 +1426,74 @@ static const std::vector<DynamicItem> DYNAMIC_TYPES = {
     { DynamicType::OTHER,   "other-dynamics",   SymId::noSym,                      muse::TranslatableString("engraving/dynamictype",
                                                                                                             "Other dynamic") },
     { DynamicType::PPPPPP,  "pppppp",           SymId::dynamicPPPPPP,              muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "pppppp (Pianissississississimo)") },
+                                                                                                            "pppppp") },
     { DynamicType::PPPPP,   "ppppp",            SymId::dynamicPPPPP,               muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "ppppp (Pianississississimo)") },
+                                                                                                            "ppppp") },
     { DynamicType::PPPP,    "pppp",             SymId::dynamicPPPP,                muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "pppp (Pianissississimo)") },
+                                                                                                            "pppp") },
     { DynamicType::PPP,     "ppp",              SymId::dynamicPPP,                 muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "ppp (Pianississimo)") },
+                                                                                                            "ppp (piano pianissimo)") },
     { DynamicType::PP,      "pp",               SymId::dynamicPP,                  muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "pp (Pianissimo)") },
+                                                                                                            "pp (pianissimo)") },
     { DynamicType::P,       "p",                SymId::dynamicPiano,               muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "p (Piano)") },
+                                                                                                            "p (piano)") },
 
     { DynamicType::MP,      "mp",               SymId::dynamicMP,                  muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "mp (Mezzo-piano)") },
+                                                                                                            "mp (mezzo piano)") },
     { DynamicType::MF,      "mf",               SymId::dynamicMF,                  muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "mf (Mezzo-forte)") },
+                                                                                                            "mf (mezzo forte)") },
 
     { DynamicType::F,       "f",                SymId::dynamicForte,               muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "f (Forte)") },
+                                                                                                            "f (forte)") },
     { DynamicType::FF,      "ff",               SymId::dynamicFF,                  muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "ff (Fortissimo)") },
+                                                                                                            "ff (fortissimo)") },
     { DynamicType::FFF,     "fff",              SymId::dynamicFFF,                 muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "fff (Fortississimo)") },
+                                                                                                            "fff (forte fortissimo)") },
     { DynamicType::FFFF,    "ffff",             SymId::dynamicFFFF,                muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "ffff (Fortissississimo)") },
+                                                                                                            "ffff") },
     { DynamicType::FFFFF,   "fffff",            SymId::dynamicFFFFF,               muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "fffff (Fortississississimo)") },
+                                                                                                            "fffff") },
     { DynamicType::FFFFFF,  "ffffff",           SymId::dynamicFFFFFF,              muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "ffffff (Fortissississississimo)") },
+                                                                                                            "ffffff") },
 
     { DynamicType::FP,      "fp",               SymId::dynamicFortePiano,          muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "fp (Fortepiano)") },
+                                                                                                            "fp (forte piano)") },
     { DynamicType::PF,      "pf",               SymId::noSym,                      muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "pf (Pianoforte)") },
+                                                                                                            "pf (poco forte)") },
 
     { DynamicType::SF,      "sf",               SymId::dynamicSforzando1,          muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "sf (Sforzando)") },
+                                                                                                            "sf (sforzando)") },
     { DynamicType::SFZ,     "sfz",              SymId::dynamicSforzato,            muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "sfz (Sforzato)") },
+                                                                                                            "sfz (sforzato)") },
     { DynamicType::SFF,     "sff",              SymId::noSym,                      muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "sff (Sforzando)") },
+                                                                                                            "sff (sforzando)") },
     { DynamicType::SFFZ,    "sffz",             SymId::dynamicSforzatoFF,          muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "sffz (Sforzato)") },
+                                                                                                            "sffz (sforzato)") },
     { DynamicType::SFFF,    "sfff",             SymId::noSym,                      muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "sfff (Sforzando)") },
+                                                                                                            "sfff (sforzando)") },
     { DynamicType::SFFFZ,   "sfffz",            SymId::noSym,                      muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "sfffz (Sforzato)") },
+                                                                                                            "sfffz (sforzato)") },
     { DynamicType::SFP,     "sfp",              SymId::dynamicSforzandoPiano,      muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "sfp (Sforzando-piano)") },
+                                                                                                            "sfp (sforzando piano)") },
     { DynamicType::SFPP,    "sfpp",             SymId::dynamicSforzandoPianissimo, muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "sfpp (Sforzando-pianissimo)") },
+                                                                                                            "sfpp (sforzando pianissimo)") },
 
     { DynamicType::RFZ,     "rfz",              SymId::dynamicRinforzando2,        muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "rfz (Rinforzando)") },
+                                                                                                            "rfz (rinforzando)") },
     { DynamicType::RF,      "rf",               SymId::dynamicRinforzando1,        muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "rf (Rinforzando)") },
+                                                                                                            "rf (rinforzando)") },
     { DynamicType::FZ,      "fz",               SymId::dynamicForzando,            muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "fz (Forzando)") },
+                                                                                                            "fz (forzando)") },
     { DynamicType::M,       "m",                SymId::dynamicMezzo,               muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "m (Mezzo)") },
+                                                                                                            "m (mezzo)") },
     { DynamicType::R,       "r",                SymId::dynamicRinforzando,         muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "r (Rinforzando)") },
+                                                                                                            "r (rinforzando)") },
     { DynamicType::S,       "s",                SymId::dynamicSforzando,           muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "s (Sforzando)") },
+                                                                                                            "s (sforzando)") },
     { DynamicType::Z,       "z",                SymId::dynamicZ,                   muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "z (Forzando)") },
+                                                                                                            "z (forzando)") },
     { DynamicType::N,       "n",                SymId::dynamicNiente,              muse::TranslatableString("engraving/dynamictype",
-                                                                                                            "n (Niente)") },
+                                                                                                            "n (niente)") },
 };
 
 SymId TConv::symId(DynamicType v)
@@ -1696,6 +1760,50 @@ KeyMode TConv::fromXml(const AsciiStringView& tag, KeyMode def)
     return findTypeByXmlTag<KeyMode>(KEY_MODES, tag, def);
 }
 
+static const std::vector<Item<JianpuNumbering> > JIANPU_NUMBERINGS = {
+    { JianpuNumbering::FOLLOW_SCORE_KEY, "followScoreKey" },
+    { JianpuNumbering::CUSTOM,           "custom" },
+};
+
+AsciiStringView TConv::toXml(JianpuNumbering v)
+{
+    return findXmlTagByType(JIANPU_NUMBERINGS, v);
+}
+
+JianpuNumbering TConv::fromXml(const AsciiStringView& tag, JianpuNumbering def)
+{
+    return findTypeByXmlTag(JIANPU_NUMBERINGS, tag, def);
+}
+
+static const std::vector<Item<Key> > KEYS = {
+    { Key::INVALID, "invalid" },
+    { Key::C_B, "Cb" },
+    { Key::G_B, "Gb" },
+    { Key::D_B, "Db" },
+    { Key::A_B, "Ab" },
+    { Key::E_B, "Eb" },
+    { Key::B_B, "Bb" },
+    { Key::F,   "F" },
+    { Key::C,   "C" },
+    { Key::G,   "G" },
+    { Key::D,   "D" },
+    { Key::A,   "A" },
+    { Key::E,   "E" },
+    { Key::B,   "B" },
+    { Key::F_S, "F#" },
+    { Key::C_S, "C#" },
+};
+
+AsciiStringView TConv::toXml(Key v)
+{
+    return findXmlTagByType(KEYS, v);
+}
+
+Key TConv::fromXml(const AsciiStringView& tag, Key def)
+{
+    return findTypeByXmlTag(KEYS, tag, def);
+}
+
 static const std::vector<Item<TextStyleType> > TEXTSTYLE_TYPES = {
     { TextStyleType::DEFAULT,           "default",              muse::TranslatableString("engraving", "Default") },
     { TextStyleType::TITLE,             "title",                muse::TranslatableString("engraving", "Title") },
@@ -1708,6 +1816,7 @@ static const std::vector<Item<TextStyleType> > TEXTSTYLE_TYPES = {
     { TextStyleType::INSTRUMENT_LONG,   "instrument_long",      muse::TranslatableString("engraving", "Instrument name (Long)") },
     { TextStyleType::INSTRUMENT_SHORT,  "instrument_short",     muse::TranslatableString("engraving", "Instrument name (Short)") },
     { TextStyleType::INSTRUMENT_CHANGE, "instrument_change",    muse::TranslatableString("engraving", "Instrument change") },
+    { TextStyleType::GROUP_BRACKET,     "group_bracket",        muse::TranslatableString("engraving", "Group bracket") },
     { TextStyleType::HEADER,            "header",               muse::TranslatableString("engraving", "Header") },
     { TextStyleType::FOOTER,            "footer",               muse::TranslatableString("engraving", "Footer") },
     { TextStyleType::COPYRIGHT,         "copyright",            muse::TranslatableString("engraving", "Copyright") },
@@ -1728,6 +1837,7 @@ static const std::vector<Item<TextStyleType> > TEXTSTYLE_TYPES = {
     { TextStyleType::SYSTEM,            "system",               muse::TranslatableString("engraving", "System") },
 
     { TextStyleType::STAFF,             "staff",                muse::TranslatableString("engraving", "Staff") },
+    { TextStyleType::STAVE_SHARING,     "stave_sharing",         muse::TranslatableString("engraving", "Stave sharing label") },
     { TextStyleType::EXPRESSION,        "expression",           muse::TranslatableString("engraving", "Expression") },
     { TextStyleType::DYNAMICS,          "dynamics",             muse::TranslatableString("engraving", "Dynamics") },
     { TextStyleType::HAIRPIN,           "hairpin",              muse::TranslatableString("engraving", "Hairpin") },
@@ -1755,6 +1865,7 @@ static const std::vector<Item<TextStyleType> > TEXTSTYLE_TYPES = {
     { TextStyleType::HARP_PEDAL_DIAGRAM, "harp_pedal_diagram",  muse::TranslatableString("engraving", "Harp pedal diagram") },
     { TextStyleType::HARP_PEDAL_TEXT_DIAGRAM, "harp_pedal_text_diagram", muse::TranslatableString("engraving", "Harp pedal text diagram") },
     { TextStyleType::ARTICULATION, "articulation", muse::TranslatableString("engraving", "Articulation") },
+    { TextStyleType::JIANPU_NUMBER, "jianpu_number", muse::TranslatableString("engraving", "Jianpu number") },
 
     { TextStyleType::TEXTLINE,          "textline",             muse::TranslatableString("engraving", "Text line") },
     { TextStyleType::SYSTEM_TEXTLINE,   "system_textline",      muse::TranslatableString("engraving", "System text line") },
@@ -1901,7 +2012,7 @@ static const std::vector<Item<ChangeMethod> > CHANGE_METHODS = {
     { ChangeMethod::EXPONENTIAL,      "exponential" },
 };
 
-static float easingFactor(const float x, const ChangeMethod method)
+static double easingFactor(const double x, const ChangeMethod method)
 {
     switch (method) {
     case ChangeMethod::NORMAL:
@@ -1912,19 +2023,19 @@ static float easingFactor(const float x, const ChangeMethod method)
         return std::sqrt(1 - std::pow(x - 1, 2));
     case ChangeMethod::EASE_IN_OUT:
         if (x < 0.5) {
-            return (1.f - std::sqrt(1 - std::pow(2 * x, 2))) / 2;
+            return (1.0 - std::sqrt(1 - std::pow(2 * x, 2))) / 2;
         } else {
-            return (std::sqrt(1.f - std::pow(-2 * x + 2, 2)) + 1) / 2;
+            return (std::sqrt(1.0 - std::pow(-2 * x + 2, 2)) + 1) / 2;
         }
     case ChangeMethod::EXPONENTIAL:
-        if (muse::RealIsEqual(x, 1.f)) {
+        if (muse::RealIsEqual(x, 1.0)) {
             return x;
         } else {
-            return 1.f - std::pow(2, -10 * x);
+            return 1.0 - std::pow(2, -10 * x);
         }
     }
 
-    return 1.f;
+    return 1.0;
 }
 
 template<typename T>
@@ -1937,10 +2048,10 @@ static std::map<int /*tickPosition*/, T> buildEasedValueCurve(const int ticksDur
 
     std::map<int, T> result;
 
-    float durationStep = static_cast<float>(ticksDuration) / static_cast<float>(stepsCount);
+    double durationStep = static_cast<double>(ticksDuration) / static_cast<double>(stepsCount);
 
     for (int i = 0; i <= stepsCount; ++i) {
-        result.emplace(i * durationStep, easingFactor(i / static_cast<float>(stepsCount), method) * amplitude);
+        result.emplace(i * durationStep, easingFactor(static_cast<double>(i) / static_cast<double>(stepsCount), method) * amplitude);
     }
 
     return result;
@@ -2040,6 +2151,44 @@ AccidentalRole TConv::fromXml(const AsciiStringView& tag, AccidentalRole def)
     bool ok = false;
     int r = tag.toInt(&ok);
     return ok ? static_cast<AccidentalRole>(r) : def;
+}
+
+static const std::vector<Item<GuitarBendType> > GUITAR_BEND_TYPES = {
+    { GuitarBendType::BEND,            "bend" },
+    { GuitarBendType::PRE_BEND,        "pre-bend" },
+    { GuitarBendType::GRACE_NOTE_BEND, "grace-note-bend" },
+    { GuitarBendType::SLIGHT_BEND,     "slight-bend" },
+    { GuitarBendType::DIVE,            "dive" },
+    { GuitarBendType::PRE_DIVE,        "pre-dive" },
+    { GuitarBendType::DIP,             "dip" },
+    { GuitarBendType::SCOOP,           "scoop" },
+};
+
+AsciiStringView TConv::toXml(GuitarBendType v)
+{
+    return findXmlTagByType(GUITAR_BEND_TYPES, v);
+}
+
+GuitarBendType TConv::fromXml(const AsciiStringView& tag, GuitarBendType def)
+{
+    return findTypeByXmlTag(GUITAR_BEND_TYPES, tag, def);
+}
+
+static const std::vector<Item<NoteCaseType> > NOTE_CASE_TYPES = {
+    { NoteCaseType::AUTO,    "auto" },
+    { NoteCaseType::CAPITAL, "capital" },
+    { NoteCaseType::LOWER,   "lower" },
+    { NoteCaseType::UPPER,   "upper" },
+};
+
+AsciiStringView TConv::toXml(NoteCaseType v)
+{
+    return findXmlTagByType(NOTE_CASE_TYPES, v);
+}
+
+NoteCaseType TConv::fromXml(const AsciiStringView& tag, NoteCaseType def)
+{
+    return findTypeByXmlTag(NOTE_CASE_TYPES, tag, def);
 }
 
 String TConv::toXml(BeatsPerSecond v, int precision)
@@ -2467,17 +2616,21 @@ BarLineType TConv::fromXml(const AsciiStringView& tag, BarLineType def)
     return def;
 }
 
-static const std::array<Item<TremoloType>, 10> TREMOLO_TYPES = { {
+static const std::array<Item<TremoloType>, 14> TREMOLO_TYPES = { {
     { TremoloType::INVALID_TREMOLO, "" },
     { TremoloType::R8,              "r8",       muse::TranslatableString("engraving/tremolotype", "Eighth through stem") },
     { TremoloType::R16,             "r16",      muse::TranslatableString("engraving/tremolotype", "16th through stem") },
     { TremoloType::R32,             "r32",      muse::TranslatableString("engraving/tremolotype", "32nd through stem") },
     { TremoloType::R64,             "r64",      muse::TranslatableString("engraving/tremolotype", "64th through stem") },
+    { TremoloType::R128,            "r128",     muse::TranslatableString("engraving/tremolotype", "128th through stem") },
+    { TremoloType::R256,            "r256",     muse::TranslatableString("engraving/tremolotype", "256th through stem") },
     { TremoloType::BUZZ_ROLL,       "buzzroll", muse::TranslatableString("engraving/tremolotype", "Buzz roll") },
     { TremoloType::C8,              "c8",       muse::TranslatableString("engraving/tremolotype", "Eighth between notes") },
     { TremoloType::C16,             "c16",      muse::TranslatableString("engraving/tremolotype", "16th between notes") },
     { TremoloType::C32,             "c32",      muse::TranslatableString("engraving/tremolotype", "32nd between notes") },
-    { TremoloType::C64,             "c64",      muse::TranslatableString("engraving/tremolotype", "64th between notes") }
+    { TremoloType::C64,             "c64",      muse::TranslatableString("engraving/tremolotype", "64th between notes") },
+    { TremoloType::C128,            "c128",     muse::TranslatableString("engraving/tremolotype", "128th between notes") },
+    { TremoloType::C256,            "c256",     muse::TranslatableString("engraving/tremolotype", "256th between notes") }
 } };
 
 const muse::TranslatableString& TConv::userName(TremoloType v)
@@ -2520,6 +2673,7 @@ static const std::vector<Item<BracketType> > BRACKET_TYPES = {
     { BracketType::BRACE,      "Brace",     muse::TranslatableString("engraving/brackettype", "Brace") },
     { BracketType::SQUARE,     "Square",    muse::TranslatableString("engraving/brackettype", "Square") },
     { BracketType::LINE,       "Line",      muse::TranslatableString("engraving/brackettype", "Line") },
+    { BracketType::GROUP,      "Group",     muse::TranslatableString("engraving/brackettype", "Group") },
     { BracketType::NO_BRACKET, "NoBracket", muse::TranslatableString("engraving/brackettype", "No bracket") }
 };
 
@@ -3144,10 +3298,11 @@ MarkerType TConv::fromXml(const AsciiStringView& tag, MarkerType def)
     return def;
 }
 
-static const std::array<Item<StaffGroup>, 3> STAFFGROUP_TYPES = { {
+static const std::array<Item<StaffGroup>, 4> STAFFGROUP_TYPES = { {
     { StaffGroup::STANDARD,     "pitched",    muse::TranslatableString("engraving/staffgroup", "Standard") },
     { StaffGroup::PERCUSSION,   "percussion", muse::TranslatableString("engraving/staffgroup", "Percussion") },
     { StaffGroup::TAB,          "tablature",  muse::TranslatableString("engraving/staffgroup", "Tablature") },
+    { StaffGroup::JIANPU,       "jianpu",     muse::TranslatableString("engraving/staffgroup", "Jianpu") },
 } };
 
 String TConv::translatedUserName(StaffGroup v)
@@ -3163,6 +3318,57 @@ AsciiStringView TConv::toXml(StaffGroup v)
 StaffGroup TConv::fromXml(const AsciiStringView& tag, StaffGroup def)
 {
     return findTypeByXmlTag<StaffGroup>(STAFFGROUP_TYPES, tag, def);
+}
+
+static const std::array<Item<StaffTypes>, 28> STAFFTYPES_ITEMS = { {
+    { StaffTypes::STANDARD,      "stdNormal",      muse::TranslatableString("engraving/stafftypes", "Standard") },
+    { StaffTypes::PERC_1LINE,    "perc1Line",      muse::TranslatableString("engraving/stafftypes", "Perc. 1 line") },
+    { StaffTypes::PERC_2LINE,    "perc2Line",      muse::TranslatableString("engraving/stafftypes", "Perc. 2 lines") },
+    { StaffTypes::PERC_3LINE,    "perc3Line",      muse::TranslatableString("engraving/stafftypes", "Perc. 3 lines") },
+    { StaffTypes::PERC_5LINE,    "perc5Line",      muse::TranslatableString("engraving/stafftypes", "Perc. 5 lines") },
+    { StaffTypes::TAB_6SIMPLE,   "tab6StrSimple",  muse::TranslatableString("engraving/stafftypes", "Tab. 6-str. simple") },
+    { StaffTypes::TAB_6COMMON,   "tab6StrCommon",  muse::TranslatableString("engraving/stafftypes", "Tab. 6-str. common") },
+    { StaffTypes::TAB_6FULL,     "tab6StrFull",    muse::TranslatableString("engraving/stafftypes", "Tab. 6-str. full") },
+    { StaffTypes::TAB_4SIMPLE,   "tab4StrSimple",  muse::TranslatableString("engraving/stafftypes", "Tab. 4-str. simple") },
+    { StaffTypes::TAB_4COMMON,   "tab4StrCommon",  muse::TranslatableString("engraving/stafftypes", "Tab. 4-str. common") },
+    { StaffTypes::TAB_4FULL,     "tab4StrFull",    muse::TranslatableString("engraving/stafftypes", "Tab. 4-str. full") },
+    { StaffTypes::TAB_5SIMPLE,   "tab5StrSimple",  muse::TranslatableString("engraving/stafftypes", "Tab. 5-str. simple") },
+    { StaffTypes::TAB_5COMMON,   "tab5StrCommon",  muse::TranslatableString("engraving/stafftypes", "Tab. 5-str. common") },
+    { StaffTypes::TAB_5FULL,     "tab5StrFull",    muse::TranslatableString("engraving/stafftypes", "Tab. 5-str. full") },
+    { StaffTypes::TAB_UKULELE,   "tabUkulele",     muse::TranslatableString("engraving/stafftypes", "Tab. ukulele") },
+    { StaffTypes::TAB_BALALAJKA, "tabBalajka",     muse::TranslatableString("engraving/stafftypes", "Tab. balalaika") },
+    { StaffTypes::TAB_DULCIMER,  "tabDulcimer",    muse::TranslatableString("engraving/stafftypes", "Tab. dulcimer") },
+    { StaffTypes::TAB_ITALIAN,   "tab6StrItalian", muse::TranslatableString("engraving/stafftypes", "Tab. 6-str. Italian") },
+    { StaffTypes::TAB_FRENCH,    "tab6StrFrench",  muse::TranslatableString("engraving/stafftypes", "Tab. 6-str. French") },
+    { StaffTypes::TAB_7COMMON,   "tab7StrCommon",  muse::TranslatableString("engraving/stafftypes", "Tab. 7-str. common") },
+    { StaffTypes::TAB_8COMMON,   "tab8StrCommon",  muse::TranslatableString("engraving/stafftypes", "Tab. 8-str. common") },
+    { StaffTypes::TAB_9COMMON,   "tab9StrCommon",  muse::TranslatableString("engraving/stafftypes", "Tab. 9-str. common") },
+    { StaffTypes::TAB_10COMMON,  "tab10StrCommon", muse::TranslatableString("engraving/stafftypes", "Tab. 10-str. common") },
+    { StaffTypes::TAB_7SIMPLE,   "tab7StrSimple",  muse::TranslatableString("engraving/stafftypes", "Tab. 7-str. simple") },
+    { StaffTypes::TAB_8SIMPLE,   "tab8StrSimple",  muse::TranslatableString("engraving/stafftypes", "Tab. 8-str. simple") },
+    { StaffTypes::TAB_9SIMPLE,   "tab9StrSimple",  muse::TranslatableString("engraving/stafftypes", "Tab. 9-str. simple") },
+    { StaffTypes::TAB_10SIMPLE,  "tab10StrSimple", muse::TranslatableString("engraving/stafftypes", "Tab. 10-str. simple") },
+    { StaffTypes::JIANPU,        "jianpu",         muse::TranslatableString("engraving/stafftypes", "Jianpu") },
+} };
+
+const TranslatableString& TConv::userName(StaffTypes v)
+{
+    return findCapitalizedUserNameByType(STAFFTYPES_ITEMS, v);
+}
+
+String TConv::translatedUserName(StaffTypes v)
+{
+    return findCapitalizedUserNameByType(STAFFTYPES_ITEMS, v).translated();
+}
+
+AsciiStringView TConv::toXml(StaffTypes v)
+{
+    return findXmlTagByType<StaffTypes>(STAFFTYPES_ITEMS, v);
+}
+
+StaffTypes TConv::fromXml(const AsciiStringView& tag, StaffTypes def)
+{
+    return findTypeByXmlTag<StaffTypes>(STAFFTYPES_ITEMS, tag, def);
 }
 
 const std::array<Item<TrillType>, 4> TRILL_TYPES = { {
@@ -3396,4 +3602,151 @@ AsciiStringView TConv::toXml(MeasureNumberPlacement v)
 MeasureNumberPlacement TConv::fromXml(const AsciiStringView& tag, MeasureNumberPlacement def)
 {
     return findTypeByXmlTag<MeasureNumberPlacement>(MEASURE_NUMBER_MODES, tag, def);
+}
+
+const std::array<Item<InstrumentNamesAlign>, 4> INSTR_LABELS_ALIGN = { {
+    { InstrumentNamesAlign::RIGHT_RIGHT, "right-right" },
+    { InstrumentNamesAlign::CENTER_RIGHT, "center-right" },
+    { InstrumentNamesAlign::CENTER_CENTER, "center-center" },
+    { InstrumentNamesAlign::LEFT_RIGHT, "left-right" }
+} };
+
+mu::engraving::AsciiStringView mu::engraving::TConv::toXml(InstrumentNamesAlign v)
+{
+    return findXmlTagByType<InstrumentNamesAlign>(INSTR_LABELS_ALIGN, v);
+}
+
+InstrumentNamesAlign TConv::fromXml(const AsciiStringView& str, InstrumentNamesAlign def)
+{
+    return findTypeByXmlTag<InstrumentNamesAlign>(INSTR_LABELS_ALIGN, str, def);
+}
+
+const std::array<Item<InstrumentNamesFormat>, 4> INSTR_NAMES_FORMAT = { {
+    { InstrumentNamesFormat::NAME_IN_TRANSP_NUM, "name-in-transp-num" },
+    { InstrumentNamesFormat::NAME_NUM_IN_TRANSP, "name-num-in-transp" },
+    { InstrumentNamesFormat::TRANSP_NAME_NUM, "transp-name-num" },
+    { InstrumentNamesFormat::CUSTOM, "custom" }
+} };
+
+mu::engraving::AsciiStringView mu::engraving::TConv::toXml(InstrumentNamesFormat v)
+{
+    return findXmlTagByType<InstrumentNamesFormat>(INSTR_NAMES_FORMAT, v);
+}
+
+InstrumentNamesFormat TConv::fromXml(const AsciiStringView& str, InstrumentNamesFormat def)
+{
+    return findTypeByXmlTag<InstrumentNamesFormat>(INSTR_NAMES_FORMAT, str, def);
+}
+
+struct ActionIconTypeItem {
+    ActionIconType type;
+    AsciiStringView xml;
+    muse::TranslatableString name;
+    char16_t icon = 0;
+};
+
+//! NOTE The icon code is a UTF-16-like address of the icon in the icon font.
+// See also /muse/framework/ui/view/iconcodes.h
+// If explicit synchronization with command names and icons is required, then we need to:
+// * Add an interface something like "IActionIconDecoration".
+// * Use it in ActionIcon(Item) to get titles and icons.
+// * Implement and register it outside the engraving module.
+
+const std::vector<ActionIconTypeItem> ACTIONICON_TYPES = { {
+    { ActionIconType::UNDEFINED,     "undefined", TranslatableString("action", "Undefined"),   0x0000 },
+
+    { ActionIconType::ACCIACCATURA,     "acciaccatura", TranslatableString("action", "Add grace note: acciaccatura"),   0xF427 },
+    { ActionIconType::APPOGGIATURA,     "appoggiatura", TranslatableString("action", "Add grace note: appoggiatura"),   0xF428 },
+    { ActionIconType::GRACE4,           "grace4",       TranslatableString("action", "Add grace note: quarter"),        0xF429 },
+    { ActionIconType::GRACE16,          "grace16",      TranslatableString("action", "Add grace note: 16th"),           0xF42A },
+    { ActionIconType::GRACE32,          "grace32",      TranslatableString("action", "Add grace note: 32nd"),           0xF42B },
+    { ActionIconType::GRACE8_AFTER,     "grace8after",  TranslatableString("action", "Add grace note: eighth after"),   0xF42C },
+    { ActionIconType::GRACE16_AFTER,    "grace16after", TranslatableString("action", "Add grace note: 16th after"),     0xF42D },
+    { ActionIconType::GRACE32_AFTER,    "grace32after", TranslatableString("action", "Add grace note: 32nd after"),     0xF42E },
+
+    { ActionIconType::BEAM_AUTO,        "beam-auto",    TranslatableString("action", "Auto beam"),                      0xF329 },
+    { ActionIconType::BEAM_NONE,        "beam-none",    TranslatableString("action", "No beam"),                        0xF33A },
+    { ActionIconType::BEAM_BREAK_LEFT,  "beam-break-left", TranslatableString("action", "Break beam left"),             0xF33B },
+    { ActionIconType::BEAM_JOIN,        "beam-join",    TranslatableString("action", "Join beams"),                     0xF33D },
+    { ActionIconType::BEAM_BREAK_INNER_8TH, "beam-break-inner-8th", TranslatableString("action", "Break inner beams (eighth)"), 0xF33E },
+    { ActionIconType::BEAM_BREAK_INNER_16TH, "beam-break-inner-16th", TranslatableString("action", "Break inner beams (16th)"),   0xF33F },
+    { ActionIconType::BEAM_FEATHERED_ACCELERATE, "beam-feathered-accelerate", TranslatableString("action", "Feathered beam, accelerate"),
+      0xEF88 },
+    { ActionIconType::BEAM_FEATHERED_DECELERATE, "beam-feathered-decelerate", TranslatableString("action", "Feathered beam, decelerate"),
+      0xEF89 },
+
+    { ActionIconType::PARENTHESES,      "add-parentheses",          TranslatableString("action", "Add parentheses to element"), 0xEF7C },
+    { ActionIconType::BRACKETS,         "add-brackets",             TranslatableString("action", "Add brackets to element"), 0xEF7D },
+
+    { ActionIconType::VFRAME,           "insert-vbox",              TranslatableString("action", "Insert vertical frame"), 0xEF6C },
+    { ActionIconType::HFRAME,           "insert-hbox",              TranslatableString("action", "Insert horizontal frame"), 0xEF6D },
+    { ActionIconType::TFRAME,           "insert-textframe",         TranslatableString("action", "Insert text frame"), 0xEF6E },
+    { ActionIconType::FFRAME,           "insert-fretframe",         TranslatableString("action", "Insert fretboard diagram legend"),
+      0xF491 },
+    { ActionIconType::STAFF_TYPE_CHANGE, "insert-staff-type-change", TranslatableString("action", "Insert staff type change"), 0xF433 },
+    { ActionIconType::MEASURE,          "insert-measure",       TranslatableString("action", "Insert one measure before selection"),
+      0xF432 },
+
+    { ActionIconType::STANDARD_BEND,    "standard-bend",            TranslatableString("action", "Standard bend"), 0xF45F },
+    { ActionIconType::PRE_BEND,         "pre-bend",                 TranslatableString("action", "Pre-bend"), 0xF460 },
+    { ActionIconType::GRACE_NOTE_BEND,  "grace-note-bend",          TranslatableString("action", "Grace note bend"), 0xF461 },
+    { ActionIconType::SLIGHT_BEND,      "slight-bend",              TranslatableString("action", "Slight bend"), 0xF462 },
+
+    { ActionIconType::DIVE,             "dive",                     TranslatableString("action", "Dive"), 0xF4B3 },
+    { ActionIconType::PRE_DIVE,         "pre-dive",                 TranslatableString("action", "Pre-dive"), 0xF4B4 },
+    { ActionIconType::DIP,              "dip",                      TranslatableString("action", "Dip"), 0xF4B5 },
+    { ActionIconType::SCOOP,            "scoop",                    TranslatableString("action", "Scoop"), 0xF4B6 },
+
+    { ActionIconType::NOTE_ANCHORED_LINE, "add-noteline",           TranslatableString("action", "Add note-anchored line"), 0xF47B },
+
+    { ActionIconType::SYSTEM_LOCK,      "toggle-system-lock",   TranslatableString("action", "Lock/unlock selected system(s)"), 0xF487 },
+    { ActionIconType::PAGE_LOCK,        "toggle-page-lock",     TranslatableString("action", "Lock/unlock selected page(s)"), 0xF4C3 },
+
+    { ActionIconType::STAVE_SHARING_CHANGE,       "stave-sharing-change",       TranslatableString("action", "Add stave sharing change"),
+      0xF499 },
+    { ActionIconType::RESET_STAVE_SHARING_CHANGE, "reset-stave-sharing-change", TranslatableString("action", "Add stave sharing reset"),
+      0xEF19 },
+} };
+
+static const ActionIconTypeItem& findItemByType(const std::vector<ActionIconTypeItem>& cont, const ActionIconType& type)
+{
+    const auto it = std::find_if(cont.cbegin(), cont.cend(), [&](const ActionIconTypeItem& item) {
+        return item.type == type;
+    });
+
+    IF_ASSERT_FAILED(it != cont.cend()) {
+        static ActionIconTypeItem dummy;
+        return dummy;
+    }
+
+    return *it;
+}
+
+const TranslatableString& TConv::userName(ActionIconType v)
+{
+    return findItemByType(ACTIONICON_TYPES, v).name;
+}
+
+char16_t TConv::iconCode(ActionIconType v)
+{
+    return findItemByType(ACTIONICON_TYPES, v).icon;
+}
+
+AsciiStringView TConv::toXml(ActionIconType v)
+{
+    return findItemByType(ACTIONICON_TYPES, v).xml;
+}
+
+ActionIconType TConv::fromXml(const AsciiStringView& tag, ActionIconType def)
+{
+    auto it = std::find_if(ACTIONICON_TYPES.cbegin(), ACTIONICON_TYPES.cend(), [tag](const ActionIconTypeItem& i) {
+        return i.xml == tag;
+    });
+
+    if (it == ACTIONICON_TYPES.cend()) {
+        LOGE() << "not found type for tag: " << tag;
+        return def;
+    }
+
+    return it->type;
 }

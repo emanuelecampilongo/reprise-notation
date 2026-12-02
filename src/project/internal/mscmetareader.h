@@ -31,12 +31,17 @@ namespace muse {
 class XmlStreamReader;
 }
 
+namespace mu::engraving {
+class MscReader;
+}
+
 namespace mu::project {
 class MscMetaReader : public IMscMetaReader
 {
     muse::GlobalInject<muse::io::IFileSystem> fileSystem;
 
 public:
+    muse::RetVal<QPixmap> readThumbnail(const muse::io::path_t& filePath) const override;
     muse::RetVal<ProjectMeta> readMeta(const muse::io::path_t& filePath) const override;
     muse::RetVal<CloudProjectInfo> readCloudProjectInfo(const muse::io::path_t& filePath) const override;
 

@@ -28,8 +28,8 @@
 #include "modularity/ioc.h"
 #include "async/asyncable.h"
 
-#include "actions/iactionsdispatcher.h"
-#include "context/iglobalcontext.h"
+#include "rcommand/icommanddispatcher.h"
+#include "project/iprojectsession.h"
 #include "musesampler/imusesamplerinfo.h"
 #include "notation/iinstrumentsrepository.h"
 #include "notation/inotationconfiguration.h"
@@ -75,11 +75,11 @@ class PercussionPanelModel : public QObject, public muse::Contextable, public mu
     muse::GlobalInject<INotationSceneConfiguration> configuration;
     muse::GlobalInject<INotationConfiguration> notationConfiguration;
     muse::GlobalInject<engraving::IEngravingConfiguration> engravingConfiguration;
-    muse::ContextInject<mu::context::IGlobalContext> globalContext = { this };
-    muse::ContextInject<muse::actions::IActionsDispatcher> dispatcher = { this };
+    muse::GlobalInject<muse::musesampler::IMuseSamplerInfo> museSampler;
+    muse::GlobalInject<IInstrumentsRepository> instrumentsRepository;
+    muse::ContextInject<mu::project::IProjectSession> projectSession = { this };
+    muse::ContextInject<muse::rcommand::ICommandDispatcher> commandDispatcher = { this };
     muse::ContextInject<mu::playback::IPlaybackController> playbackController = { this };
-    muse::ContextInject<muse::musesampler::IMuseSamplerInfo> museSampler = { this };
-    muse::ContextInject<IInstrumentsRepository> instrumentsRepository = { this };
 
 public:
     explicit PercussionPanelModel(QObject* parent = nullptr);

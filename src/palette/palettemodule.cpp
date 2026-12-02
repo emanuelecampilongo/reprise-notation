@@ -24,16 +24,18 @@
 #include <qqml.h>
 
 #include "modularity/ioc.h"
-#include "ui/iinteractiveuriregister.h"
-#include "ui/iuiactionsregister.h"
+#include "interactive/iinteractiveuriregister.h"
 #include "accessibility/iqaccessibleinterfaceregister.h"
+#include "rcommand/icommandsregister.h"
+#include "rcommand/icommandsstate.h"
 
 #include "internal/paletteconfiguration.h"
-#include "internal/paletteuiactions.h"
 #include "internal/paletteactionscontroller.h"
 #include "internal/paletteworkspacesetup.h"
 #include "internal/paletteprovider.h"
 #include "internal/palettecell.h"
+#include "internal/palettecommandsregister.h"
+#include "internal/palettecommandsstate.h"
 
 #include "widgets/masterpalette.h"
 #include "widgets/specialcharactersdialog.h"
@@ -45,74 +47,93 @@
 using namespace mu::palette;
 using namespace muse;
 using namespace muse::modularity;
-using namespace muse::ui;
-using namespace muse::accessibility;
+
+static const std::string mname("palette");
 
 std::string PaletteModule::moduleName() const
 {
-    return "palette";
+    return mname;
 }
 
 void PaletteModule::registerExports()
 {
-    m_paletteProvider = std::make_shared<PaletteProvider>(iocContext());
-    m_actionsController = std::make_shared<PaletteActionsController>(iocContext());
-    m_paletteUiActions = std::make_shared<PaletteUiActions>(m_actionsController, iocContext());
-    m_configuration = std::make_shared<PaletteConfiguration>(iocContext());
-    m_paletteWorkspaceSetup = std::make_shared<PaletteWorkspaceSetup>(iocContext());
+    m_configuration = std::make_shared<PaletteConfiguration>(globalCtx());
 
-    ioc()->registerExport<IPaletteProvider>(moduleName(), m_paletteProvider);
-    ioc()->registerExport<IPaletteConfiguration>(moduleName(), m_configuration);
+    globalIoc()->registerExport<IPaletteConfiguration>(mname, m_configuration);
 }
 
 void PaletteModule::resolveImports()
 {
-    auto ar = ioc()->resolve<muse::ui::IUiActionsRegister>(moduleName());
-    if (ar) {
-        ar->reg(m_paletteUiActions);
-    }
-
-    auto ir = ioc()->resolve<IInteractiveUriRegister>(moduleName());
+    auto ir = globalIoc()->resolve<muse::interactive::IInteractiveUriRegister>(mname);
     if (ir) {
         ir->registerWidgetUri<MasterPalette>(Uri("musescore://palette/masterpalette"));
         ir->registerWidgetUri<SpecialCharactersDialog>(Uri("musescore://palette/specialcharacters"));
         ir->registerWidgetUri<TimeSignaturePropertiesDialog>(Uri("musescore://palette/timesignatureproperties"));
         ir->registerWidgetUri<CustomizeKitDialog>(Uri("musescore://palette/customizekit"));
-        ir->registerWidgetUri<KeyEditor>(Uri("musescore://notation/keysignatures"));
-        ir->registerWidgetUri<TimeDialog>(Uri("musescore://notation/timesignatures"));
+        ir->registerWidgetUri<KeyEditorDialog>(Uri("musescore://notation/keysignatures"));
+        ir->registerWidgetUri<TimeEditorDialog>(Uri("musescore://notation/timesignatures"));
 
         ir->registerQmlUri(Uri("musescore://palette/properties"), "MuseScore.Palette", "PalettePropertiesDialog");
         ir->registerQmlUri(Uri("musescore://palette/cellproperties"), "MuseScore.Palette", "PaletteCellPropertiesDialog");
     }
 
-    auto accr = ioc()->resolve<IQAccessibleInterfaceRegister>(moduleName());
+    auto accr = globalIoc()->resolve<muse::accessibility::IQAccessibleInterfaceRegister>(mname);
     if (accr) {
         accr->registerInterfaceGetter("mu::palette::PaletteWidget", PaletteWidget::accessibleInterface);
         accr->registerInterfaceGetter("mu::palette::PaletteCell", PaletteCell::accessibleInterface);
+    }
+
+    auto cr = globalIoc()->resolve<muse::rcommand::ICommandsRegister>(mname);
+    if (cr) {
+        cr->reg(std::make_shared<PaletteCommandsRegister>());
     }
 }
 
 void PaletteModule::onInit(const IApplication::RunMode&)
 {
     m_configuration->init();
+}
+
+IContextSetup* PaletteModule::newContext(const muse::modularity::ContextPtr& ctx) const
+{
+    return new PaletteContext(ctx);
+}
+
+void PaletteContext::registerExports()
+{
+    m_paletteProvider = std::make_shared<PaletteProvider>(iocContext());
+    m_actionsController = std::make_shared<PaletteActionsController>(iocContext());
+    m_paletteWorkspaceSetup = std::make_shared<PaletteWorkspaceSetup>(iocContext());
+
+    ioc()->registerExport<IPaletteProvider>(mname, m_paletteProvider);
+    ioc()->registerExport<IPaletteCommandsController>(mname, m_actionsController);
+}
+
+void PaletteContext::resolveImports()
+{
+    auto cs = ioc()->resolve<muse::rcommand::ICommandsState>(mname);
+    if (cs) {
+        cs->reg(std::make_shared<PaletteCommandsState>(iocContext()));
+    }
+}
+
+void PaletteContext::onInit(const IApplication::RunMode&)
+{
     m_actionsController->init();
-    m_paletteUiActions->init();
     m_paletteProvider->init();
 }
 
-void PaletteModule::onAllInited(const IApplication::RunMode&)
+void PaletteContext::onAllInited(const IApplication::RunMode&)
 {
     //! NOTE We need to be sure that the workspaces are initialized.
     //! So, we loads these settings on onAllInited
     m_paletteWorkspaceSetup->setup();
 }
 
-void PaletteModule::onDeinit()
+void PaletteContext::onDeinit()
 {
     m_paletteWorkspaceSetup.reset();
-    m_configuration.reset();
-    m_paletteUiActions.reset();
 
-    ioc()->unregisterIfRegistered<IPaletteProvider>(moduleName(), m_paletteProvider);
+    ioc()->unregisterIfRegistered<IPaletteProvider>(mname, m_paletteProvider);
     m_paletteProvider.reset();
 }

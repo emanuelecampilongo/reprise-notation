@@ -24,7 +24,7 @@ import QtQuick
 import Muse.Ui
 import Muse.UiComponents
 
-import MuseScore.Inspector
+import MuseScore.PropertiesPanel
 import MuseScore.NotationScene
 import MuseScore.Playback
 
@@ -57,6 +57,7 @@ Item {
             case AbstractElementPopupModel.TYPE_TEXT: return textStyleComp
             case AbstractElementPopupModel.TYPE_PARTIAL_TIE: return partialTieComp
             case AbstractElementPopupModel.TYPE_SHADOW_NOTE: return shadowNoteComp
+            case AbstractElementPopupModel.TYPE_STAVE_SHARING_CHANGE: return staveSharingChangeComp
             }
 
             return null
@@ -198,6 +199,12 @@ Item {
     Component {
         id: shadowNoteComp
         ShadowNotePopup {
+        }
+    }
+
+    Component {
+        id: staveSharingChangeComp
+        StaveSharingChangePopup {
         }
     }
 }

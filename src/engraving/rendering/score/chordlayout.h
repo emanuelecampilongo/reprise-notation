@@ -40,6 +40,7 @@ class Score;
 class Segment;
 class Staff;
 class Slur;
+class System;
 }
 
 namespace mu::engraving::rendering::score {
@@ -113,6 +114,10 @@ public:
 
     static void layoutChordBaseFingering(Chord* chord, System* system, LayoutContext& ctx);
 
+    static void layoutJianpuDurationLines(Chord* item, LayoutContext& ctx);
+    static void layoutJianpuOctaveDots(Chord* item, LayoutContext& ctx);
+    static void layoutVoiceOffsets(System* system, staff_idx_t staffIdx, LayoutContext& ctx);
+
     static void crossMeasureSetup(Chord* chord, bool on, LayoutContext& ctx);
 
     static void checkStartEndSlurs(Chord* chord, LayoutContext& ctx);
@@ -140,8 +145,9 @@ private:
 
     static void createParenGroups(Chord* chord);
 
-    static void placeDots(const std::vector<Chord*>& chords, const std::vector<Note*>& notes);
+    static void placeDots(const std::vector<Chord*>& chords, const std::vector<Note*>& notes, LayoutContext& ctx);
 
+    static void setDotRelativeLine(Note* note, int dotMove, LayoutContext& ctx);
     static void setDotX(const std::vector<Chord*>& chords, const std::array<double, 3 * VOICES>& dotPos, const Staff* staff,
                         const double upDotPosX, const double downDotPosX);
 

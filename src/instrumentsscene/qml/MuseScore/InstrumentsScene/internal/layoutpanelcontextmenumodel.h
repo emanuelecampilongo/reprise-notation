@@ -22,29 +22,27 @@
 
 #pragma once
 
-#include "actions/actionable.h"
 #include "uicomponents/qml/Muse/UiComponents/abstractmenumodel.h"
 
 #include "modularity/ioc.h"
-#include "context/iglobalcontext.h"
+#include "project/iprojectsession.h"
 #include "notation/iinstrumentsrepository.h"
-#include "actions/iactionsdispatcher.h"
 
 namespace mu::instrumentsscene {
-class LayoutPanelContextMenuModel : public muse::uicomponents::AbstractMenuModel, public muse::actions::Actionable
+class LayoutPanelContextMenuModel : public muse::uicomponents::AbstractMenuModel
 {
     Q_OBJECT
 
     QML_ELEMENT
 
-    muse::ContextInject<context::IGlobalContext> globalContext = { this };
-    muse::ContextInject<notation::IInstrumentsRepository> instrumentsRepository = { this };
-    muse::ContextInject<muse::actions::IActionsDispatcher> dispatcher = { this };
+    muse::GlobalInject<notation::IInstrumentsRepository> instrumentsRepository;
+    muse::ContextInject<project::IProjectSession> projectSession = { this };
 
 public:
     explicit LayoutPanelContextMenuModel(QObject* parent = nullptr);
 
     Q_INVOKABLE void load() override;
+    Q_INVOKABLE void handleMenuItem(const QString& itemId) override;
 
 signals:
     void expandCollapseAllRequested(bool expand);
@@ -53,7 +51,7 @@ private:
     void updateMenu();
     void loadInstrumentOrders();
     void buildMenu(bool includeInstrumentsOrdering);
-    void setInstrumentsOrder(const muse::actions::ActionData& args);
+    void setInstrumentsOrder(const QString& itemId);
     void updateOrderingMenu(const QString& newOrderId);
 
     muse::uicomponents::MenuItem* createInstrumentsOrderingItem();

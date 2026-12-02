@@ -43,7 +43,7 @@ using namespace muse::draw;
 using namespace mu::engraving;
 
 namespace mu::engraving {
-TremoloSingleChord::TremoloSingleChord(Chord* parent)
+TremoloSingleChord::TremoloSingleChord(DummyParentOr<Chord> parent)
     : EngravingItem(ElementType::TREMOLO_SINGLECHORD, parent, ElementFlag::MOVABLE | ElementFlag::ON_STAFF)
 {
 }
@@ -67,7 +67,7 @@ TremoloSingleChord::~TremoloSingleChord()
 
 double TremoloSingleChord::chordMag() const
 {
-    return explicitParent() ? toChord(explicitParent())->intrinsicMag() : 1.0;
+    return chord() ? chord()->intrinsicMag() : 1.0;
 }
 
 double TremoloSingleChord::minHeight() const
@@ -105,6 +105,14 @@ void TremoloSingleChord::setTremoloType(TremoloType t)
     case TremoloType::R64:
     case TremoloType::C64:
         m_lines = 4;
+        break;
+    case TremoloType::R128:
+    case TremoloType::C128:
+        m_lines = 5;
+        break;
+    case TremoloType::R256:
+    case TremoloType::C256:
+        m_lines = 6;
         break;
     default:
         m_lines = 1;
@@ -196,17 +204,6 @@ void TremoloSingleChord::computeShape()
     }
 }
 
-//---------------------------------------------------------
-//   reset
-//---------------------------------------------------------
-
-void TremoloSingleChord::reset()
-{
-    EngravingItem::reset();
-    undoChangeProperty(Pid::STEM_DIRECTION, DirectionV::AUTO);
-    resetProperty(Pid::BEAM_NO_SLOPE);
-}
-
 TDuration TremoloSingleChord::durationType() const
 {
     return m_durationType;
@@ -238,13 +235,12 @@ Fraction TremoloSingleChord::tremoloLen() const
         break;
     case 4: f.set(1, 64);
         break;
+    case 5: f.set(1, 128);
+        break;
+    case 6: f.set(1, 256);
+        break;
     }
     return f;
-}
-
-void TremoloSingleChord::endEdit(EditData&)
-{
-    UNREACHABLE;
 }
 
 //---------------------------------------------------------
@@ -274,9 +270,6 @@ PropertyValue TremoloSingleChord::getProperty(Pid propertyId) const
     switch (propertyId) {
     case Pid::TREMOLO_TYPE:
         return int(m_tremoloType);
-    case Pid::TREMOLO_STYLE:
-        UNREACHABLE;
-        return int(-1);
     case Pid::PLAY:
         return m_playTremolo;
     default:
@@ -295,18 +288,6 @@ bool TremoloSingleChord::setProperty(Pid propertyId, const PropertyValue& val)
     case Pid::TREMOLO_TYPE:
         setTremoloType(TremoloType(val.toInt()));
         break;
-    case Pid::TREMOLO_STYLE:
-        UNREACHABLE;
-        break;
-    case Pid::STEM_DIRECTION:
-        UNREACHABLE;
-        break;
-    case Pid::USER_MODIFIED:
-        UNREACHABLE;
-        break;
-    case Pid::BEAM_POS:
-        UNREACHABLE;
-        break;
     case Pid::PLAY:
         setPlayTremolo(val.toBool());
         break;
@@ -324,8 +305,6 @@ bool TremoloSingleChord::setProperty(Pid propertyId, const PropertyValue& val)
 PropertyValue TremoloSingleChord::propertyDefault(Pid propertyId) const
 {
     switch (propertyId) {
-    case Pid::TREMOLO_STYLE:
-        return style().styleI(Sid::tremoloStyle);
     case Pid::PLAY:
         return true;
     default:

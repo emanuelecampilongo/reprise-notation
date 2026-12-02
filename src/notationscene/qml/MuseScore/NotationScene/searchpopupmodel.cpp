@@ -19,7 +19,13 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
+
 #include "searchpopupmodel.h"
+
+#include "notation/inotation.h"
+#include "notation/inotationelements.h" // IWYU pragma: keep
+#include "notation/inotationinteraction.h" // IWYU pragma: keep
+#include "notation/inotationnoteinput.h" // IWYU pragma: keep
 
 using namespace mu::notation;
 
@@ -35,14 +41,11 @@ void SearchPopupModel::classBegin()
 
 void SearchPopupModel::init()
 {
-    dispatcher()->reg(this, "find", [this]() {
-        emit showPopupRequested();
-    });
 }
 
 void SearchPopupModel::search(const QString& text)
 {
-    INotationPtr notation = globalContext()->currentNotation();
+    INotationPtr notation = projectSession()->currentNotation();
     if (!notation) {
         return;
     }

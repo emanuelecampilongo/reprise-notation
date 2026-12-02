@@ -24,11 +24,13 @@
 
 #include "types/typesconv.h"
 
-#include "bracketItem.h"
+#include "bracketitem.h"
+#include "instrumentname.h"
 #include "measure.h"
 #include "score.h"
 #include "staff.h"
 #include "system.h"
+#include "text.h"
 
 #include "log.h"
 
@@ -40,12 +42,13 @@ using namespace muse::draw;
 //   Bracket
 //---------------------------------------------------------
 
-Bracket::Bracket(EngravingItem* parent)
+Bracket::Bracket(DummyParentOr<System> parent)
     : EngravingItem(ElementType::BRACKET, parent)
 {
     m_ay1          = 0;
     m_firstStaff  = 0;
     m_lastStaff   = 0;
+    m_labelType   = InstrumentNameType::LONG;
     m_bi          = 0;
     m_braceSymbol = SymId::noSym;
     m_magx        = 1.;
@@ -54,6 +57,18 @@ Bracket::Bracket(EngravingItem* parent)
 
 Bracket::~Bracket()
 {
+    if (m_text) {
+        delete m_text;
+    }
+}
+
+void Bracket::scanElements(std::function<void(EngravingItem*)> func)
+{
+    if (m_text) {
+        m_text->scanElements(func);
+    }
+
+    EngravingItem::scanElements(func);
 }
 
 //---------------------------------------------------------
@@ -156,7 +171,7 @@ void Bracket::endDragGrip(EditData&)
     if (staffIdx1 + 1 >= n) {
         staffIdx2 = staffIdx1;
     } else {
-        double ay  = parentItem()->pagePos().y();
+        double ay  = layoutParent()->pagePos().y();
         System* s = system();
         double y   = s->staff(staffIdx1)->y() + ay;
         double h1  = staff()->staffHeight();
@@ -190,7 +205,7 @@ bool Bracket::acceptDrop(EditData& data) const
 //   drop
 //---------------------------------------------------------
 
-EngravingItem* Bracket::drop(EditData& data)
+EngravingItem* Bracket::drop(Transaction&, EditData& data)
 {
     EngravingItem* e = data.dropElement;
     Bracket* b = 0;
@@ -340,5 +355,19 @@ Fraction Bracket::tick() const
 void Bracket::setSelected(bool f)
 {
     m_bi->setSelected(f);
+    if (m_text) {
+        m_text->setSelected(f);
+    }
+
     EngravingItem::setSelected(f);
+}
+
+bool Bracket::intersects(const Bracket* other) const
+{
+    return m_firstStaff <= other->m_lastStaff && m_lastStaff >= other->m_firstStaff;
+}
+
+bool Bracket::contains(staff_idx_t staffIdx) const
+{
+    return staffIdx >= m_firstStaff && staffIdx <= m_lastStaff;
 }

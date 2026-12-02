@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<museScore version="4.70">
+<museScore version="5.00">
   <Score>
     <eid>B_B</eid>
     <Division>480</Division>
@@ -18,16 +18,18 @@
     <metaTag name="workNumber"></metaTag>
     <metaTag name="workTitle"></metaTag>
     <Part id="1">
+      <eid>C_C</eid>
       <Staff>
-        <eid>C_C</eid>
+        <eid>D_D</eid>
         <StaffType group="pitched">
           <name>stdNormal</name>
           </StaffType>
         </Staff>
-      <trackName>Electric Guitar</trackName>
       <Instrument id="electric-guitar">
-        <longName>Electric Guitar</longName>
-        <shortName>el.guit.</shortName>
+        <InstrumentLabel>
+          <longName>Electric Guitar</longName>
+          <shortName>el.guit.</shortName>
+          </InstrumentLabel>
         <trackName></trackName>
         <transposeDiatonic>-7</transposeDiatonic>
         <transposeChromatic>-12</transposeChromatic>
@@ -50,33 +52,33 @@
       </Part>
     <Staff id="1">
       <Measure>
-        <eid>D_D</eid>
+        <eid>E_E</eid>
         <voice>
           <KeySig>
-            <eid>E_E</eid>
+            <eid>F_F</eid>
             <concertKey>0</concertKey>
             <mode>major</mode>
             </KeySig>
           <TimeSig>
-            <eid>F_F</eid>
+            <eid>G_G</eid>
             <sigN>4</sigN>
             <sigD>4</sigD>
             </TimeSig>
           <Dynamic>
             <subtype>mf</subtype>
             <velocity>80</velocity>
-            <eid>G_G</eid>
+            <eid>H_H</eid>
             </Dynamic>
           <Tempo>
             <tempo>2</tempo>
-            <eid>H_H</eid>
+            <eid>I_I</eid>
             <text><sym>metNoteQuarterUp</sym> = 120</text>
             </Tempo>
           <Chord>
-            <eid>I_I</eid>
+            <eid>J_J</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>J_J</eid>
+              <eid>K_K</eid>
               <pitch>48</pitch>
               <tpc>14</tpc>
               <fret>3</fret>
@@ -84,10 +86,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>K_K</eid>
+            <eid>L_L</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>L_L</eid>
+              <eid>M_M</eid>
               <pitch>50</pitch>
               <tpc>16</tpc>
               <fret>5</fret>
@@ -95,10 +97,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>M_M</eid>
+            <eid>N_N</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>N_N</eid>
+              <eid>O_O</eid>
               <pitch>52</pitch>
               <tpc>18</tpc>
               <fret>7</fret>
@@ -106,10 +108,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>O_O</eid>
+            <eid>P_P</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>P_P</eid>
+              <eid>Q_Q</eid>
               <pitch>53</pitch>
               <tpc>13</tpc>
               <fret>8</fret>
@@ -117,23 +119,23 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>Q_Q</eid>
+            <eid>R_R</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>R_R</eid>
+        <eid>S_S</eid>
         <voice>
           <KeySig>
-            <eid>S_S</eid>
+            <eid>T_T</eid>
             <concertKey>1</concertKey>
             <mode>major</mode>
             </KeySig>
           <Chord>
-            <eid>T_T</eid>
+            <eid>U_U</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>U_U</eid>
+              <eid>V_V</eid>
               <pitch>55</pitch>
               <tpc>15</tpc>
               <fret>10</fret>
@@ -141,10 +143,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>V_V</eid>
+            <eid>W_W</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>W_W</eid>
+              <eid>X_X</eid>
               <pitch>57</pitch>
               <tpc>17</tpc>
               <fret>12</fret>
@@ -152,10 +154,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>X_X</eid>
+            <eid>Y_Y</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>Y_Y</eid>
+              <eid>Z_Z</eid>
               <pitch>59</pitch>
               <tpc>19</tpc>
               <fret>14</fret>
@@ -163,10 +165,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>Z_Z</eid>
+            <eid>a_a</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>a_a</eid>
+              <eid>b_b</eid>
               <pitch>60</pitch>
               <tpc>14</tpc>
               <fret>15</fret>
@@ -174,26 +176,26 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>b_b</eid>
+            <eid>c_c</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>c_c</eid>
+        <eid>d_d</eid>
         <voice>
           <KeySig>
-            <eid>d_d</eid>
+            <eid>e_e</eid>
             <concertKey>2</concertKey>
             <mode>major</mode>
             </KeySig>
           <Chord>
-            <eid>e_e</eid>
+            <eid>f_f</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>f_f</eid>
+              <eid>g_g</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>g_g</eid>
+                <eid>h_h</eid>
                 </Accidental>
               <pitch>60</pitch>
               <tpc>14</tpc>
@@ -202,10 +204,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>h_h</eid>
+            <eid>i_i</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>i_i</eid>
+              <eid>j_j</eid>
               <pitch>59</pitch>
               <tpc>19</tpc>
               <fret>14</fret>
@@ -213,10 +215,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>j_j</eid>
+            <eid>k_k</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>k_k</eid>
+              <eid>l_l</eid>
               <pitch>57</pitch>
               <tpc>17</tpc>
               <fret>12</fret>
@@ -224,10 +226,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>l_l</eid>
+            <eid>m_m</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>m_m</eid>
+              <eid>n_n</eid>
               <pitch>55</pitch>
               <tpc>15</tpc>
               <fret>10</fret>
@@ -235,52 +237,45 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>n_n</eid>
+            <eid>o_o</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>o_o</eid>
+        <eid>p_p</eid>
         <voice>
           <KeySig>
-            <eid>p_p</eid>
+            <eid>q_q</eid>
             <concertKey>3</concertKey>
             <mode>major</mode>
             </KeySig>
           <Chord>
-            <eid>q_q</eid>
+            <eid>r_r</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>r_r</eid>
+              <eid>s_s</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>s_s</eid>
+                <subtype>accidentalSharp</subtype>
+                <eid>t_t</eid>
                 </Accidental>
               <pitch>53</pitch>
-              <tpc>13</tpc>
+              <tpc>25</tpc>
               <fret>8</fret>
               <string>4</string>
               </Note>
             </Chord>
           <Chord>
-            <eid>t_t</eid>
+            <eid>u_u</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>u_u</eid>
+              <eid>v_v</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>w_w</eid>
+                </Accidental>
               <pitch>52</pitch>
               <tpc>18</tpc>
               <fret>7</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>v_v</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>w_w</eid>
-              <pitch>50</pitch>
-              <tpc>16</tpc>
-              <fret>5</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -289,9 +284,20 @@
             <durationType>quarter</durationType>
             <Note>
               <eid>y_y</eid>
+              <pitch>50</pitch>
+              <tpc>16</tpc>
+              <fret>5</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>z_z</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>0_0</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>z_z</eid>
+                <eid>1_1</eid>
                 </Accidental>
               <pitch>48</pitch>
               <tpc>14</tpc>
@@ -300,41 +306,41 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>0_0</eid>
+            <eid>2_2</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>1_1</eid>
+        <eid>3_3</eid>
         <voice>
           <KeySig>
-            <eid>2_2</eid>
+            <eid>4_4</eid>
             <concertKey>4</concertKey>
             <mode>major</mode>
             </KeySig>
           <Chord>
-            <eid>3_3</eid>
+            <eid>5_5</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>4_4</eid>
+              <eid>6_6</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>5_5</eid>
+                <subtype>accidentalSharp</subtype>
+                <eid>7_7</eid>
                 </Accidental>
               <pitch>48</pitch>
-              <tpc>14</tpc>
+              <tpc>26</tpc>
               <fret>3</fret>
               <string>4</string>
               </Note>
             </Chord>
           <Chord>
-            <eid>6_6</eid>
+            <eid>8_8</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>7_7</eid>
+              <eid>9_9</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>8_8</eid>
+                <eid>+_+</eid>
                 </Accidental>
               <pitch>50</pitch>
               <tpc>16</tpc>
@@ -343,10 +349,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>9_9</eid>
+            <eid>/_/</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>+_+</eid>
+              <eid>AB_AB</eid>
               <pitch>52</pitch>
               <tpc>18</tpc>
               <fret>7</fret>
@@ -354,56 +360,56 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>/_/</eid>
+            <eid>BB_BB</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>AB_AB</eid>
+              <eid>CB_CB</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>BB_BB</eid>
+                <subtype>accidentalSharp</subtype>
+                <eid>DB_DB</eid>
                 </Accidental>
               <pitch>53</pitch>
-              <tpc>13</tpc>
+              <tpc>25</tpc>
               <fret>8</fret>
               <string>4</string>
               </Note>
             </Chord>
           <BarLine>
-            <eid>CB_CB</eid>
+            <eid>EB_EB</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>DB_DB</eid>
+        <eid>FB_FB</eid>
         <voice>
           <KeySig>
-            <eid>EB_EB</eid>
+            <eid>GB_GB</eid>
             <concertKey>5</concertKey>
             <mode>major</mode>
             </KeySig>
           <Chord>
-            <eid>FB_FB</eid>
+            <eid>HB_HB</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>GB_GB</eid>
+              <eid>IB_IB</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>HB_HB</eid>
+                <subtype>accidentalDoubleSharp</subtype>
+                <eid>JB_JB</eid>
                 </Accidental>
               <pitch>55</pitch>
-              <tpc>15</tpc>
+              <tpc>27</tpc>
               <fret>10</fret>
               <string>4</string>
               </Note>
             </Chord>
           <Chord>
-            <eid>IB_IB</eid>
+            <eid>KB_KB</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>JB_JB</eid>
+              <eid>LB_LB</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>KB_KB</eid>
+                <eid>MB_MB</eid>
                 </Accidental>
               <pitch>57</pitch>
               <tpc>17</tpc>
@@ -412,10 +418,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>LB_LB</eid>
+            <eid>NB_NB</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>MB_MB</eid>
+              <eid>OB_OB</eid>
               <pitch>59</pitch>
               <tpc>19</tpc>
               <fret>14</fret>
@@ -423,56 +429,45 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>NB_NB</eid>
+            <eid>PB_PB</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>OB_OB</eid>
+              <eid>QB_QB</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>PB_PB</eid>
+                <subtype>accidentalSharp</subtype>
+                <eid>RB_RB</eid>
                 </Accidental>
               <pitch>60</pitch>
-              <tpc>14</tpc>
+              <tpc>26</tpc>
               <fret>15</fret>
               <string>4</string>
               </Note>
             </Chord>
           <BarLine>
-            <eid>QB_QB</eid>
+            <eid>SB_SB</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>RB_RB</eid>
+        <eid>TB_TB</eid>
         <voice>
           <KeySig>
-            <eid>SB_SB</eid>
+            <eid>UB_UB</eid>
             <concertKey>6</concertKey>
             <mode>major</mode>
             </KeySig>
           <Chord>
-            <eid>TB_TB</eid>
+            <eid>VB_VB</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>UB_UB</eid>
+              <eid>WB_WB</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>VB_VB</eid>
+                <subtype>accidentalSharp</subtype>
+                <eid>XB_XB</eid>
                 </Accidental>
               <pitch>60</pitch>
-              <tpc>14</tpc>
+              <tpc>26</tpc>
               <fret>15</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>WB_WB</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>XB_XB</eid>
-              <pitch>59</pitch>
-              <tpc>19</tpc>
-              <fret>14</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -485,9 +480,9 @@
                 <subtype>accidentalNatural</subtype>
                 <eid>aB_aB</eid>
                 </Accidental>
-              <pitch>57</pitch>
-              <tpc>17</tpc>
-              <fret>12</fret>
+              <pitch>59</pitch>
+              <tpc>19</tpc>
+              <fret>14</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -500,48 +495,48 @@
                 <subtype>accidentalNatural</subtype>
                 <eid>dB_dB</eid>
                 </Accidental>
+              <pitch>57</pitch>
+              <tpc>17</tpc>
+              <fret>12</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>eB_eB</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>fB_fB</eid>
+              <Accidental>
+                <subtype>accidentalDoubleSharp</subtype>
+                <eid>gB_gB</eid>
+                </Accidental>
               <pitch>55</pitch>
-              <tpc>15</tpc>
+              <tpc>27</tpc>
               <fret>10</fret>
               <string>4</string>
               </Note>
             </Chord>
           <BarLine>
-            <eid>eB_eB</eid>
+            <eid>hB_hB</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>fB_fB</eid>
+        <eid>iB_iB</eid>
         <voice>
           <KeySig>
-            <eid>gB_gB</eid>
+            <eid>jB_jB</eid>
             <concertKey>7</concertKey>
             <mode>major</mode>
             </KeySig>
           <Chord>
-            <eid>hB_hB</eid>
+            <eid>kB_kB</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>iB_iB</eid>
+              <eid>lB_lB</eid>
               <pitch>53</pitch>
               <tpc>25</tpc>
               <fret>8</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>jB_jB</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>kB_kB</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>lB_lB</eid>
-                </Accidental>
-              <pitch>52</pitch>
-              <tpc>18</tpc>
-              <fret>7</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -554,9 +549,9 @@
                 <subtype>accidentalNatural</subtype>
                 <eid>oB_oB</eid>
                 </Accidental>
-              <pitch>50</pitch>
-              <tpc>16</tpc>
-              <fret>5</fret>
+              <pitch>52</pitch>
+              <tpc>18</tpc>
+              <fret>7</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -565,6 +560,21 @@
             <durationType>quarter</durationType>
             <Note>
               <eid>qB_qB</eid>
+              <Accidental>
+                <subtype>accidentalDoubleSharp</subtype>
+                <eid>rB_rB</eid>
+                </Accidental>
+              <pitch>50</pitch>
+              <tpc>28</tpc>
+              <fret>5</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>sB_sB</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>tB_tB</eid>
               <pitch>48</pitch>
               <tpc>26</tpc>
               <fret>3</fret>
@@ -572,23 +582,23 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>rB_rB</eid>
+            <eid>uB_uB</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>sB_sB</eid>
+        <eid>vB_vB</eid>
         <voice>
           <KeySig>
-            <eid>tB_tB</eid>
+            <eid>wB_wB</eid>
             <concertKey>-1</concertKey>
             <mode>major</mode>
             </KeySig>
           <Chord>
-            <eid>uB_uB</eid>
+            <eid>xB_xB</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>vB_vB</eid>
+              <eid>yB_yB</eid>
               <pitch>48</pitch>
               <tpc>14</tpc>
               <fret>3</fret>
@@ -596,10 +606,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>wB_wB</eid>
+            <eid>zB_zB</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>xB_xB</eid>
+              <eid>0B_0B</eid>
               <pitch>50</pitch>
               <tpc>16</tpc>
               <fret>5</fret>
@@ -607,10 +617,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>yB_yB</eid>
+            <eid>1B_1B</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>zB_zB</eid>
+              <eid>2B_2B</eid>
               <pitch>52</pitch>
               <tpc>18</tpc>
               <fret>7</fret>
@@ -618,10 +628,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>0B_0B</eid>
+            <eid>3B_3B</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>1B_1B</eid>
+              <eid>4B_4B</eid>
               <pitch>53</pitch>
               <tpc>13</tpc>
               <fret>8</fret>
@@ -629,23 +639,23 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>2B_2B</eid>
+            <eid>5B_5B</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>3B_3B</eid>
+        <eid>6B_6B</eid>
         <voice>
           <KeySig>
-            <eid>4B_4B</eid>
+            <eid>7B_7B</eid>
             <concertKey>-2</concertKey>
             <mode>major</mode>
             </KeySig>
           <Chord>
-            <eid>5B_5B</eid>
+            <eid>8B_8B</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>6B_6B</eid>
+              <eid>9B_9B</eid>
               <pitch>55</pitch>
               <tpc>15</tpc>
               <fret>10</fret>
@@ -653,28 +663,13 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>7B_7B</eid>
+            <eid>+B_+B</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>8B_8B</eid>
+              <eid>/B_/B</eid>
               <pitch>57</pitch>
               <tpc>17</tpc>
               <fret>12</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>9B_9B</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>+B_+B</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>/B_/B</eid>
-                </Accidental>
-              <pitch>59</pitch>
-              <tpc>19</tpc>
-              <fret>14</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -683,6 +678,21 @@
             <durationType>quarter</durationType>
             <Note>
               <eid>BC_BC</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>CC_CC</eid>
+                </Accidental>
+              <pitch>59</pitch>
+              <tpc>19</tpc>
+              <fret>14</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>DC_DC</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>EC_EC</eid>
               <pitch>60</pitch>
               <tpc>14</tpc>
               <fret>15</fret>
@@ -690,41 +700,26 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>CC_CC</eid>
+            <eid>FC_FC</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>DC_DC</eid>
+        <eid>GC_GC</eid>
         <voice>
           <KeySig>
-            <eid>EC_EC</eid>
+            <eid>HC_HC</eid>
             <concertKey>-3</concertKey>
             <mode>major</mode>
             </KeySig>
           <Chord>
-            <eid>FC_FC</eid>
+            <eid>IC_IC</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>GC_GC</eid>
+              <eid>JC_JC</eid>
               <pitch>60</pitch>
               <tpc>14</tpc>
               <fret>15</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>HC_HC</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>IC_IC</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>JC_JC</eid>
-                </Accidental>
-              <pitch>59</pitch>
-              <tpc>19</tpc>
-              <fret>14</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -737,9 +732,9 @@
                 <subtype>accidentalNatural</subtype>
                 <eid>MC_MC</eid>
                 </Accidental>
-              <pitch>57</pitch>
-              <tpc>17</tpc>
-              <fret>12</fret>
+              <pitch>59</pitch>
+              <tpc>19</tpc>
+              <fret>14</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -748,6 +743,21 @@
             <durationType>quarter</durationType>
             <Note>
               <eid>OC_OC</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>PC_PC</eid>
+                </Accidental>
+              <pitch>57</pitch>
+              <tpc>17</tpc>
+              <fret>12</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>QC_QC</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>RC_RC</eid>
               <pitch>55</pitch>
               <tpc>15</tpc>
               <fret>10</fret>
@@ -755,41 +765,26 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>PC_PC</eid>
+            <eid>SC_SC</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>QC_QC</eid>
+        <eid>TC_TC</eid>
         <voice>
           <KeySig>
-            <eid>RC_RC</eid>
+            <eid>UC_UC</eid>
             <concertKey>-4</concertKey>
             <mode>major</mode>
             </KeySig>
           <Chord>
-            <eid>SC_SC</eid>
+            <eid>VC_VC</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>TC_TC</eid>
+              <eid>WC_WC</eid>
               <pitch>53</pitch>
               <tpc>13</tpc>
               <fret>8</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>UC_UC</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>VC_VC</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>WC_WC</eid>
-                </Accidental>
-              <pitch>52</pitch>
-              <tpc>18</tpc>
-              <fret>7</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -802,9 +797,9 @@
                 <subtype>accidentalNatural</subtype>
                 <eid>ZC_ZC</eid>
                 </Accidental>
-              <pitch>50</pitch>
-              <tpc>16</tpc>
-              <fret>5</fret>
+              <pitch>52</pitch>
+              <tpc>18</tpc>
+              <fret>7</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -813,6 +808,21 @@
             <durationType>quarter</durationType>
             <Note>
               <eid>bC_bC</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>cC_cC</eid>
+                </Accidental>
+              <pitch>50</pitch>
+              <tpc>16</tpc>
+              <fret>5</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>dC_dC</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>eC_eC</eid>
               <pitch>48</pitch>
               <tpc>14</tpc>
               <fret>3</fret>
@@ -820,41 +830,26 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>cC_cC</eid>
+            <eid>fC_fC</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>dC_dC</eid>
+        <eid>gC_gC</eid>
         <voice>
           <KeySig>
-            <eid>eC_eC</eid>
+            <eid>hC_hC</eid>
             <concertKey>-5</concertKey>
             <mode>major</mode>
             </KeySig>
           <Chord>
-            <eid>fC_fC</eid>
+            <eid>iC_iC</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>gC_gC</eid>
+              <eid>jC_jC</eid>
               <pitch>48</pitch>
               <tpc>14</tpc>
               <fret>3</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>hC_hC</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>iC_iC</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>jC_jC</eid>
-                </Accidental>
-              <pitch>50</pitch>
-              <tpc>16</tpc>
-              <fret>5</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -867,9 +862,9 @@
                 <subtype>accidentalNatural</subtype>
                 <eid>mC_mC</eid>
                 </Accidental>
-              <pitch>52</pitch>
-              <tpc>18</tpc>
-              <fret>7</fret>
+              <pitch>50</pitch>
+              <tpc>16</tpc>
+              <fret>5</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -878,197 +873,194 @@
             <durationType>quarter</durationType>
             <Note>
               <eid>oC_oC</eid>
-              <pitch>53</pitch>
-              <tpc>13</tpc>
-              <fret>8</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <BarLine>
-            <eid>pC_pC</eid>
-            </BarLine>
-          </voice>
-        </Measure>
-      <Measure>
-        <eid>qC_qC</eid>
-        <voice>
-          <KeySig>
-            <eid>rC_rC</eid>
-            <concertKey>-6</concertKey>
-            <mode>major</mode>
-            </KeySig>
-          <Chord>
-            <eid>sC_sC</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>tC_tC</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>uC_uC</eid>
-                </Accidental>
-              <pitch>55</pitch>
-              <tpc>15</tpc>
-              <fret>10</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>vC_vC</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>wC_wC</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>xC_xC</eid>
-                </Accidental>
-              <pitch>57</pitch>
-              <tpc>17</tpc>
-              <fret>12</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>yC_yC</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>zC_zC</eid>
-              <pitch>59</pitch>
-              <tpc>7</tpc>
-              <fret>14</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>0C_0C</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>1C_1C</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>2C_2C</eid>
-                </Accidental>
-              <pitch>60</pitch>
-              <tpc>14</tpc>
-              <fret>15</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <BarLine>
-            <eid>3C_3C</eid>
-            </BarLine>
-          </voice>
-        </Measure>
-      <Measure>
-        <eid>4C_4C</eid>
-        <voice>
-          <KeySig>
-            <eid>5C_5C</eid>
-            <concertKey>-7</concertKey>
-            <mode>major</mode>
-            </KeySig>
-          <Chord>
-            <eid>6C_6C</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>7C_7C</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>8C_8C</eid>
-                </Accidental>
-              <pitch>60</pitch>
-              <tpc>14</tpc>
-              <fret>15</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>9C_9C</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>+C_+C</eid>
               <Accidental>
                 <subtype>accidentalFlat</subtype>
-                <eid>/C_/C</eid>
+                <eid>pC_pC</eid>
                 </Accidental>
-              <pitch>59</pitch>
-              <tpc>7</tpc>
-              <fret>14</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>AD_AD</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>BD_BD</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>CD_CD</eid>
-                </Accidental>
-              <pitch>57</pitch>
-              <tpc>17</tpc>
-              <fret>12</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>DD_DD</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>ED_ED</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>FD_FD</eid>
-                </Accidental>
-              <pitch>55</pitch>
-              <tpc>15</tpc>
-              <fret>10</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <BarLine>
-            <eid>GD_GD</eid>
-            </BarLine>
-          </voice>
-        </Measure>
-      <Measure>
-        <eid>HD_HD</eid>
-        <voice>
-          <KeySig>
-            <eid>ID_ID</eid>
-            <concertKey>0</concertKey>
-            <mode>minor</mode>
-            </KeySig>
-          <Chord>
-            <eid>JD_JD</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>KD_KD</eid>
-              <pitch>53</pitch>
-              <tpc>13</tpc>
-              <fret>8</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>LD_LD</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>MD_MD</eid>
               <pitch>52</pitch>
-              <tpc>18</tpc>
+              <tpc>6</tpc>
               <fret>7</fret>
               <string>4</string>
               </Note>
             </Chord>
           <Chord>
+            <eid>qC_qC</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>rC_rC</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>sC_sC</eid>
+                </Accidental>
+              <pitch>53</pitch>
+              <tpc>13</tpc>
+              <fret>8</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <BarLine>
+            <eid>tC_tC</eid>
+            </BarLine>
+          </voice>
+        </Measure>
+      <Measure>
+        <eid>uC_uC</eid>
+        <voice>
+          <KeySig>
+            <eid>vC_vC</eid>
+            <concertKey>-6</concertKey>
+            <mode>major</mode>
+            </KeySig>
+          <Chord>
+            <eid>wC_wC</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>xC_xC</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>yC_yC</eid>
+                </Accidental>
+              <pitch>55</pitch>
+              <tpc>15</tpc>
+              <fret>10</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>zC_zC</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>0C_0C</eid>
+              <Accidental>
+                <subtype>accidentalDoubleFlat</subtype>
+                <eid>1C_1C</eid>
+                </Accidental>
+              <pitch>57</pitch>
+              <tpc>5</tpc>
+              <fret>12</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>2C_2C</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>3C_3C</eid>
+              <pitch>59</pitch>
+              <tpc>7</tpc>
+              <fret>14</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>4C_4C</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>5C_5C</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>6C_6C</eid>
+                </Accidental>
+              <pitch>60</pitch>
+              <tpc>14</tpc>
+              <fret>15</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <BarLine>
+            <eid>7C_7C</eid>
+            </BarLine>
+          </voice>
+        </Measure>
+      <Measure>
+        <eid>8C_8C</eid>
+        <voice>
+          <KeySig>
+            <eid>9C_9C</eid>
+            <concertKey>-7</concertKey>
+            <mode>major</mode>
+            </KeySig>
+          <Chord>
+            <eid>+C_+C</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>/C_/C</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>AD_AD</eid>
+                </Accidental>
+              <pitch>60</pitch>
+              <tpc>14</tpc>
+              <fret>15</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>BD_BD</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>CD_CD</eid>
+              <Accidental>
+                <subtype>accidentalFlat</subtype>
+                <eid>DD_DD</eid>
+                </Accidental>
+              <pitch>59</pitch>
+              <tpc>7</tpc>
+              <fret>14</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>ED_ED</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>FD_FD</eid>
+              <Accidental>
+                <subtype>accidentalDoubleFlat</subtype>
+                <eid>GD_GD</eid>
+                </Accidental>
+              <pitch>57</pitch>
+              <tpc>5</tpc>
+              <fret>12</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>HD_HD</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>ID_ID</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>JD_JD</eid>
+                </Accidental>
+              <pitch>55</pitch>
+              <tpc>15</tpc>
+              <fret>10</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <BarLine>
+            <eid>KD_KD</eid>
+            </BarLine>
+          </voice>
+        </Measure>
+      <Measure>
+        <eid>LD_LD</eid>
+        <voice>
+          <KeySig>
+            <eid>MD_MD</eid>
+            <concertKey>0</concertKey>
+            <mode>minor</mode>
+            </KeySig>
+          <Chord>
             <eid>ND_ND</eid>
             <durationType>quarter</durationType>
             <Note>
               <eid>OD_OD</eid>
-              <pitch>50</pitch>
-              <tpc>16</tpc>
-              <fret>5</fret>
+              <pitch>53</pitch>
+              <tpc>13</tpc>
+              <fret>8</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -1077,41 +1069,17 @@
             <durationType>quarter</durationType>
             <Note>
               <eid>QD_QD</eid>
-              <pitch>48</pitch>
-              <tpc>14</tpc>
-              <fret>3</fret>
+              <pitch>52</pitch>
+              <tpc>18</tpc>
+              <fret>7</fret>
               <string>4</string>
               </Note>
             </Chord>
-          <BarLine>
+          <Chord>
             <eid>RD_RD</eid>
-            </BarLine>
-          </voice>
-        </Measure>
-      <Measure>
-        <eid>SD_SD</eid>
-        <voice>
-          <KeySig>
-            <eid>TD_TD</eid>
-            <concertKey>1</concertKey>
-            <mode>minor</mode>
-            </KeySig>
-          <Chord>
-            <eid>UD_UD</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>VD_VD</eid>
-              <pitch>48</pitch>
-              <tpc>14</tpc>
-              <fret>3</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>WD_WD</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>XD_XD</eid>
+              <eid>SD_SD</eid>
               <pitch>50</pitch>
               <tpc>16</tpc>
               <fret>5</fret>
@@ -1119,13 +1087,37 @@
               </Note>
             </Chord>
           <Chord>
+            <eid>TD_TD</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>UD_UD</eid>
+              <pitch>48</pitch>
+              <tpc>14</tpc>
+              <fret>3</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <BarLine>
+            <eid>VD_VD</eid>
+            </BarLine>
+          </voice>
+        </Measure>
+      <Measure>
+        <eid>WD_WD</eid>
+        <voice>
+          <KeySig>
+            <eid>XD_XD</eid>
+            <concertKey>1</concertKey>
+            <mode>minor</mode>
+            </KeySig>
+          <Chord>
             <eid>YD_YD</eid>
             <durationType>quarter</durationType>
             <Note>
               <eid>ZD_ZD</eid>
-              <pitch>52</pitch>
-              <tpc>18</tpc>
-              <fret>7</fret>
+              <pitch>48</pitch>
+              <tpc>14</tpc>
+              <fret>3</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -1134,9 +1126,31 @@
             <durationType>quarter</durationType>
             <Note>
               <eid>bD_bD</eid>
+              <pitch>50</pitch>
+              <tpc>16</tpc>
+              <fret>5</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>cD_cD</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>dD_dD</eid>
+              <pitch>52</pitch>
+              <tpc>18</tpc>
+              <fret>7</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>eD_eD</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>fD_fD</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>cD_cD</eid>
+                <eid>gD_gD</eid>
                 </Accidental>
               <pitch>53</pitch>
               <tpc>13</tpc>
@@ -1145,48 +1159,26 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>dD_dD</eid>
+            <eid>hD_hD</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>eD_eD</eid>
+        <eid>iD_iD</eid>
         <voice>
           <KeySig>
-            <eid>fD_fD</eid>
+            <eid>jD_jD</eid>
             <concertKey>2</concertKey>
             <mode>minor</mode>
             </KeySig>
-          <Chord>
-            <eid>gD_gD</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>hD_hD</eid>
-              <pitch>55</pitch>
-              <tpc>15</tpc>
-              <fret>10</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>iD_iD</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>jD_jD</eid>
-              <pitch>57</pitch>
-              <tpc>17</tpc>
-              <fret>12</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
           <Chord>
             <eid>kD_kD</eid>
             <durationType>quarter</durationType>
             <Note>
               <eid>lD_lD</eid>
-              <pitch>59</pitch>
-              <tpc>19</tpc>
-              <fret>14</fret>
+              <pitch>55</pitch>
+              <tpc>15</tpc>
+              <fret>10</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -1195,9 +1187,31 @@
             <durationType>quarter</durationType>
             <Note>
               <eid>nD_nD</eid>
+              <pitch>57</pitch>
+              <tpc>17</tpc>
+              <fret>12</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>oD_oD</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>pD_pD</eid>
+              <pitch>59</pitch>
+              <tpc>19</tpc>
+              <fret>14</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>qD_qD</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>rD_rD</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>oD_oD</eid>
+                <eid>sD_sD</eid>
                 </Accidental>
               <pitch>60</pitch>
               <tpc>14</tpc>
@@ -1206,52 +1220,30 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>pD_pD</eid>
+            <eid>tD_tD</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>qD_qD</eid>
+        <eid>uD_uD</eid>
         <voice>
           <KeySig>
-            <eid>rD_rD</eid>
+            <eid>vD_vD</eid>
             <concertKey>3</concertKey>
             <mode>minor</mode>
             </KeySig>
           <Chord>
-            <eid>sD_sD</eid>
+            <eid>wD_wD</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>tD_tD</eid>
+              <eid>xD_xD</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>uD_uD</eid>
+                <eid>yD_yD</eid>
                 </Accidental>
               <pitch>60</pitch>
               <tpc>14</tpc>
               <fret>15</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>vD_vD</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>wD_wD</eid>
-              <pitch>59</pitch>
-              <tpc>19</tpc>
-              <fret>14</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>xD_xD</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>yD_yD</eid>
-              <pitch>57</pitch>
-              <tpc>17</tpc>
-              <fret>12</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -1260,9 +1252,31 @@
             <durationType>quarter</durationType>
             <Note>
               <eid>0D_0D</eid>
+              <pitch>59</pitch>
+              <tpc>19</tpc>
+              <fret>14</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>1D_1D</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>2D_2D</eid>
+              <pitch>57</pitch>
+              <tpc>17</tpc>
+              <fret>12</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>3D_3D</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>4D_4D</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>1D_1D</eid>
+                <eid>5D_5D</eid>
                 </Accidental>
               <pitch>55</pitch>
               <tpc>15</tpc>
@@ -1271,38 +1285,42 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>2D_2D</eid>
+            <eid>6D_6D</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>3D_3D</eid>
+        <eid>7D_7D</eid>
         <voice>
           <KeySig>
-            <eid>4D_4D</eid>
+            <eid>8D_8D</eid>
             <concertKey>4</concertKey>
             <mode>minor</mode>
             </KeySig>
           <Chord>
-            <eid>5D_5D</eid>
+            <eid>9D_9D</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>6D_6D</eid>
+              <eid>+D_+D</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>7D_7D</eid>
+                <subtype>accidentalSharp</subtype>
+                <eid>/D_/D</eid>
                 </Accidental>
               <pitch>53</pitch>
-              <tpc>13</tpc>
+              <tpc>25</tpc>
               <fret>8</fret>
               <string>4</string>
               </Note>
             </Chord>
           <Chord>
-            <eid>8D_8D</eid>
+            <eid>AE_AE</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>9D_9D</eid>
+              <eid>BE_BE</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>CE_CE</eid>
+                </Accidental>
               <pitch>52</pitch>
               <tpc>18</tpc>
               <fret>7</fret>
@@ -1310,13 +1328,13 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>+D_+D</eid>
+            <eid>DE_DE</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>/D_/D</eid>
+              <eid>EE_EE</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>AE_AE</eid>
+                <eid>FE_FE</eid>
                 </Accidental>
               <pitch>50</pitch>
               <tpc>16</tpc>
@@ -1325,71 +1343,45 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>BE_BE</eid>
+            <eid>GE_GE</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>CE_CE</eid>
+              <eid>HE_HE</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>DE_DE</eid>
+                <subtype>accidentalSharp</subtype>
+                <eid>IE_IE</eid>
                 </Accidental>
               <pitch>48</pitch>
-              <tpc>14</tpc>
+              <tpc>26</tpc>
               <fret>3</fret>
               <string>4</string>
               </Note>
             </Chord>
           <BarLine>
-            <eid>EE_EE</eid>
+            <eid>JE_JE</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>FE_FE</eid>
+        <eid>KE_KE</eid>
         <voice>
           <KeySig>
-            <eid>GE_GE</eid>
+            <eid>LE_LE</eid>
             <concertKey>5</concertKey>
             <mode>minor</mode>
             </KeySig>
           <Chord>
-            <eid>HE_HE</eid>
+            <eid>ME_ME</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>IE_IE</eid>
+              <eid>NE_NE</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>JE_JE</eid>
+                <subtype>accidentalSharp</subtype>
+                <eid>OE_OE</eid>
                 </Accidental>
               <pitch>48</pitch>
-              <tpc>14</tpc>
+              <tpc>26</tpc>
               <fret>3</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>KE_KE</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>LE_LE</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>ME_ME</eid>
-                </Accidental>
-              <pitch>50</pitch>
-              <tpc>16</tpc>
-              <fret>5</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>NE_NE</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>OE_OE</eid>
-              <pitch>52</pitch>
-              <tpc>18</tpc>
-              <fret>7</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -1402,63 +1394,63 @@
                 <subtype>accidentalNatural</subtype>
                 <eid>RE_RE</eid>
                 </Accidental>
+              <pitch>50</pitch>
+              <tpc>16</tpc>
+              <fret>5</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>SE_SE</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>TE_TE</eid>
+              <pitch>52</pitch>
+              <tpc>18</tpc>
+              <fret>7</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>UE_UE</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>VE_VE</eid>
+              <Accidental>
+                <subtype>accidentalSharp</subtype>
+                <eid>WE_WE</eid>
+                </Accidental>
               <pitch>53</pitch>
-              <tpc>13</tpc>
+              <tpc>25</tpc>
               <fret>8</fret>
               <string>4</string>
               </Note>
             </Chord>
           <BarLine>
-            <eid>SE_SE</eid>
+            <eid>XE_XE</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>TE_TE</eid>
+        <eid>YE_YE</eid>
         <voice>
           <KeySig>
-            <eid>UE_UE</eid>
+            <eid>ZE_ZE</eid>
             <concertKey>6</concertKey>
             <mode>minor</mode>
             </KeySig>
           <Chord>
-            <eid>VE_VE</eid>
+            <eid>aE_aE</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>WE_WE</eid>
+              <eid>bE_bE</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>XE_XE</eid>
+                <subtype>accidentalDoubleSharp</subtype>
+                <eid>cE_cE</eid>
                 </Accidental>
               <pitch>55</pitch>
-              <tpc>15</tpc>
+              <tpc>27</tpc>
               <fret>10</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>YE_YE</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>ZE_ZE</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>aE_aE</eid>
-                </Accidental>
-              <pitch>57</pitch>
-              <tpc>17</tpc>
-              <fret>12</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>bE_bE</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>cE_cE</eid>
-              <pitch>59</pitch>
-              <tpc>19</tpc>
-              <fret>14</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -1471,30 +1463,56 @@
                 <subtype>accidentalNatural</subtype>
                 <eid>fE_fE</eid>
                 </Accidental>
+              <pitch>57</pitch>
+              <tpc>17</tpc>
+              <fret>12</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>gE_gE</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>hE_hE</eid>
+              <pitch>59</pitch>
+              <tpc>19</tpc>
+              <fret>14</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>iE_iE</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>jE_jE</eid>
+              <Accidental>
+                <subtype>accidentalSharp</subtype>
+                <eid>kE_kE</eid>
+                </Accidental>
               <pitch>60</pitch>
-              <tpc>14</tpc>
+              <tpc>26</tpc>
               <fret>15</fret>
               <string>4</string>
               </Note>
             </Chord>
           <BarLine>
-            <eid>gE_gE</eid>
+            <eid>lE_lE</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>hE_hE</eid>
+        <eid>mE_mE</eid>
         <voice>
           <KeySig>
-            <eid>iE_iE</eid>
+            <eid>nE_nE</eid>
             <concertKey>7</concertKey>
             <mode>minor</mode>
             </KeySig>
           <Chord>
-            <eid>jE_jE</eid>
+            <eid>oE_oE</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>kE_kE</eid>
+              <eid>pE_pE</eid>
               <pitch>60</pitch>
               <tpc>26</tpc>
               <fret>15</fret>
@@ -1502,13 +1520,13 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>lE_lE</eid>
+            <eid>qE_qE</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>mE_mE</eid>
+              <eid>rE_rE</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>nE_nE</eid>
+                <eid>sE_sE</eid>
                 </Accidental>
               <pitch>59</pitch>
               <tpc>19</tpc>
@@ -1517,53 +1535,53 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>oE_oE</eid>
+            <eid>tE_tE</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>pE_pE</eid>
+              <eid>uE_uE</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>qE_qE</eid>
+                <subtype>accidentalDoubleSharp</subtype>
+                <eid>vE_vE</eid>
                 </Accidental>
               <pitch>57</pitch>
-              <tpc>17</tpc>
+              <tpc>29</tpc>
               <fret>12</fret>
               <string>4</string>
               </Note>
             </Chord>
           <Chord>
-            <eid>rE_rE</eid>
+            <eid>wE_wE</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>sE_sE</eid>
+              <eid>xE_xE</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>tE_tE</eid>
+                <subtype>accidentalDoubleSharp</subtype>
+                <eid>yE_yE</eid>
                 </Accidental>
               <pitch>55</pitch>
-              <tpc>15</tpc>
+              <tpc>27</tpc>
               <fret>10</fret>
               <string>4</string>
               </Note>
             </Chord>
           <BarLine>
-            <eid>uE_uE</eid>
+            <eid>zE_zE</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>vE_vE</eid>
+        <eid>0E_0E</eid>
         <voice>
           <KeySig>
-            <eid>wE_wE</eid>
+            <eid>1E_1E</eid>
             <concertKey>-1</concertKey>
             <mode>minor</mode>
             </KeySig>
           <Chord>
-            <eid>xE_xE</eid>
+            <eid>2E_2E</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>yE_yE</eid>
+              <eid>3E_3E</eid>
               <pitch>53</pitch>
               <tpc>13</tpc>
               <fret>8</fret>
@@ -1571,10 +1589,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>zE_zE</eid>
+            <eid>4E_4E</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>0E_0E</eid>
+              <eid>5E_5E</eid>
               <pitch>52</pitch>
               <tpc>18</tpc>
               <fret>7</fret>
@@ -1582,40 +1600,16 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>1E_1E</eid>
+            <eid>6E_6E</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>2E_2E</eid>
+              <eid>7E_7E</eid>
               <pitch>50</pitch>
               <tpc>16</tpc>
               <fret>5</fret>
               <string>4</string>
               </Note>
             </Chord>
-          <Chord>
-            <eid>3E_3E</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>4E_4E</eid>
-              <pitch>48</pitch>
-              <tpc>14</tpc>
-              <fret>3</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <BarLine>
-            <eid>5E_5E</eid>
-            </BarLine>
-          </voice>
-        </Measure>
-      <Measure>
-        <eid>6E_6E</eid>
-        <voice>
-          <KeySig>
-            <eid>7E_7E</eid>
-            <concertKey>-2</concertKey>
-            <mode>minor</mode>
-            </KeySig>
           <Chord>
             <eid>8E_8E</eid>
             <durationType>quarter</durationType>
@@ -1627,29 +1621,27 @@
               <string>4</string>
               </Note>
             </Chord>
-          <Chord>
+          <BarLine>
             <eid>+E_+E</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>/E_/E</eid>
-              <pitch>50</pitch>
-              <tpc>16</tpc>
-              <fret>5</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
+            </BarLine>
+          </voice>
+        </Measure>
+      <Measure>
+        <eid>/E_/E</eid>
+        <voice>
+          <KeySig>
             <eid>AF_AF</eid>
+            <concertKey>-2</concertKey>
+            <mode>minor</mode>
+            </KeySig>
+          <Chord>
+            <eid>BF_BF</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>BF_BF</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>CF_CF</eid>
-                </Accidental>
-              <pitch>52</pitch>
-              <tpc>18</tpc>
-              <fret>7</fret>
+              <eid>CF_CF</eid>
+              <pitch>48</pitch>
+              <tpc>14</tpc>
+              <fret>3</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -1658,6 +1650,32 @@
             <durationType>quarter</durationType>
             <Note>
               <eid>EF_EF</eid>
+              <pitch>50</pitch>
+              <tpc>16</tpc>
+              <fret>5</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>FF_FF</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>GF_GF</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>HF_HF</eid>
+                </Accidental>
+              <pitch>52</pitch>
+              <tpc>18</tpc>
+              <fret>7</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>IF_IF</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>JF_JF</eid>
               <pitch>53</pitch>
               <tpc>13</tpc>
               <fret>8</fret>
@@ -1665,23 +1683,23 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>FF_FF</eid>
+            <eid>KF_KF</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>GF_GF</eid>
+        <eid>LF_LF</eid>
         <voice>
           <KeySig>
-            <eid>HF_HF</eid>
+            <eid>MF_MF</eid>
             <concertKey>-3</concertKey>
             <mode>minor</mode>
             </KeySig>
           <Chord>
-            <eid>IF_IF</eid>
+            <eid>NF_NF</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>JF_JF</eid>
+              <eid>OF_OF</eid>
               <pitch>55</pitch>
               <tpc>15</tpc>
               <fret>10</fret>
@@ -1689,13 +1707,13 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>KF_KF</eid>
+            <eid>PF_PF</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>LF_LF</eid>
+              <eid>QF_QF</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>MF_MF</eid>
+                <eid>RF_RF</eid>
                 </Accidental>
               <pitch>57</pitch>
               <tpc>17</tpc>
@@ -1704,13 +1722,13 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>NF_NF</eid>
+            <eid>SF_SF</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>OF_OF</eid>
+              <eid>TF_TF</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>PF_PF</eid>
+                <eid>UF_UF</eid>
                 </Accidental>
               <pitch>59</pitch>
               <tpc>19</tpc>
@@ -1718,30 +1736,6 @@
               <string>4</string>
               </Note>
             </Chord>
-          <Chord>
-            <eid>QF_QF</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>RF_RF</eid>
-              <pitch>60</pitch>
-              <tpc>14</tpc>
-              <fret>15</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <BarLine>
-            <eid>SF_SF</eid>
-            </BarLine>
-          </voice>
-        </Measure>
-      <Measure>
-        <eid>TF_TF</eid>
-        <voice>
-          <KeySig>
-            <eid>UF_UF</eid>
-            <concertKey>-4</concertKey>
-            <mode>minor</mode>
-            </KeySig>
           <Chord>
             <eid>VF_VF</eid>
             <durationType>quarter</durationType>
@@ -1753,29 +1747,53 @@
               <string>4</string>
               </Note>
             </Chord>
-          <Chord>
+          <BarLine>
             <eid>XF_XF</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>YF_YF</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>ZF_ZF</eid>
-                </Accidental>
-              <pitch>59</pitch>
-              <tpc>19</tpc>
-              <fret>14</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
+            </BarLine>
+          </voice>
+        </Measure>
+      <Measure>
+        <eid>YF_YF</eid>
+        <voice>
+          <KeySig>
+            <eid>ZF_ZF</eid>
+            <concertKey>-4</concertKey>
+            <mode>minor</mode>
+            </KeySig>
           <Chord>
             <eid>aF_aF</eid>
             <durationType>quarter</durationType>
             <Note>
               <eid>bF_bF</eid>
+              <pitch>60</pitch>
+              <tpc>14</tpc>
+              <fret>15</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>cF_cF</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>dF_dF</eid>
+              <Accidental>
+                <subtype>accidentalFlat</subtype>
+                <eid>eF_eF</eid>
+                </Accidental>
+              <pitch>59</pitch>
+              <tpc>7</tpc>
+              <fret>14</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>fF_fF</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>gF_gF</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>cF_cF</eid>
+                <eid>hF_hF</eid>
                 </Accidental>
               <pitch>57</pitch>
               <tpc>17</tpc>
@@ -1784,10 +1802,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>dF_dF</eid>
+            <eid>iF_iF</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>eF_eF</eid>
+              <eid>jF_jF</eid>
               <pitch>55</pitch>
               <tpc>15</tpc>
               <fret>10</fret>
@@ -1795,152 +1813,128 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>fF_fF</eid>
+            <eid>kF_kF</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>gF_gF</eid>
+        <eid>lF_lF</eid>
         <voice>
           <KeySig>
-            <eid>hF_hF</eid>
+            <eid>mF_mF</eid>
             <concertKey>-5</concertKey>
             <mode>minor</mode>
             </KeySig>
-          <Chord>
-            <eid>iF_iF</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>jF_jF</eid>
-              <pitch>53</pitch>
-              <tpc>13</tpc>
-              <fret>8</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>kF_kF</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>lF_lF</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>mF_mF</eid>
-                </Accidental>
-              <pitch>52</pitch>
-              <tpc>18</tpc>
-              <fret>7</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
           <Chord>
             <eid>nF_nF</eid>
             <durationType>quarter</durationType>
             <Note>
               <eid>oF_oF</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>pF_pF</eid>
-                </Accidental>
-              <pitch>50</pitch>
-              <tpc>16</tpc>
-              <fret>5</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>qF_qF</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>rF_rF</eid>
-              <pitch>48</pitch>
-              <tpc>14</tpc>
-              <fret>3</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <BarLine>
-            <eid>sF_sF</eid>
-            </BarLine>
-          </voice>
-        </Measure>
-      <Measure>
-        <eid>tF_tF</eid>
-        <voice>
-          <KeySig>
-            <eid>uF_uF</eid>
-            <concertKey>-6</concertKey>
-            <mode>minor</mode>
-            </KeySig>
-          <Chord>
-            <eid>vF_vF</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>wF_wF</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>xF_xF</eid>
-                </Accidental>
-              <pitch>48</pitch>
-              <tpc>14</tpc>
-              <fret>3</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>yF_yF</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>zF_zF</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>0F_0F</eid>
-                </Accidental>
-              <pitch>50</pitch>
-              <tpc>16</tpc>
-              <fret>5</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>1F_1F</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>2F_2F</eid>
-              <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>3F_3F</eid>
-                </Accidental>
-              <pitch>52</pitch>
-              <tpc>18</tpc>
-              <fret>7</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>4F_4F</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>5F_5F</eid>
               <pitch>53</pitch>
               <tpc>13</tpc>
               <fret>8</fret>
               <string>4</string>
               </Note>
             </Chord>
+          <Chord>
+            <eid>pF_pF</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>qF_qF</eid>
+              <Accidental>
+                <subtype>accidentalFlat</subtype>
+                <eid>rF_rF</eid>
+                </Accidental>
+              <pitch>52</pitch>
+              <tpc>6</tpc>
+              <fret>7</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>sF_sF</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>tF_tF</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>uF_uF</eid>
+                </Accidental>
+              <pitch>50</pitch>
+              <tpc>16</tpc>
+              <fret>5</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>vF_vF</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>wF_wF</eid>
+              <pitch>48</pitch>
+              <tpc>14</tpc>
+              <fret>3</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
           <BarLine>
-            <eid>6F_6F</eid>
+            <eid>xF_xF</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>7F_7F</eid>
+        <eid>yF_yF</eid>
         <voice>
           <KeySig>
-            <eid>8F_8F</eid>
-            <concertKey>-7</concertKey>
+            <eid>zF_zF</eid>
+            <concertKey>-6</concertKey>
             <mode>minor</mode>
             </KeySig>
+          <Chord>
+            <eid>0F_0F</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>1F_1F</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>2F_2F</eid>
+                </Accidental>
+              <pitch>48</pitch>
+              <tpc>14</tpc>
+              <fret>3</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>3F_3F</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>4F_4F</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>5F_5F</eid>
+                </Accidental>
+              <pitch>50</pitch>
+              <tpc>16</tpc>
+              <fret>5</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>6F_6F</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>7F_7F</eid>
+              <Accidental>
+                <subtype>accidentalFlat</subtype>
+                <eid>8F_8F</eid>
+                </Accidental>
+              <pitch>52</pitch>
+              <tpc>6</tpc>
+              <fret>7</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
           <Chord>
             <eid>9F_9F</eid>
             <durationType>quarter</durationType>
@@ -1950,6 +1944,34 @@
                 <subtype>accidentalNatural</subtype>
                 <eid>/F_/F</eid>
                 </Accidental>
+              <pitch>53</pitch>
+              <tpc>13</tpc>
+              <fret>8</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <BarLine>
+            <eid>AG_AG</eid>
+            </BarLine>
+          </voice>
+        </Measure>
+      <Measure>
+        <eid>BG_BG</eid>
+        <voice>
+          <KeySig>
+            <eid>CG_CG</eid>
+            <concertKey>-7</concertKey>
+            <mode>minor</mode>
+            </KeySig>
+          <Chord>
+            <eid>DG_DG</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>EG_EG</eid>
+              <Accidental>
+                <subtype>accidentalNatural</subtype>
+                <eid>FG_FG</eid>
+                </Accidental>
               <pitch>55</pitch>
               <tpc>15</tpc>
               <fret>10</fret>
@@ -1957,25 +1979,25 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>AG_AG</eid>
+            <eid>GG_GG</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>BG_BG</eid>
+              <eid>HG_HG</eid>
               <Accidental>
-                <subtype>accidentalNatural</subtype>
-                <eid>CG_CG</eid>
+                <subtype>accidentalDoubleFlat</subtype>
+                <eid>IG_IG</eid>
                 </Accidental>
               <pitch>57</pitch>
-              <tpc>17</tpc>
+              <tpc>5</tpc>
               <fret>12</fret>
               <string>4</string>
               </Note>
             </Chord>
           <Chord>
-            <eid>DG_DG</eid>
+            <eid>JG_JG</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>EG_EG</eid>
+              <eid>KG_KG</eid>
               <pitch>59</pitch>
               <tpc>7</tpc>
               <fret>14</fret>
@@ -1983,13 +2005,13 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>FG_FG</eid>
+            <eid>LG_LG</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>GG_GG</eid>
+              <eid>MG_MG</eid>
               <Accidental>
                 <subtype>accidentalNatural</subtype>
-                <eid>HG_HG</eid>
+                <eid>NG_NG</eid>
                 </Accidental>
               <pitch>60</pitch>
               <tpc>14</tpc>
@@ -1998,23 +2020,23 @@
               </Note>
             </Chord>
           <BarLine>
-            <eid>IG_IG</eid>
+            <eid>OG_OG</eid>
             </BarLine>
           </voice>
         </Measure>
       <Measure>
-        <eid>JG_JG</eid>
+        <eid>PG_PG</eid>
         <voice>
           <KeySig>
-            <eid>KG_KG</eid>
+            <eid>QG_QG</eid>
             <concertKey>0</concertKey>
             <mode>minor</mode>
             </KeySig>
           <Chord>
-            <eid>LG_LG</eid>
+            <eid>RG_RG</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>MG_MG</eid>
+              <eid>SG_SG</eid>
               <pitch>60</pitch>
               <tpc>14</tpc>
               <fret>15</fret>
@@ -2022,10 +2044,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>NG_NG</eid>
+            <eid>TG_TG</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>OG_OG</eid>
+              <eid>UG_UG</eid>
               <pitch>59</pitch>
               <tpc>19</tpc>
               <fret>14</fret>
@@ -2033,43 +2055,13 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>PG_PG</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>QG_QG</eid>
-              <pitch>57</pitch>
-              <tpc>17</tpc>
-              <fret>12</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <Chord>
-            <eid>RG_RG</eid>
-            <durationType>quarter</durationType>
-            <Note>
-              <eid>SG_SG</eid>
-              <pitch>55</pitch>
-              <tpc>15</tpc>
-              <fret>10</fret>
-              <string>4</string>
-              </Note>
-            </Chord>
-          <BarLine>
-            <eid>TG_TG</eid>
-            </BarLine>
-          </voice>
-        </Measure>
-      <Measure>
-        <eid>UG_UG</eid>
-        <voice>
-          <Chord>
             <eid>VG_VG</eid>
             <durationType>quarter</durationType>
             <Note>
               <eid>WG_WG</eid>
-              <pitch>53</pitch>
-              <tpc>13</tpc>
-              <fret>8</fret>
+              <pitch>57</pitch>
+              <tpc>17</tpc>
+              <fret>12</fret>
               <string>4</string>
               </Note>
             </Chord>
@@ -2078,6 +2070,36 @@
             <durationType>quarter</durationType>
             <Note>
               <eid>YG_YG</eid>
+              <pitch>55</pitch>
+              <tpc>15</tpc>
+              <fret>10</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <BarLine>
+            <eid>ZG_ZG</eid>
+            </BarLine>
+          </voice>
+        </Measure>
+      <Measure>
+        <eid>aG_aG</eid>
+        <voice>
+          <Chord>
+            <eid>bG_bG</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>cG_cG</eid>
+              <pitch>53</pitch>
+              <tpc>13</tpc>
+              <fret>8</fret>
+              <string>4</string>
+              </Note>
+            </Chord>
+          <Chord>
+            <eid>dG_dG</eid>
+            <durationType>quarter</durationType>
+            <Note>
+              <eid>eG_eG</eid>
               <pitch>52</pitch>
               <tpc>18</tpc>
               <fret>7</fret>
@@ -2085,10 +2107,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>ZG_ZG</eid>
+            <eid>fG_fG</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>aG_aG</eid>
+              <eid>gG_gG</eid>
               <pitch>50</pitch>
               <tpc>16</tpc>
               <fret>5</fret>
@@ -2096,10 +2118,10 @@
               </Note>
             </Chord>
           <Chord>
-            <eid>bG_bG</eid>
+            <eid>hG_hG</eid>
             <durationType>quarter</durationType>
             <Note>
-              <eid>cG_cG</eid>
+              <eid>iG_iG</eid>
               <pitch>48</pitch>
               <tpc>14</tpc>
               <fret>3</fret>

@@ -21,276 +21,64 @@
  */
 
 import QtQuick
+import QtQuick.Layouts
 
 import Muse.Ui
 import Muse.UiComponents
-import Muse.GraphicalEffects
-
 import MuseScore.AppShell
 
 StyledDialogView {
     id: root
 
-    title: qsTrc("appshell/welcome", "Welcome")
+    title: qsTrc("reprise/welcome", "Benvenuti in Reprise Notation")
+    contentWidth: 480
+    contentHeight: content.implicitHeight
+    margins: 24
 
-    contentHeight: contentColumn.height + footerArea.height
-    contentWidth: 812
+    RepriseIntroduction { id: introduction }
+    WelcomeDialogModel { id: model }
 
-    WelcomeDialogModel {
-        id: model
+    ColumnLayout {
+        id: content
+        width: parent.width
+        spacing: 16
 
-        Component.onCompleted: {
-            model.init()
-        }
-    }
-
-    QtObject {
-        id: prv
-        readonly property int imageWidth: 572
-        readonly property string titleText: model.currentItem ? model.currentItem.title : ""
-        readonly property string descText: model.currentItem ? model.currentItem.description : ""
-    }
-
-    function openCurrent() {
-        if (!model.currentItem) {
-            return
-        }
-        api.launcher.openUrl(model.currentItem.destinationUrl)
-    }
-
-    Column {
-        id: contentColumn
-
-        anchors {
-            top: parent.top
-            left: parent.left
-            right: parent.right
-            topMargin: contentColumn.spacing
+        Image {
+            source: "qrc:/resources/appIcon.png"
+            sourceSize.width: 64
+            sourceSize.height: 64
+            Layout.alignment: Qt.AlignHCenter
         }
 
         StyledTextLabel {
-            id: titleLabel
-
-            height: 80
-            width: prv.imageWidth
-            anchors.horizontalCenter: contentColumn.horizontalCenter
-
-            text: prv.titleText
-            font: ui.theme.headerBoldFont
+            Layout.fillWidth: true
+            textFormat: Text.RichText
+            horizontalAlignment: Text.AlignLeft
             wrapMode: Text.WordWrap
-
-            maximumLineCount: 2
-        }
-
-        Row {
-            id: imageAndArrowsRow
-
-            height: 322
-            anchors {
-                left: contentColumn.left
-                right: contentColumn.right
-            }
-
-            NavigationPanel {
-                id: arrowButtonsPanel
-                name: "ArrowButtonsPanel"
-                order: 2
-                section: root.navigationSection
-                direction: NavigationPanel.Horizontal
-            }
-
-            Item {
-                id: prevButtonArea
-
-                height: imageAndArrowsRow.height
-                width: (imageAndArrowsRow.width - image.width) / 2
-
-                FlatButton {
-                    id: prevButton
-
-                    height: 48
-                    width: prevButton.height
-                    anchors.centerIn: prevButtonArea
-
-                    contentItem: StyledIconLabel {
-                        iconCode: IconCode.CHEVRON_LEFT
-                        font.pixelSize: 30
-                    }
-
-                    navigation.panel: arrowButtonsPanel
-                    navigation.column: 0
-                    navigation.accessible.description: qsTrc("appshell/welcome", "Previous item")
-
-                    onClicked: {
-                        model.prevItem()
-                    }
-                }
-            }
-
-            Image {
-                id: image
-
-                width: prv.imageWidth
-                height: imageAndArrowsRow.height
-
-                fillMode: Image.PreserveAspectCrop
-                source: model.currentItem ? model.currentItem.imageUrl : ""
-
-                layer.enabled: ui.isEffectsAllowed
-                layer.effect: RoundedCornersEffect {
-                    radius: 8
-                }
-
-                MouseArea {
-                    anchors.fill: image
-                    onClicked: {
-                        root.openCurrent()
-                    }
-                }
-            }
-
-            Item {
-                id: nextButtonArea
-
-                width: (imageAndArrowsRow.width - image.width) / 2
-                height: imageAndArrowsRow.height
-
-                FlatButton {
-                    id: nextButton
-
-                    height: 48
-                    width: nextButton.height
-                    anchors.centerIn: nextButtonArea
-
-                    contentItem: StyledIconLabel {
-                        iconCode: IconCode.CHEVRON_RIGHT
-                        font.pixelSize: 30
-                    }
-
-                    navigation.panel: arrowButtonsPanel
-                    navigation.column: 1
-                    navigation.accessible.description: qsTrc("appshell/welcome", "Next item")
-
-                    onClicked: {
-                        model.nextItem()
-                    }
-                }
-            }
-        }
-
-        StyledTextLabel {
-            id: descriptionLabel
-
-            height: 84
-            width: prv.imageWidth
-            anchors.horizontalCenter: contentColumn.horizontalCenter
-
-            text: prv.descText
-
-            font: ui.theme.largeBodyFont
-            wrapMode: Text.WordWrap
-            maximumLineCount: 3
-        }
-
-        FlatButton {
-            id: contentButton
-
-            height: 40
-            anchors.horizontalCenter: contentColumn.horizontalCenter
-
-            text: model.currentItem ? model.currentItem.buttonText : ""
-            textFont: ui.theme.tabBoldFont
-            accentButton: true
-
-            navigation.panel: NavigationPanel {
-                name: "ContentButton"
-                order: 0
-                section: root.navigationSection
-            }
-            navigation.accessible.description: prv.titleText + "; " + prv.descText
-
-            onClicked: {
-                root.openCurrent()
-            }
-        }
-
-        Item {
-            id: indicatorArea
-
-            height: 60
-            width: contentColumn.width
-
-            PageIndicator {
-                anchors.centerIn: indicatorArea
-
-                indicatorSize: 10
-
-                count: model.count
-                currentIndex: model.currentIndex
-            }
-        }
-    }
-
-    Rectangle {
-        id: footerArea
-
-        height: 60
-        anchors {
-            bottom: parent.bottom
-            left: parent.left
-            right: parent.right
-        }
-
-        color: ui.theme.backgroundSecondaryColor
-
-        NavigationPanel {
-            id: footerPanel
-            name: "FooterPanel"
-            order: 1
-            section: root.navigationSection
-            direction: NavigationPanel.Horizontal
+            text: introduction.description + qsTrc("reprise/welcome",
+                "<p>Il progetto è gratuito, open source e curato da un singolo sviluppatore. Per saperne di più, dai un'occhiata al menu \"Aiuto\" del programma.</p>")
         }
 
         CheckBox {
-            id: showOnStartup
-
-            anchors {
-                margins: 24
-                left: footerArea.left
-                verticalCenter: footerArea.verticalCenter
-            }
-
             text: qsTrc("appshell/welcome", "Don’t show welcome dialog on startup")
             checked: !model.showOnStartup
-
-            navigation.panel: footerPanel
-            navigation.column: 1
-            navigation.accessible.description: showOnStartup.text
-
-            onClicked: {
-                model.showOnStartup = !model.showOnStartup
+            navigation.panel: NavigationPanel {
+                name: "WelcomeOptions"
+                section: root.navigationSection
+                order: 0
             }
+            onClicked: model.showOnStartup = !model.showOnStartup
         }
 
-        FlatButton {
-            id: okButton
-
-            width: 154
-            height: 30
-            anchors {
-                margins: 24
-                right: footerArea.right
-                verticalCenter: footerArea.verticalCenter
-            }
-
-            text: qsTrc("global", "OK")
-
-            navigation.panel: footerPanel
-            navigation.column: 0
-            navigation.accessible.description: okButton.text
-
-            onClicked: {
-                root.accept()
+        ButtonBox {
+            Layout.fillWidth: true
+            buttons: [ ButtonBoxModel.Ok ]
+            navigationPanel.section: root.navigationSection
+            navigationPanel.order: 1
+            onStandardButtonClicked: function(buttonId) {
+                if (buttonId === ButtonBoxModel.Ok) {
+                    root.hide()
+                }
             }
         }
     }

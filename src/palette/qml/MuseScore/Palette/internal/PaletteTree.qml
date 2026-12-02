@@ -46,7 +46,6 @@ StyledListView {
 
     property string filter: ""
     property bool searchOpened: false
-    property bool syncProviderSearch: true
 
     property bool isResultFound: count !== 0
 
@@ -72,7 +71,7 @@ StyledListView {
     }
 
     onSearchOpenedChanged: {
-        if (paletteTree.syncProviderSearch && paletteProvider) {
+        if (paletteProvider) {
             paletteProvider.setSearching(searchOpened)
         }
     }
@@ -83,7 +82,7 @@ StyledListView {
             expandedPopupIndex = null
         }
 
-        if (paletteTree.syncProviderSearch && paletteProvider) {
+        if (paletteProvider) {
             paletteProvider.setFilter(filter)
             paletteTree.positionViewAtBeginning()   // Scroll to the top after a search
         }

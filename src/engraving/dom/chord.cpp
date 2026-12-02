@@ -29,6 +29,8 @@
 
 #include "../editing/addremoveelement.h"
 #include "../editing/editchord.h"
+#include "../editing/editnote.h"
+#include "../editing/navigation.h"
 
 #include "accidental.h"
 #include "arpeggio.h"
@@ -45,7 +47,6 @@
 #include "ledgerline.h"
 #include "measure.h"
 #include "mscore.h"
-#include "navigate.h"
 #include "note.h"
 #include "notedot.h"
 #include "noteevent.h"
@@ -268,6 +269,7 @@ std::vector<int> Chord::noteDistances() const
     int staffMiddleLine = staffType->middleLine();
 
     std::vector<int> distances;
+    distances.reserve(m_notes.size());
     for (Note* note : m_notes) {
         int noteLine = isTabStaff ? note->string() : note->line();
         distances.push_back(noteLine - staffMiddleLine);
@@ -279,7 +281,7 @@ std::vector<int> Chord::noteDistances() const
 //   Chord
 //---------------------------------------------------------
 
-Chord::Chord(Segment* parent)
+Chord::Chord(DummyParentOr<Segment, Chord> parent)
     : ChordRest(ElementType::CHORD, parent)
 {
     m_stem             = 0;
@@ -320,7 +322,7 @@ Chord::Chord(const Chord& c, bool link)
         if (link) {
             score()->undo(new Link(na, a));
         }
-        na->setParent(this);
+        na->setOwnershipParent(this);
         na->setTrack(track());
         m_articulations.push_back(na);
     }
@@ -398,9 +400,9 @@ Chord::Chord(const Chord& c, bool link)
     if (!c.noteParentheses().empty()) {
         for (const NoteParenthesisInfo* info : c.noteParentheses()) {
             Parenthesis* newLeftParen = toParenthesis(info->leftParen()->clone());
-            newLeftParen->setParent(this);
+            newLeftParen->setOwnershipParent(this);
             Parenthesis* newRightParen = toParenthesis(info->rightParen()->clone());
-            newRightParen->setParent(this);
+            newRightParen->setOwnershipParent(this);
 
             if (link && !info->leftParen()->generated()) {
                 score()->undo(new Link(newLeftParen, info->leftParen()));
@@ -410,6 +412,7 @@ Chord::Chord(const Chord& c, bool link)
             }
 
             std::vector<Note*> newNotes;
+            newNotes.reserve(info->notes().size());
             for (Note* note : info->notes()) {
                 newNotes.push_back(findNote(note->pitch()));
             }
@@ -613,8 +616,8 @@ void Chord::setTremoloSingleChord(TremoloSingleChord* tr)
 
 void Chord::add(EngravingItem* e)
 {
-    if (e->explicitParent() != this) {
-        e->setParent(this);
+    if (e->ownershipParent() != this) {
+        e->setOwnershipParent(this);
     }
     e->setTrack(track());
     switch (e->type()) {
@@ -655,8 +658,7 @@ void Chord::add(EngravingItem* e)
             measure()->setHasVoices(staffIdx(), true);
         }
     }
-        score()->setPlaylistDirty();
-        break;
+    break;
     case ElementType::ARPEGGIO:
         m_arpeggio = toArpeggio(e);
         break;
@@ -668,9 +670,6 @@ void Chord::add(EngravingItem* e)
         break;
     case ElementType::TREMOLO_SINGLECHORD:
         setTremoloSingleChord(item_cast<TremoloSingleChord*>(e));
-        break;
-    case ElementType::GLISSANDO:
-        m_endsNoteAnchoredLine = true;
         break;
     case ElementType::STEM:
         assert(!m_stem);
@@ -758,7 +757,6 @@ void Chord::remove(EngravingItem* e)
         if (voice() && measure() && note->visible()) {
             measure()->checkMultiVoices(staffIdx());
         }
-        score()->setPlaylistDirty();
     }
     break;
 
@@ -776,9 +774,6 @@ void Chord::remove(EngravingItem* e)
         break;
     case ElementType::TREMOLO_SINGLECHORD:
         setTremoloSingleChord(nullptr);
-        break;
-    case ElementType::GLISSANDO:
-        m_endsNoteAnchoredLine = false;
         break;
     case ElementType::STEM:
         m_stem = 0;
@@ -815,6 +810,16 @@ void Chord::remove(EngravingItem* e)
         if (!muse::remove(m_articulations, a)) {
             LOGD("Chord::remove(): articulation not found");
         }
+    }
+    break;
+    case ElementType::PARENTHESIS: {
+        NoteParenthesisInfo* parenInfo = findNoteParenthesisInfo(toParenthesis(e));
+        IF_ASSERT_FAILED(parenInfo) {
+            LOGD() << "Chord::remove(): This parenthesis does not belong to this chord";
+            return;
+        }
+        EditChord::removeChordParentheses(this, parenInfo->notes());
+        break;
     }
     break;
     default:
@@ -1010,7 +1015,7 @@ Fraction Chord::endTickIncludingTied() const
 
 Chord* Chord::prev() const
 {
-    ChordRest* prev = prevChordRest(const_cast<Chord*>(this));
+    ChordRest* prev = Navigation::prevChordRest(const_cast<Chord*>(this));
     if (prev && prev->isChord()) {
         return toChord(prev);
     }
@@ -1019,7 +1024,7 @@ Chord* Chord::prev() const
 
 Chord* Chord::next() const
 {
-    ChordRest* next = nextChordRest(const_cast<Chord*>(this));
+    ChordRest* next = Navigation::nextChordRest(const_cast<Chord*>(this));
     if (next && next->isChord()) {
         return toChord(next);
     }
@@ -1031,7 +1036,7 @@ void Chord::resizeLedgerLinesTo(size_t newSize)
     int ledgerLineCountDiff = static_cast<int>(newSize - m_ledgerLines.size());
     if (ledgerLineCountDiff > 0) {
         for (int i = 0; i < ledgerLineCountDiff; ++i) {
-            m_ledgerLines.push_back(new LedgerLine(score()->dummy()));
+            m_ledgerLines.push_back(new LedgerLine(this));
         }
     } else {
         for (int i = 0; i < std::abs(ledgerLineCountDiff); ++i) {
@@ -1047,7 +1052,7 @@ void Chord::setBeamExtension(double extension)
 {
     if (m_stem) {
         double baseLength = m_stem->absoluteFromSpatium(m_stem->baseLength());
-        m_stem->setBaseLength(std::max(Spatium::fromMM(baseLength + extension, spatium()), 0.0_sp));
+        m_stem->setBaseLength(std::max(Spatium::fromAbsolute(baseLength + extension, spatium()), 0.0_sp));
         m_defaultStemLength = std::max(m_defaultStemLength + extension, m_stem->absoluteFromSpatium(m_stem->baseLength()));
     }
 }
@@ -1062,7 +1067,8 @@ bool Chord::shouldHaveStem() const
            && !(durationType().type() == DurationType::V_HALF && staffType && staffType->isTabStaff()
                 && staffType->minimStyle() == TablatureMinimStyle::NONE)
            && !(measure() && measure()->stemless(staffIdx()))
-           && !(staffType && staffType->isTabStaff() && staffType->stemless());
+           && !(staffType && staffType->isTabStaff() && staffType->stemless())
+           && !(staff && staff->isJianpuStaff(tick()));
 }
 
 bool Chord::shouldHaveHook() const
@@ -1076,7 +1082,6 @@ bool Chord::shouldHaveHook() const
 void Chord::createStem()
 {
     Stem* stem = Factory::createStem(this);
-    stem->setParent(this);
     stem->setGenerated(true);
     //! score()->undoAddElement calls add(), which assigns this created stem to _stem
     score()->doUndoAddElement(stem);
@@ -1098,7 +1103,6 @@ void Chord::removeStem()
 void Chord::createHook()
 {
     Hook* hook = new Hook(this);
-    hook->setParent(this);
     hook->setGenerated(true);
     score()->doUndoAddElement(hook);
 }
@@ -1112,7 +1116,7 @@ bool Chord::underBeam() const
     if (m_noteType == NoteType::NORMAL) {
         return false;
     }
-    const Chord* cr = toChord(explicitParent());
+    const Chord* cr = toChord(ownershipParent());
     Beam* beam = cr->beam();
     if (!beam || !cr->beam()->up()) {
         return false;
@@ -1144,7 +1148,7 @@ void Chord::cmdUpdateNotes(AccidentalState* as, staff_idx_t staffIdx)
     StaffGroup staffGroup = st->staffTypeForElement(this)->group();
     if (staffGroup == StaffGroup::TAB) {
         Fraction tick = this->tick();
-        const StringData* stringData = part()->stringData(tick, st->idx());
+        const StringData* stringData = originPart()->stringData(tick, st->idx());
         for (Chord* ch : graceNotes()) {
             stringData->fretChords(ch);
         }
@@ -1152,7 +1156,7 @@ void Chord::cmdUpdateNotes(AccidentalState* as, staff_idx_t staffIdx)
         return;
     } else {
         // if not tablature, use instrument->useDrumset to set staffGroup (to allow pitched to unpitched in same staff)
-        staffGroup = st->part()->instrument(this->tick())->useDrumset() ? StaffGroup::PERCUSSION : StaffGroup::STANDARD;
+        staffGroup = originPart()->instrument(this->tick())->useDrumset() ? StaffGroup::PERCUSSION : StaffGroup::STANDARD;
     }
 
     // PITCHED_ and PERCUSSION_STAFF can go note by note
@@ -1194,7 +1198,7 @@ void Chord::cmdUpdateNotes(AccidentalState* as, staff_idx_t staffIdx)
                 if (spanner->isTrill()) {
                     Ornament* ornament = toTrill(spanner)->ornament();
                     if (ornament) {
-                        ornament->setParent(this);
+                        ornament->setOwnershipParent(this);
                         ornament->computeNotesAboveAndBelow(as);
                     }
                 }
@@ -1213,7 +1217,7 @@ void Chord::cmdUpdateNotes(AccidentalState* as, staff_idx_t staffIdx)
             ch->sortNotes();
         }
     } else if (staffGroup == StaffGroup::PERCUSSION) {
-        const Instrument* instrument = part()->instrument(this->tick());
+        const Instrument* instrument = originPart()->instrument(this->tick());
         const Drumset* drumset = instrument->drumset();
         if (!drumset) {
             LOGW("no drumset");
@@ -1234,12 +1238,12 @@ PointF Chord::pagePos() const
     }
 
     PointF p(pos());
-    if (!explicitParent()) {
+    if (!ownershipParent()) {
         return p;
     }
     p.rx() = pageX();
 
-    const Chord* pc = toChord(explicitParent());
+    const Chord* pc = toChord(ownershipParent());
     System* system = pc->segment()->system();
     if (!system) {
         return p;
@@ -1372,7 +1376,7 @@ void Chord::removeNoteFromParenthesisInfo(Note* note, const Parenthesis* paren)
 //---------------------------------------------------------
 //   isChordPlayable
 //   @note Now every related to chord element has it's own "PLAY" property,
-//         However, there is no way to control these properties outside the scope of the chord since the new inspector.
+//         However, there is no way to control these properties outside the scope of the chord since the new Properties panel.
 //         So we'll use a chord as a proxy entity for "PLAY" property handling
 //---------------------------------------------------------
 
@@ -1465,7 +1469,7 @@ ChordLine* Chord::chordLine() const
 //   drop
 //---------------------------------------------------------
 
-EngravingItem* Chord::drop(EditData& data)
+EngravingItem* Chord::drop(Transaction& tx, EditData& data)
 {
     EngravingItem* e = data.dropElement;
     switch (e->type()) {
@@ -1512,21 +1516,21 @@ EngravingItem* Chord::drop(EditData& data)
                 }
                 atr->setPropertyFlags(Pid::ARTICULATION_ANCHOR, PropertyFlags::UNSTYLED);
             }
-            atr->setParent(this);
+            atr->setOwnershipParent(this);
             atr->setTrack(track());
 
             // Immediately add if the chord has no existing articulations, toggle otherwise...
             if (m_articulations.empty()) {
                 score()->undoAddElement(atr);
             } else {
-                score()->toggleArticulation(this, atr);
+                EditChord::toggleArticulation(score(), this, atr);
             }
         }
         return atr;
     }
 
     case ElementType::CHORDLINE:
-        e->setParent(this);
+        e->setOwnershipParent(this);
         e->setTrack(track());
         score()->undoAddElement(e);
         break;
@@ -1540,7 +1544,7 @@ EngravingItem* Chord::drop(EditData& data)
                 return nullptr;
             }
         }
-        e->setParent(this);
+        e->setOwnershipParent(this);
         e->setTrack(track());
         score()->undoAddElement(e);
         break;
@@ -1576,7 +1580,7 @@ EngravingItem* Chord::drop(EditData& data)
                 return 0;
             }
         }
-        e->setParent(this);
+        e->setOwnershipParent(this);
         e->setTrack(track());
         score()->undoAddElement(e);
         break;
@@ -1589,13 +1593,13 @@ EngravingItem* Chord::drop(EditData& data)
             score()->undoRemoveElement(arpeggio());
         }
         a->setTrack(track());
-        a->setParent(this);
+        a->setOwnershipParent(this);
         score()->undoAddElement(a);
     }
         return e;
 
     default:
-        return ChordRest::drop(data);
+        return ChordRest::drop(tx, data);
     }
     return 0;
 }
@@ -1773,12 +1777,12 @@ void Chord::updateArticulations(const std::set<SymId>& newArticulationIds, Artic
             }
             auto splitSyms = splitArticulations({ artic->symId() });
             for (const SymId& id : splitSyms) {
-                Articulation* newArticulation = Factory::createArticulation(score()->dummy()->chord());
+                Articulation* newArticulation = Factory::createArticulation(this);
                 newArticulation->setSymId(id);
                 newArticulation->setAnchor(artic->anchor());
                 newArticulation->setPropertyFlags(Pid::ARTICULATION_ANCHOR, artic->propertyFlags(Pid::ARTICULATION_ANCHOR));
                 if (!hasArticulation(newArticulation)) {
-                    score()->toggleArticulation(this, newArticulation);
+                    EditChord::toggleArticulation(score(), this, newArticulation);
                 } else {
                     delete newArticulation;
                 }
@@ -1830,7 +1834,7 @@ void Chord::updateArticulations(const std::set<SymId>& newArticulationIds, Artic
 
     // newArtics now contains the articulations in the correct direction
     if (updateMode == ArticulationsUpdateMode::Remove) {
-        // remove articulations from _articulations that are found in in newArtics
+        // remove articulations from _articulations that are found in newArtics
         for (const SymId& id : newArtics) {
             switch (id) {
             case SymId::articAccentAbove:
@@ -1860,14 +1864,14 @@ void Chord::updateArticulations(const std::set<SymId>& newArticulationIds, Artic
     } else {
         // add articulations from newArtics that are not found in m_articulations
         for (const SymId& id : newArtics) {
-            Articulation* newArticulation = Factory::createArticulation(score()->dummy()->chord());
+            Articulation* newArticulation = Factory::createArticulation(this);
             newArticulation->setSymId(id);
             if (overallAnchor != ArticulationAnchor::AUTO) {
                 newArticulation->setAnchor(overallAnchor);
                 newArticulation->setPropertyFlags(Pid::ARTICULATION_ANCHOR, PropertyFlags::UNSTYLED);
             }
             if (!hasArticulation(newArticulation)) {
-                score()->toggleArticulation(this, newArticulation);
+                EditChord::toggleArticulation(score(), this, newArticulation);
             } else {
                 delete newArticulation;
             }
@@ -1919,7 +1923,7 @@ void Chord::setSlash(bool flag, bool stemless)
                 dot->undoChangeProperty(Pid::VISIBLE, true);
             }
             if (staff()->isDrumStaff(tick())) {
-                const Drumset* ds = part()->instrument(tick())->drumset();
+                const Drumset* ds = originPart()->instrument(tick())->drumset();
                 int pitch = n->pitch();
                 if (ds && ds->isValid(pitch)) {
                     undoChangeProperty(Pid::STEM_DIRECTION, ds->stemDirection(pitch));
@@ -1962,7 +1966,6 @@ void Chord::setSlash(bool flag, bool stemless)
         // for non-drum staves, add an additional offset
         // for drum staves, no offset, but use normal head
         if (!staffType->isDrumStaff()) {
-            // undoChangeProperty(Pid::OFFSET, PointF(0.0, y));
             mutldata()->moveY(y);
         } else {
             head = NoteHeadGroup::HEAD_NORMAL;
@@ -2082,8 +2085,8 @@ double Chord::mag() const
 
 Segment* Chord::segment() const
 {
-    EngravingItem* e = parentItem();
-    for (; e && !e->isSegment(); e = e->parentItem()) {
+    EngravingObject* e = ownershipParent();
+    for (; e && !e->isSegment(); e = e->ownershipParent()) {
     }
     return toSegment(e);
 }
@@ -2094,8 +2097,8 @@ Segment* Chord::segment() const
 
 Measure* Chord::measure() const
 {
-    EngravingItem* e = parentItem();
-    for (; e && !e->isMeasure(); e = e->parentItem()) {
+    EngravingObject* e = ownershipParent();
+    for (; e && !e->isMeasure(); e = e->ownershipParent()) {
     }
     return toMeasure(e);
 }
@@ -2161,7 +2164,7 @@ Chord* Chord::graceNoteAt(size_t idx) const
 //---------------------------------------------------------
 std::vector<Chord*> Chord::allGraceChordsOfMainChord()
 {
-    Chord* mainChord = isGrace() ? toChord(explicitParent()) : this;
+    Chord* mainChord = isGrace() ? toChord(ownershipParent()) : this;
     std::vector<Chord*> chords = { mainChord };
     const GraceNotesGroup& gnBefore = mainChord->graceNotesBefore();
     const GraceNotesGroup& gnAfter = mainChord->graceNotesAfter();
@@ -2180,14 +2183,14 @@ void Chord::setShowStemSlashInAdvance()
         return;
     }
     if (isGraceBefore()) {
-        GraceNotesGroup& graceBefore = toChord(explicitParent())->graceNotesBefore();
+        GraceNotesGroup& graceBefore = toChord(ownershipParent())->graceNotesBefore();
         Chord* grace = graceBefore.empty() ? nullptr : graceBefore.front();
         if (grace && grace->beamMode() != BeamMode::NONE && grace->beamMode() != BeamMode::BEGIN) {
             grace->requestShowStemSlash(showStemSlash());
         }
     }
     if (isGraceAfter()) {
-        GraceNotesGroup& graceAfter = toChord(explicitParent())->graceNotesAfter();
+        GraceNotesGroup& graceAfter = toChord(ownershipParent())->graceNotesAfter();
         Chord* grace = graceAfter.empty() ? nullptr : graceAfter.back();
         if (grace && grace->beamMode() != BeamMode::NONE) {
             grace->requestShowStemSlash(showStemSlash());
@@ -2367,7 +2370,7 @@ EngravingItem* Chord::nextElement()
     case ElementType::FINGERING:
     case ElementType::TEXT:
     case ElementType::BEND: {
-        Note* n = toNote(e->explicitParent());
+        Note* n = toNote(e->ownershipParent());
         if (n == m_notes.front()) {
             if (m_arpeggio) {
                 return m_arpeggio;
@@ -2425,7 +2428,7 @@ EngravingItem* Chord::nextElement()
         break;
 
     case ElementType::ACCIDENTAL:
-        e = e->parentItem();
+        e = toAccidental(e)->note();
     // fall through
 
     case ElementType::NOTE: {
@@ -2470,7 +2473,7 @@ EngravingItem* Chord::prevElement()
     switch (e->type()) {
     case ElementType::NOTE: {
         if (isGrace()) {
-            ChordRest* prev = prevChordRest(this);
+            ChordRest* prev = Navigation::prevChordRest(this);
             if (prev) {
                 if (prev->isChord()) {
                     return toChord(prev)->notes().back();
@@ -2491,7 +2494,7 @@ EngravingItem* Chord::prevElement()
                     return prevNote->bendFor()->frontSegment();
                 }
 
-                ChordRest* prev = prevChordRest(this);
+                ChordRest* prev = Navigation::prevChordRest(this);
                 if (prev) {
                     if (prev->isChord()) {
                         return toChord(prev)->notes().back();
@@ -2687,6 +2690,7 @@ std::vector<NoteEventList> Chord::getNoteEventLists()
     if (notes().empty()) {
         return ell;
     }
+    ell.reserve(notes().size());
     for (size_t i = 0; i < notes().size(); ++i) {
         ell.push_back(NoteEventList(notes()[i]->playEvents()));
     }
@@ -2786,8 +2790,8 @@ Note* Chord::firstGraceOrNote()
 // GRACE NOTES
 //---------------------------------
 
-GraceNotesGroup::GraceNotesGroup(Chord* c)
-    : EngravingItem(ElementType::GRACE_NOTES_GROUP, c), _parent(c) {}
+GraceNotesGroup::GraceNotesGroup(DummyParentOr<Chord> c)
+    : EngravingItem(ElementType::GRACE_NOTES_GROUP, c), _parent(c.as<Chord>()) {}
 
 void GraceNotesGroup::setPos(double x, double y)
 {
