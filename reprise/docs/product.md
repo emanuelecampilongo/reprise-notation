@@ -412,3 +412,8 @@ La build di prova usa la versione applicativa 1.2.0 e un profilo
 dedicato. Il pacchetto Microsoft Store x64 usa la versione registrata
 dalla build completata e aggiunge il quarto componente richiesto
 dallo Store, ottenendo 1.2.0.0. L'identità Store è conservata.
+
+Da 1.2.1, Elimina nella griglia principale di Smart Shape sposta
+lo strumento in Altro. Da Altro si può riordinare, aprire Proprietà
+o riportare lo strumento nella griglia principale. Gli strumenti
+mancanti nei profili precedenti ricompaiono in fondo ad Altro.

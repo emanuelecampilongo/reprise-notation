@@ -51,6 +51,7 @@ StyledGridView {
     property bool empty: !ncells
 
     property bool externalDropBlocked: false
+    property bool allowCellRemoval: true
 
     property bool enableAnimations: true
 
@@ -320,11 +321,15 @@ StyledGridView {
     }
 
     function removeCell(row) {
-        return paletteController.remove(model.modelIndex(row));
+        if (allowCellRemoval) {
+            return paletteController.remove(model.modelIndex(row));
+        }
     }
 
     function removeSelectedCells() {
-        PaletteUtils.removeSelectedItems(paletteController, selectionModel, paletteRootIndex);
+        if (allowCellRemoval) {
+            PaletteUtils.removeSelectedItems(paletteController, selectionModel, paletteRootIndex);
+        }
     }
 
     function focusFirstItem() {
@@ -426,10 +431,15 @@ StyledGridView {
             property var modelIndex: null
             property bool canEdit: true
 
-            items: [
-                { id: "delete", title: qsTrc("palette", "Delete"), icon: IconCode.DELETE_TANK, enabled: contextMenuLoader.canEdit },
-                { id: "properties", title: qsTrc("palette", "Properties…"), enabled: contextMenuLoader.canEdit }
-            ]
+            items: {
+                const menu = [];
+                if (paletteView.allowCellRemoval) {
+                    menu.push({ id: "delete", title: qsTrc("palette", "Delete"), icon: IconCode.DELETE_TANK,
+                                enabled: contextMenuLoader.canEdit });
+                }
+                menu.push({ id: "properties", title: qsTrc("palette", "Properties…"), enabled: contextMenuLoader.canEdit });
+                return menu;
+            }
 
             onHandleMenuItem: function(itemId) {
                 switch(itemId) {

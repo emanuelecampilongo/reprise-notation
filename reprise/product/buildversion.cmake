@@ -10,7 +10,7 @@ if (RECORD_BUILD)
     return()
 endif()
 
-set(version "1.2.0")
+set(version "1.2.1")
 if (EXISTS "${stamp}")
     file(STRINGS "${stamp}" previous LIMIT_COUNT 1)
     if (NOT previous MATCHES "^([0-9]+\\.[0-9]+)\\.([0-9]+)$")

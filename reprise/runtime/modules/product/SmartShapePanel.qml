@@ -93,6 +93,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.min(360, implicitHeight)
                 paletteRootIndex: tool.smartPalette ? tool.smartPalette.additional : null
+                allowCellRemoval: false
                 navigationPanel: extraNavigation
                 navigationRow: 1
             }

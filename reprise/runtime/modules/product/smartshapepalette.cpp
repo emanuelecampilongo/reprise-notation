@@ -6,6 +6,8 @@
 #include "productsettings.h"
 #include "translation.h"
 
+#include <bitset>
+
 namespace reprise {
 namespace {
 using namespace mu::palette;
@@ -60,8 +62,6 @@ public:
     {
         if (index.parent() == m_panel.primary()) {
             m_model.moveRow(index.parent(), index.row(), m_panel.additional(), m_model.rowCount(m_panel.additional()));
-        } else if (index.parent() == m_panel.additional()) {
-            m_model.removeRow(index.row(), index.parent());
         }
     }
 
@@ -88,6 +88,7 @@ SmartShapePalette::SmartShapePalette(const muse::modularity::ContextPtr& context
     using namespace mu::palette;
     auto tree = std::make_shared<PaletteTree>();
     auto settings = productSettings();
+    std::bitset<int(Shape::Count)> available;
     for (int grid = 0; grid < 2; ++grid) {
         auto palette = std::make_shared<Palette>(context, Palette::Type::Line);
         palette->setMag(0.8);
@@ -96,13 +97,24 @@ SmartShapePalette::SmartShapePalette(const muse::modularity::ContextPtr& context
         if (settings.contains(key)) {
             for (const auto& data : settings.value(key).toList()) {
                 const auto cell = PaletteCell::fromMimeData(data.toByteArray(), context);
-                if (cell && cell->element && classifyShape(*cell->element) != Shape::Count) {
+                const auto shape = cell && cell->element ? classifyShape(*cell->element) : Shape::Count;
+                if (shape != Shape::Count) {
                     palette->insertCells(palette->cellsCount(), { cell });
+                    available.set(int(shape));
                 }
             }
         } else {
             for (int i = grid == 0 ? 0 : PRIMARY_SHAPES; i < (grid == 0 ? PRIMARY_SHAPES : int(Shape::Count)); ++i) {
                 if (m_catalog[i]) {
+                    palette->insertCells(palette->cellsCount(), { m_catalog[i] });
+                    available.set(i);
+                }
+            }
+        }
+        if (grid == 1) {
+            // Older versions allowed removing cells from Altro. Restore missing tools there.
+            for (int i = 0; i < int(Shape::Count); ++i) {
+                if (!available.test(i) && m_catalog[i]) {
                     palette->insertCells(palette->cellsCount(), { m_catalog[i] });
                 }
             }
