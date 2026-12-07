@@ -126,20 +126,20 @@ const muse::ui::ToolConfig& NoteInputBarModel::defaultNoteInputConfig()
             { ToggleDot4Command::id, false },
             { ToggleRestCommand::id, true },
             { ToolConfig::____________, true },
-            { ToggleFlat2Command::id, true },
-            { ToggleFlatCommand::id, true },
-            { ToggleNaturalCommand::id, true },
-            { ToggleSharpCommand::id, true },
-            { ToggleSharp2Command::id, true },
+            { ToggleFlat2Command::id, false },
+            { ToggleFlatCommand::id, false },
+            { ToggleNaturalCommand::id, false },
+            { ToggleSharpCommand::id, false },
+            { ToggleSharp2Command::id, false },
             { ToolConfig::____________, true },
             { TOGGLE_TIE_COMMAND, true },
-            { ADD_SLUR_COMMAND, true },
+            { ADD_SLUR_COMMAND, false },
             { TOGGLE_LV_COMMAND, false },
             { ToolConfig::____________, true },
-            { TOGGLE_MARCATO_COMMAND, true },
-            { TOGGLE_SFORZATO_COMMAND, true },
-            { TOGGLE_TENUTO_COMMAND, true },
-            { TOGGLE_STACCATO_COMMAND, true },
+            { TOGGLE_MARCATO_COMMAND, false },
+            { TOGGLE_SFORZATO_COMMAND, false },
+            { TOGGLE_TENUTO_COMMAND, false },
+            { TOGGLE_STACCATO_COMMAND, false },
             { ToolConfig::____________, true },
             { CROSS_STAFF_BEAMING_SUBITEMS, true }, // service
             { TUPLET_SUBITEMS, true },              // service
@@ -147,8 +147,8 @@ const muse::ui::ToolConfig& NoteInputBarModel::defaultNoteInputConfig()
             { ToolConfig::____________, true },
             { USE_VOICE_1_COMMAND, true },
             { USE_VOICE_2_COMMAND, true },
-            { USE_VOICE_3_COMMAND, false },
-            { USE_VOICE_4_COMMAND, false }
+            { USE_VOICE_3_COMMAND, true },
+            { USE_VOICE_4_COMMAND, true }
         };
     }
     return config;

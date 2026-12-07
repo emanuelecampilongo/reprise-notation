@@ -19,7 +19,7 @@ public:
     SmartShapeGesture();
     ~SmartShapeGesture();
     bool handle(mu::notation::IControlledView& view, const mu::notation::INotationPtr& notation, QEvent& event,
-                const mu::palette::PaletteCellPtr& preset, bool eligible, bool magnetic);
+                const mu::palette::PaletteCellPtr& preset, bool eligible);
     bool cancel();
     void forget(const mu::notation::IControlledView& view);
 
@@ -29,7 +29,7 @@ private:
     std::unique_ptr<Drag> m_drag;
     const mu::notation::IControlledView* m_capture = nullptr;
 
-    std::optional<Anchor> locate(const Drag& drag, const QMouseEvent& event, bool magnetic) const;
+    std::optional<Anchor> locate(const Drag& drag, const QMouseEvent& event) const;
     bool commit(Drag& drag, const Anchor& end);
 };
 }

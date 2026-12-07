@@ -113,10 +113,24 @@ Item {
                 }
             }
 
-            iconComponent: StyledIconLabel {
+            iconComponent: Item {
                 width: 24
                 height: width
-                iconCode: pageButton.item ? pageButton.item.icon : IconCode.NONE
+
+                Image {
+                    id: pageIcon
+                    anchors.fill: parent
+                    anchors.margins: 2
+                    source: pageButton.item ? pageButton.item.iconSource : ""
+                    visible: status === Image.Ready
+                    fillMode: Image.PreserveAspectFit
+                }
+
+                StyledIconLabel {
+                    anchors.fill: parent
+                    visible: !pageIcon.visible
+                    iconCode: pageButton.item ? pageButton.item.icon : IconCode.NONE
+                }
             }
 
             function updateNavigationIndex() {

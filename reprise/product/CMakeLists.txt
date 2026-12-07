@@ -11,6 +11,7 @@ target_sources(reprise_product PRIVATE
     ../runtime/modules/product/clefedit.h
     ../runtime/modules/product/cleftool.cpp
     ../runtime/modules/product/cleftool.h
+    ../runtime/modules/product/repeattool.cpp
     ../runtime/modules/product/keyedit.cpp
     ../runtime/modules/product/keyedit.h
     ../runtime/modules/product/timeedit.cpp
@@ -22,7 +23,7 @@ target_sources(reprise_product PRIVATE
     ../runtime/modules/product/smartshapegesture.cpp
     ../runtime/modules/product/smartshapegesture.h
 )
-target_include_directories(reprise_product PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${PROJECT_SOURCE_DIR}/src/palette)
+target_include_directories(reprise_product PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} PRIVATE ${PROJECT_SOURCE_DIR}/src/palette ${PROJECT_SOURCE_DIR}/src/engraving)
 target_link_libraries(reprise_product PRIVATE Qt::Qml Qt::Widgets engraving notation notationscene_qml palette)
 if (MUE_BUILD_REPRISE_BRIDGE AND NOT MUE_CONFIGURATION_IS_APPWEB AND MUE_BUILD_NOTATIONSCENE_QML)
     target_link_libraries(reprise_product PRIVATE reprise_bridge)

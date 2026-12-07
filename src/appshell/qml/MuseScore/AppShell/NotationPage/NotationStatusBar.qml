@@ -35,10 +35,9 @@ Item {
 
     property bool viewOnly: false
 
-    readonly property color accent: ui.theme.accentColor
     Rectangle {
         anchors.fill: parent
-        color: root.accent
+        color: ui.theme.backgroundPrimaryColor
     }
 
     NotationStatusBarModel {
@@ -59,14 +58,6 @@ Item {
         order: 0
         direction: NavigationPanel.Horizontal
         section: navSec
-    }
-
-    Rectangle {
-        anchors.top: statusBarRow.top
-        anchors.bottom: statusBarRow.bottom
-        anchors.right: parent.right
-        x: statusBarRow.x + onlineSoundsStatusView.x - statusBarRow.spacing
-        color: ui.theme.backgroundPrimaryColor
     }
 
     RowLayout {
@@ -90,16 +81,7 @@ Item {
         PlaybackLoadingInfo {
             id: playbackLoadingInfo
             Layout.fillWidth: false
-
-            enabled: !root.viewOnly
-
-            onStarted: {
-                visible = true
-            }
-
-            onFinished: {
-                visible = false
-            }
+            visible: !root.viewOnly && playbackLoadingInfo.loading
         }
 
         SeparatorLine { 

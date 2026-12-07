@@ -7,8 +7,8 @@ import Reprise.Product as Reprise
 StyledDialogView {
     id: root
 
-    title: contents.item?.timeSignature ? "Cambia indicazione metrica"
-                                        : (contents.item?.keySignature ? "Cambia tonalità" : "Cambia chiave")
+    title: contents.item?.timeSignature ? qsTrc("reprise/time", "Change Time Signature")
+                                        : (contents.item?.keySignature ? qsTrc("reprise/key", "Change Key Signature") : qsTrc("reprise/clef", "Change Clef"))
     resizable: false
     margins: 16
     contentWidth: contents.item ? contents.item.implicitWidth : 384

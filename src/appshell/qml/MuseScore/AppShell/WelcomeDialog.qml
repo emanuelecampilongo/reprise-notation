@@ -44,9 +44,10 @@ StyledDialogView {
         spacing: 16
 
         Image {
-            source: "qrc:/resources/appIcon.png"
-            sourceSize.width: 64
-            sourceSize.height: 64
+            source: "qrc:/resources/repriseAppIcon.svg"
+            Layout.preferredWidth: 64
+            Layout.preferredHeight: 64
+            sourceSize: Qt.size(128, 128)
             Layout.alignment: Qt.AlignHCenter
         }
 

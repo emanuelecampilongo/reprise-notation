@@ -191,7 +191,7 @@ bool applyKeySignature(mu::notation::INotationUndoStack& undo, Measure& first, M
         }
     }
 
-    undo.prepareChanges(muse::TranslatableString("reprise", "Cambia tonalità"));
+    undo.prepareChanges(muse::TranslatableString("reprise/key", "Change Key Signature"));
     Transaction* tx = score->transactionManager()->currentTransaction();
     if (!tx || (options.transpose && !transposeContent(*tx, *score, first, end, key))) {
         undo.rollbackChanges();

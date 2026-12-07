@@ -21,6 +21,7 @@
  */
 
 #include "appshellmodule.h"
+#include "appshelltypes.h"
 
 #include <QQmlEngine>
 #include <string>
@@ -77,7 +78,9 @@ void AppShellModule::resolveImports()
         ir->registerPageUri(Uri("musescore://notation/review"));
         ir->registerPageUri(Uri("musescore://sequencer"));
         ir->registerPageUri(Uri("musescore://publish"));
-        ir->registerPageUri(Uri("musescore://devtools"));
+        if (repriseDevelopmentUiEnabled()) {
+            ir->registerPageUri(Uri("musescore://devtools"));
+        }
 
         ir->registerQmlUri(Uri("musescore://about/reprise"), "MuseScore.AppShell", "AboutRepriseDialog");
         ir->registerQmlUri(Uri("musescore://about/musescore"), "MuseScore.AppShell", "AboutDialog");

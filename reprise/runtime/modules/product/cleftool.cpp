@@ -3,9 +3,12 @@
 #include "cleftool.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
+#include <unordered_set>
 
 #include <QCoreApplication>
+#include <QContextMenuEvent>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFileInfo>
@@ -15,23 +18,30 @@
 #include <QKeyEvent>
 #include <QMessageBox>
 #include <QMouseEvent>
+#include <QStyleHints>
 #include <QMimeData>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QWindow>
 
 #include "engraving/dom/clef.h"
+#include "engraving/dom/note.h"
+#include "engraving/dom/chord.h"
 #include "engraving/dom/keysig.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/score.h"
+#include "engraving/dom/segment.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/stafftype.h"
 #include "engraving/dom/timesig.h"
+#include "engraving/dom/tempotext.h"
+#include "engraving/types/constants.h"
 #include "engraving/types/typesconv.h"
 #include "global/iglobalconfiguration.h"
 #include "log.h"
 #include "extensions/iextensionsregister.h"
 #include "notation/inotationelements.h"
+#include "notation/inotationconfiguration.h"
 #include "notation/inotationinteraction.h"
 #include "notation/inotationnoteinput.h"
 #include "notation/inotationselection.h"
@@ -687,7 +697,7 @@ public:
             const auto* palette = m_tool->m_smartPalette.data();
             if (m_tool->m_smartGesture->handle(m_view, m_tool->project()->currentNotation(), event,
                                                m_tool->smartActive() && palette ? palette->preset() : nullptr,
-                                               eligible, m_tool->m_magnetic)) {
+                                               eligible)) {
                 return true;
             }
             if (m_tool->smartActive()) {
@@ -702,6 +712,43 @@ public:
             && static_cast<QMouseEvent&>(event).button() == Qt::LeftButton) {
             m_release = false;
             return true;
+        }
+        if (m_tool && m_tool->articulationActive()) {
+            return handleArticulation(event, eligible);
+        }
+        m_articulationPress.reset();
+        if (m_tool && m_tool->expressionActive()) {
+            return handleExpression(event, eligible);
+        }
+        if (m_tool && m_tool->repeatActive()) {
+            if (!eligible) {
+                return false;
+            }
+            if (event.type() == QEvent::ContextMenu) {
+                auto range = std::exchange(m_range, std::nullopt);
+                return m_tool->repeatContextMenu(m_view, static_cast<const QContextMenuEvent&>(event), range);
+            }
+            if (event.type() == QEvent::MouseButtonPress || event.type() == QEvent::MouseButtonDblClick) {
+                const auto& mouse = static_cast<const QMouseEvent&>(event);
+                if (mouse.modifiers() != Qt::NoModifier) {
+                    m_range.reset();
+                    return false;
+                }
+                if (event.type() == QEvent::MouseButtonPress) {
+                    // Native clicks still select normally; remember the whole range for a subsequent double/right click.
+                    m_range = m_tool->repeatRange(m_view, mouse.position(), mouse.button() != Qt::RightButton);
+                    return false;
+                }
+                if (mouse.button() == Qt::LeftButton) {
+                    auto clicked = m_tool->repeatRange(m_view, mouse.position(), false);
+                    auto range = std::exchange(m_range, std::nullopt);
+                    if (clicked) {
+                        m_release = m_tool->openRepeat(range ? *range : *clicked);
+                        return m_release;
+                    }
+                }
+            }
+            return false;
         }
         if (event.type() != QEvent::MouseButtonPress && event.type() != QEvent::MouseButtonDblClick) {
             return false;
@@ -723,6 +770,10 @@ public:
     void cancelGesture() override
     {
         m_range.reset();
+        m_articulationPress.reset();
+        if (std::exchange(m_articulationLasso, false) && m_view.notationInteraction()->isDragStarted()) {
+            m_view.notationInteraction()->endDrag();
+        }
         if (m_tool) {
             m_tool->m_smartGesture->forget(m_view);
         }
@@ -730,8 +781,141 @@ public:
     void mouseUngrabbed() override { m_release = false; cancelGesture(); }
 
 private:
+    struct ArticulationPress {
+        QPointF position;
+        bool blank;
+        bool preservesSelection;
+    };
+
+    bool handleExpression(QEvent& event, bool eligible)
+    {
+        if (!eligible || event.type() != QEvent::MouseButtonDblClick) {
+            return false;
+        }
+        const auto& mouse = static_cast<QMouseEvent&>(event);
+        if (mouse.button() != Qt::LeftButton || mouse.modifiers() != Qt::NoModifier) {
+            return false;
+        }
+        const auto notation = m_tool->project()->currentNotation();
+        const auto interaction = m_view.notationInteraction();
+        if (!notation || notation->interaction() != interaction || interaction->isEditingElement()
+            || interaction->isGripEditStarted()) {
+            return false;
+        }
+
+        const auto position = m_view.toLogical(mouse.position());
+        const auto config = muse::modularity::globalIoc()->resolve<INotationConfiguration>(CLEF_MODULE);
+        const float width = (config ? config->selectionProximity() * 0.5 : 4.0) / m_view.currentScaling();
+        EngravingItem* anchor = interaction->hitElement(position, width);
+        if (!anchor || anchor->isMeasure()) {
+            const Score* score = notation->elements()->msScore();
+            staff_idx_t staff = muse::nidx;
+            Segment* segment = nullptr;
+            if (!score || !score->pos2measure(position, &staff, nullptr, &segment, nullptr)
+                || !segment || staff >= score->nstaves()) {
+                return false;
+            }
+            anchor = nullptr;
+            for (track_idx_t track = staff * VOICES; track < (staff + 1) * VOICES; ++track) {
+                if (auto* item = segment->element(track); item && (item->isChord() || item->isRest())) {
+                    anchor = item;
+                    break;
+                }
+            }
+        }
+        if (!anchor || !(anchor->isNote() || anchor->isChord() || anchor->isRest())) {
+            return false;
+        }
+        m_release = m_tool->openExpression(notation, anchor);
+        return m_release;
+    }
+
+    bool handleArticulation(QEvent& event, bool eligible)
+    {
+        if (!eligible) {
+            return false;
+        }
+        const auto notation = m_tool->project()->currentNotation();
+        const auto interaction = m_view.notationInteraction();
+        if (!notation || notation->interaction() != interaction || interaction->isEditingElement()
+            || interaction->isGripEditStarted()) {
+            return false;
+        }
+
+        const auto type = event.type();
+        if (type != QEvent::MouseButtonPress && type != QEvent::MouseMove
+            && type != QEvent::MouseButtonRelease && type != QEvent::MouseButtonDblClick) {
+            return false;
+        }
+        const auto& mouse = static_cast<QMouseEvent&>(event);
+        const auto position = m_view.toLogical(mouse.position());
+        if (type == QEvent::MouseMove) {
+            if (!m_articulationPress) {
+                return false;
+            }
+            if (!m_articulationPress->blank || mouse.buttons() != Qt::LeftButton
+                || mouse.modifiers() != Qt::NoModifier) {
+                return m_articulationPress->preservesSelection;
+            }
+            if (!m_articulationLasso && (mouse.position() - m_articulationPress->position).manhattanLength()
+                >= QGuiApplication::styleHints()->startDragDistance()) {
+                interaction->startDrag({}, muse::PointF(), [](const EngravingItem*) { return false; });
+                m_articulationLasso = true;
+            }
+            if (m_articulationLasso) {
+                interaction->drag(m_view.toLogical(m_articulationPress->position), position, DragMode::BothXY);
+                return true;
+            }
+            return m_articulationPress->preservesSelection;
+        }
+        if (mouse.button() != Qt::LeftButton) {
+            return false;
+        }
+        if (type == QEvent::MouseButtonRelease) {
+            const auto press = std::exchange(m_articulationPress, std::nullopt);
+            const bool lasso = std::exchange(m_articulationLasso, false);
+            if (press && press->preservesSelection) {
+                // If we consumed the press, the native controller has no matching drag to finalize.
+                if (lasso && interaction->isDragStarted()) {
+                    interaction->endDrag();
+                }
+                return true;
+            }
+            return false;
+        }
+
+        const auto config = muse::modularity::globalIoc()->resolve<INotationConfiguration>(CLEF_MODULE);
+        const float width = (config ? config->selectionProximity() * 0.5 : 4.0) / m_view.currentScaling();
+        EngravingItem* hit = interaction->hitElement(position, width);
+        const auto selection = interaction->selection();
+        const bool plainClick = mouse.modifiers() == Qt::NoModifier;
+        const bool targetingSelection = plainClick && (selection->isRange()
+            ? selection->range()->containsPoint(position)
+            : hit && hit->isNote() && hit->selected() && selection->notes().size() > 1);
+        if (type == QEvent::MouseButtonPress) {
+            // The first click of a double click must not collapse an existing target range.
+            const bool preserve = targetingSelection && !m_tool->articulationSource().isEmpty();
+            m_articulationPress = ArticulationPress { mouse.position(), plainClick && (!hit || hit->isMeasure()), preserve };
+            return preserve;
+        }
+        m_articulationPress.reset();
+        if (!plainClick || m_tool->articulationSource().isEmpty()) {
+            return false;
+        }
+        if (!targetingSelection) {
+            if (!hit || !hit->isNote()) {
+                return false;
+            }
+            interaction->select({ hit }, SelectType::REPLACE, hit->staffIdx());
+        }
+        m_release = m_tool->openArticulation(notation);
+        return m_release;
+    }
+
     QPointer<ClefTool> m_tool;
     IControlledView& m_view;
+    std::optional<ArticulationPress> m_articulationPress;
+    bool m_articulationLasso = false;
     std::optional<ClefTool::RangeSnapshot> m_range;
     bool m_release = false;
 };
@@ -762,7 +946,7 @@ void ClefTool::init()
     const auto playback = muse::modularity::ioc(iocContext())->resolve<mu::playback::IPlaybackController>(CLEF_MODULE);
     if (playback) {
         playback->isPlayingChanged().onReceive(this, [this](bool playing) {
-            if (playing && smartActive()) {
+            if (playing && (smartActive() || articulationActive() || expressionActive() || repeatActive())) {
                 disarm();
             }
         });
@@ -832,29 +1016,39 @@ void ClefTool::reload()
     const bool keyWasHidden = hides(mu::palette::Palette::Type::KeySig);
     const bool timeWasHidden = hides(mu::palette::Palette::Type::TimeSig);
     const bool shapesWereHidden = smartButtonEnabled() && m_hideShapes;
+    const bool articulationsWereHidden = articulationButtonEnabled() && m_hideArticulations;
+    const bool expressionsWereHidden = expressionButtonEnabled() && m_hideExpressions;
+    const bool repeatsWereHidden = repeatButtonEnabled() && m_hideRepeats;
     const bool toolbarWasVisible = m_panelEnabled;
     QSettings settings = productSettings();
     const auto extensions = muse::modularity::globalIoc()->resolve<muse::extensions::IExtensionsRegister>(CLEF_MODULE);
     m_panelEnabled = extensions && extensions->exists(CLEF_PLUGIN) && extensions->isEnabled(CLEF_PLUGIN)
-                     && settings.value(PANEL, true).toBool();
-    m_buttonEnabled = settings.value(BUTTON, true).toBool();
-    m_hidePalette = settings.value(HIDE_PALETTE, false).toBool();
-    m_finale = settings.value(FINALE, false).toBool();
-    m_keyButtonEnabled = settings.value(KEY_BUTTON, true).toBool();
-    m_hideKeyPalette = settings.value(KEY_HIDE_PALETTE, false).toBool();
-    m_timeButtonEnabled = settings.value(TIME_BUTTON, true).toBool();
-    m_hideTimePalette = settings.value(TIME_HIDE_PALETTE, false).toBool();
-    m_timeFinale = settings.value(TIME_FINALE, false).toBool();
-    m_smartEnabled = settings.value(SHAPE_BUTTON, true).toBool();
-    m_hideShapes = settings.value(SHAPE_HIDE_PALETTE, true).toBool();
-    m_magnetic = settings.value(SHAPE_MAGNETIC, true).toBool();
-    m_keyOptions = { settings.value(KEY_FINALE, false).toBool(), settings.value(KEY_NATURALS, false).toBool(),
-                     settings.value(KEY_DOUBLE_BARLINE, false).toBool(), false };
+                     && pluginOptionEnabled(settings, PANEL);
+    m_buttonEnabled = pluginOptionEnabled(settings, BUTTON);
+    m_hidePalette = pluginOptionEnabled(settings, HIDE_PALETTE);
+    m_finale = pluginOptionEnabled(settings, FINALE);
+    m_keyButtonEnabled = pluginOptionEnabled(settings, KEY_BUTTON);
+    m_hideKeyPalette = pluginOptionEnabled(settings, KEY_HIDE_PALETTE);
+    m_timeButtonEnabled = pluginOptionEnabled(settings, TIME_BUTTON);
+    m_hideTimePalette = pluginOptionEnabled(settings, TIME_HIDE_PALETTE);
+    m_timeFinale = pluginOptionEnabled(settings, TIME_FINALE);
+    m_smartEnabled = pluginOptionEnabled(settings, SHAPE_BUTTON);
+    m_hideShapes = pluginOptionEnabled(settings, SHAPE_HIDE_PALETTE);
+    m_articulationEnabled = pluginOptionEnabled(settings, ARTICULATION_BUTTON);
+    m_hideArticulations = pluginOptionEnabled(settings, ARTICULATION_HIDE_PALETTE);
+    m_expressionEnabled = pluginOptionEnabled(settings, EXPRESSION_BUTTON);
+    m_hideExpressions = pluginOptionEnabled(settings, EXPRESSION_HIDE_PALETTE);
+    m_repeatEnabled = pluginOptionEnabled(settings, REPEAT_BUTTON);
+    m_hideRepeats = pluginOptionEnabled(settings, REPEAT_HIDE_PALETTE);
+    m_repeatContext = pluginOptionEnabled(settings, REPEAT_CONTEXT_MENU);
+    m_keyOptions = { pluginOptionEnabled(settings, KEY_FINALE), pluginOptionEnabled(settings, KEY_NATURALS),
+                     pluginOptionEnabled(settings, KEY_DOUBLE_BARLINE), false };
     if ((clefActive() && !buttonEnabled()) || (keyActive() && !keyButtonEnabled()) || (timeActive() && !timeButtonEnabled())) {
         m_armed = Tool::None;
         cancelPicker();
     }
-    if (smartActive() && !smartButtonEnabled()) {
+    if ((smartActive() && !smartButtonEnabled()) || (articulationActive() && !articulationButtonEnabled())
+        || (expressionActive() && !expressionButtonEnabled()) || (repeatActive() && !repeatButtonEnabled())) {
         disarm();
     }
     emit stateChanged();
@@ -862,7 +1056,10 @@ void ClefTool::reload()
         m_toolbarVisibilityChanged.notify();
     }
     if (previouslyHidden != hides(mu::palette::Palette::Type::Clef) || keyWasHidden != hides(mu::palette::Palette::Type::KeySig)
-        || timeWasHidden != hides(mu::palette::Palette::Type::TimeSig) || shapesWereHidden != (smartButtonEnabled() && m_hideShapes)) {
+        || timeWasHidden != hides(mu::palette::Palette::Type::TimeSig) || shapesWereHidden != (smartButtonEnabled() && m_hideShapes)
+        || articulationsWereHidden != (articulationButtonEnabled() && m_hideArticulations)
+        || expressionsWereHidden != (expressionButtonEnabled() && m_hideExpressions)
+        || repeatsWereHidden != (repeatButtonEnabled() && m_hideRepeats)) {
         m_paletteChanged.notify();
     }
 }
@@ -876,16 +1073,20 @@ void ClefTool::toggle(Tool tool)
 
     const auto notation = project()->currentNotation();
     if (!notation || (tool == Tool::Clef && !buttonEnabled()) || (tool == Tool::KeySignature && !keyButtonEnabled())
-        || (tool == Tool::TimeSignature && !timeButtonEnabled()) || (tool == Tool::SmartShape && !smartButtonEnabled())) {
+        || (tool == Tool::TimeSignature && !timeButtonEnabled()) || (tool == Tool::SmartShape && !smartButtonEnabled())
+        || (tool == Tool::Articulation && !articulationButtonEnabled())
+        || (tool == Tool::Expression && !expressionButtonEnabled()) || (tool == Tool::Repeat && !repeatButtonEnabled())) {
         return;
     }
-    if (tool == Tool::SmartShape) {
+    if (tool == Tool::SmartShape || tool == Tool::Articulation || tool == Tool::Expression || tool == Tool::Repeat) {
         const auto playback = muse::modularity::ioc(iocContext())->resolve<mu::playback::IPlaybackController>(CLEF_MODULE);
         if (playback && playback->isPlaying()) {
             return;
         }
     }
     cancelPicker();
+    cancelArticulation();
+    cancelRepeat();
     const auto interaction = notation->interaction();
     interaction->noteInput()->endNoteInput();
     interaction->endEditElement();
@@ -911,6 +1112,8 @@ void ClefTool::disarm()
         m_toolbarVisibilityChanged.notify();
     }
     cancelPicker();
+    cancelArticulation();
+    cancelRepeat();
     emit stateChanged();
 }
 
@@ -918,6 +1121,193 @@ const muse::Uri& ClefTool::pickerUri()
 {
     static const muse::Uri uri("musescore://reprise/clefpicker");
     return uri;
+}
+
+const muse::Uri& ClefTool::articulationUri()
+{
+    static const muse::Uri uri("musescore://reprise/articulations");
+    return uri;
+}
+
+QUrl ClefTool::articulationSource() const
+{
+    const auto toolbar = source();
+    if (toolbar.isEmpty()) {
+        return {};
+    }
+    const QFileInfo dialog(toolbar.resolved(QUrl("ArticulationDialog.qml")).toLocalFile());
+    if (!dialog.isFile() || QFileInfo(dialog.canonicalFilePath()).absolutePath() != QFileInfo(toolbar.toLocalFile()).absolutePath()) {
+        return {};
+    }
+    return QUrl::fromLocalFile(dialog.canonicalFilePath());
+}
+
+SmartShapePalette* ClefTool::articulationPalette() const
+{
+    if (!m_articulationPalette) {
+        m_articulationPalette = new SmartShapePalette(iocContext(), const_cast<ClefTool*>(this), SmartShapePalette::Mode::Articulation);
+    }
+    return m_articulationPalette;
+}
+
+SmartShapePalette* ClefTool::expressionPalette() const
+{
+    if (!m_expressionPalette) {
+        m_expressionPalette = new SmartShapePalette(iocContext(), const_cast<ClefTool*>(this), SmartShapePalette::Mode::Expression);
+    }
+    return m_expressionPalette;
+}
+
+bool ClefTool::openExpression(const INotationPtr& notation, EngravingItem* anchor)
+{
+    if (m_articulationTarget) {
+        return true;
+    }
+    if (!expressionActive() || !notation || notation != project()->currentNotation() || !interactive()
+        || !anchor || articulationSource().isEmpty()) {
+        return false;
+    }
+    const Score* score = notation->elements()->msScore();
+    if (!score || score->readOnly()) {
+        return false;
+    }
+    if (anchor->isChord()) {
+        anchor = toChord(anchor)->upNote();
+        if (!anchor) {
+            return false;
+        }
+    }
+    notation->interaction()->select({ anchor }, SelectType::REPLACE, anchor->staffIdx());
+    m_articulationTarget = ArticulationTarget { notation, notation->undoStack()->currentStateIndex(), {}, anchor };
+    auto opened = interactive()->open(articulationUri());
+    opened.onResolve(this, [this](const muse::Val&) { m_articulationTarget.reset(); });
+    opened.onReject(this, [this](int, const std::string&) { m_articulationTarget.reset(); });
+    return true;
+}
+
+bool ClefTool::openArticulation(const INotationPtr& notation)
+{
+    if (m_articulationTarget) {
+        return true;
+    }
+    if (!articulationActive() || !notation || notation != project()->currentNotation() || !interactive()
+        || articulationSource().isEmpty()) {
+        return false;
+    }
+    const Score* score = notation->elements()->msScore();
+    auto notes = notation->interaction()->selection()->notes();
+    if (notes.empty() || !score || score->readOnly()) {
+        return false;
+    }
+    m_articulationTarget = ArticulationTarget { notation, notation->undoStack()->currentStateIndex(), std::move(notes) };
+    auto opened = interactive()->open(articulationUri());
+    opened.onResolve(this, [this](const muse::Val&) { m_articulationTarget.reset(); });
+    opened.onReject(this, [this](int, const std::string&) { m_articulationTarget.reset(); });
+    return true;
+}
+
+namespace {
+const TempoText* expressionTempoTemplate(const mu::palette::PaletteCellPtr& chosen)
+{
+    if (!chosen || !chosen->element || chosen->element->type() != ElementType::TEMPO_TEXT) {
+        return nullptr;
+    }
+    const auto* tempo = static_cast<const TempoText*>(chosen->element.get());
+    return tempo->isNormal() && !tempo->isRelative() ? tempo : nullptr;
+}
+
+double quarterNotesPerBeat(const TempoText& tempo)
+{
+    if (tempo.tempoBpm() > 0) {
+        const auto duration = tempo.duration();
+        if (duration.isValid() && duration.fraction().toDouble() > 0) {
+            return 4.0 * duration.fraction().toDouble();
+        }
+    }
+    return 1.0; // Named tempi express playback speed in quarter-note beats.
+}
+}
+
+QVariantMap ClefTool::expressionTempoInfo(const QString& groupId, const QString& toolId)
+{
+    if (!expressionActive()) {
+        return {};
+    }
+    const auto* tempo = expressionTempoTemplate(expressionPalette()->cell(groupId, toolId));
+    if (!tempo) {
+        return {};
+    }
+    const double ratio = quarterNotesPerBeat(*tempo);
+    return {
+        { "bpm", tempo->tempoBpm() > 0 ? tempo->tempoBpm() : tempo->tempo().val * 60.0 },
+        { "min", std::ceil(Constants::MIN_TEMPO.val * 60.0 / ratio * 10.0) / 10.0 },
+        { "max", std::floor(Constants::MAX_TEMPO.val * 60.0 / ratio * 10.0) / 10.0 },
+    };
+}
+
+bool ClefTool::applyArticulation(const QString& groupId, const QString& toolId, double tempoBpm)
+{
+    if ((!articulationActive() && !expressionActive()) || !m_articulationTarget) {
+        return false;
+    }
+    const auto notation = m_articulationTarget->notation.lock();
+    if (!notation || notation != project()->currentNotation()
+        || notation->undoStack()->currentStateIndex() != m_articulationTarget->undoIndex) {
+        return false;
+    }
+
+    const auto interaction = notation->interaction();
+    if (expressionActive()) {
+        const auto* anchor = m_articulationTarget->expressionAnchor;
+        const auto chosen = expressionPalette()->cell(groupId, toolId);
+        if (!anchor || interaction->selection()->element() != anchor || !chosen || !chosen->element) {
+            return false;
+        }
+        if (const auto* tempo = expressionTempoTemplate(chosen); tempo && tempoBpm != 0) {
+            const double bps = tempoBpm * quarterNotesPerBeat(*tempo) / 60.0;
+            if (!std::isfinite(bps) || bps < Constants::MIN_TEMPO.val - 1e-8 || bps > Constants::MAX_TEMPO.val + 1e-8) {
+                return false;
+            }
+            // Never mutate the shared palette template and let the native note/rest drop own undo and playback updates.
+            const auto copy = std::unique_ptr<TempoText>(tempo->clone());
+            if (tempo->tempoBpm() > 0) {
+                const auto xml = copy->xmlText().toQString();
+                copy->setXmlText(muse::String::fromQString(
+                    xml.left(xml.lastIndexOf('=') + 1) + QLatin1Char(' ') + QString::number(tempoBpm)));
+            }
+            copy->setTempo(BeatsPerSecond(bps));
+            return interaction->applyPaletteElement(copy.get());
+        }
+        return interaction->applyPaletteElement(chosen->element.get());
+    }
+    const auto notes = interaction->selection()->notes();
+    const auto chosen = articulationPalette()->cell(groupId, toolId);
+    if (!chosen || !chosen->element || notes != m_articulationTarget->notes) {
+        return false;
+    }
+
+    // Fingerings and jazz chord lines target notes; the other marks are applied once per chord.
+    std::vector<EngravingItem*> targets;
+    std::unordered_set<const Chord*> chords;
+    const bool perNote = chosen->element->isFingering() || chosen->element->isChordLine();
+    for (auto* note : notes) {
+        if (note && note->chord() && (perNote || chords.insert(note->chord()).second)) {
+            targets.push_back(note);
+        }
+    }
+    if (targets.empty()) {
+        return false;
+    }
+    interaction->select(targets, SelectType::REPLACE);
+    return interaction->applyPaletteElement(chosen->element.get());
+}
+
+void ClefTool::cancelArticulation()
+{
+    if (m_articulationTarget) {
+        m_articulationTarget.reset();
+        interactive()->close(articulationUri());
+    }
 }
 
 void ClefTool::cancelPicker()
@@ -937,7 +1327,13 @@ bool ClefTool::hides(mu::palette::Palette::Type type) const
 
 bool ClefTool::hides(const EngravingItem& element) const
 {
-    return smartButtonEnabled() && m_hideShapes && classifyShape(element) != Shape::Count;
+    return (smartButtonEnabled() && m_hideShapes && classifyShape(element) != Shape::Count)
+           || (articulationButtonEnabled() && m_hideArticulations && articulationPalette()->containsArticulation(element))
+           || (expressionButtonEnabled() && m_hideExpressions
+               && (element.type() == ElementType::DYNAMIC || element.type() == ElementType::EXPRESSION
+                   || element.type() == ElementType::PLAYTECH_ANNOTATION || element.type() == ElementType::TEMPO_TEXT)
+               && expressionPalette()->containsExpression(element))
+           || (repeatButtonEnabled() && m_hideRepeats && repeatPaletteHas(element));
 }
 
 void ClefTool::nativeElementApplied()
@@ -1119,18 +1515,18 @@ bool ClefTool::openPicker(IControlledView& view, const QMouseEvent& event, const
                         options.transpose = keys->transposeRequested();
                         if ((options.transpose && !keys->canTranspose())
                             || !applyKeySignature(*current->undoStack(), *first, last, keys->key(), options)) {
-                            QMessageBox::information(nullptr, muse::qtrc("reprise/key", "Cambia tonalità"),
-                                                     muse::qtrc("reprise/key", "Impossibile applicare il cambio di tonalità mantenendo i confini o l’altezza delle note."));
+                            QMessageBox::information(nullptr, muse::qtrc("reprise/key", "Change Key Signature"),
+                                                     muse::qtrc("reprise/key", "Could not change the key signature while preserving the boundaries or note pitches."));
                         }
                     } else if (tool == Tool::TimeSignature) {
                         const auto* times = static_cast<TimePickerModel*>(model);
                         if (!applyTimeSignature(*current->undoStack(), *first, last, times->signature())) {
-                            QMessageBox::information(nullptr, muse::qtrc("reprise/time", "Cambia indicazione metrica"),
-                                                     muse::qtrc("reprise/time", "L’indicazione metrica non è stata applicata. Controlla che l’intervallo possa essere suddiviso in battute intere senza spostare la musica successiva."));
+                            QMessageBox::information(nullptr, muse::qtrc("reprise/time", "Change Time Signature"),
+                                                     muse::qtrc("reprise/time", "The time signature was not applied. Check that the range can be divided into whole measures without moving the music that follows."));
                         }
                     } else if (!applyClef(*current->undoStack(), *staff, *first, last, ClefType(model->selected()))) {
-                        QMessageBox::information(nullptr, muse::qtrc("reprise/clef", "Cambia chiave"),
-                                                 muse::qtrc("reprise/clef", "Impossibile applicare la chiave mantenendo i confini della partitura."));
+                        QMessageBox::information(nullptr, muse::qtrc("reprise/clef", "Change Clef"),
+                                                 muse::qtrc("reprise/clef", "Could not apply the clef without changing the score boundaries."));
                     }
                 }
             }

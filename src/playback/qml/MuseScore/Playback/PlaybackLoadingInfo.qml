@@ -32,19 +32,10 @@ import Muse.UiComponents
 RowLayout {
     id: root
 
-    signal started()
-    signal finished()
+    readonly property bool loading: model.loading
 
     PlaybackLoadingModel {
         id: model
-
-        onStarted: {
-            root.started()
-        }
-
-        onFinished: {
-            root.finished()
-        }
     }
 
     Component.onCompleted: {
@@ -65,9 +56,9 @@ RowLayout {
         padding: 2
 
         background: Rectangle {
-            color: ui.theme.accentColor
+            color: ui.theme.backgroundPrimaryColor
             radius: 3
-            border.color: "#66000000"
+            border.color: ui.theme.strokeColor
         }
 
         contentItem: Item {
@@ -77,7 +68,7 @@ RowLayout {
                 width: parent.width * progress.position
                 height: parent.height
                 radius: 2
-                color: "white"
+                color: ui.theme.accentColor
             }
         }
     }
@@ -87,9 +78,7 @@ RowLayout {
         Layout.fillWidth: true
 
         text: model.progressTitle
-        color: "white"
-        style: Text.Outline
-        styleColor: "#a6000000"
+        color: ui.theme.fontPrimaryColor
         verticalAlignment: Text.AlignVCenter
         horizontalAlignment: Text.AlignLeft
     }

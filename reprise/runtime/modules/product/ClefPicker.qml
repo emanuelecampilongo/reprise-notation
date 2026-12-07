@@ -236,7 +236,7 @@ Item {
             PopupButton {
                 id: more
 
-                text: "Altro"
+                text: qsTrc("reprise/picker", "More")
                 x: primaryGrid.cellX(primaryGrid.extraIndex)
                 y: primaryGrid.cellY(primaryGrid.extraIndex)
                 width: 2 * root.tileWidth
@@ -267,7 +267,7 @@ Item {
 
                         FlatButton {
                             Layout.fillWidth: true
-                            text: "Crea indicazione metrica"
+                            text: qsTrc("reprise/picker", "Create a time signature")
                             visible: root.timeSignature
                             navigation.panel: extraNavigation
                             navigation.row: 0
@@ -280,7 +280,7 @@ Item {
 
                         FlatButton {
                             Layout.fillWidth: true
-                            text: "Aggiungi alla griglia"
+                            text: qsTrc("reprise/picker", "Add to grid")
                             enabled: root.pickerModel?.isAdditionalSelected ?? false
                             navigation.panel: extraNavigation
                             navigation.row: 1
@@ -301,7 +301,7 @@ Item {
 
                         FlatButton {
                             Layout.alignment: Qt.AlignRight
-                            text: root.timeSignature ? "Usa indicazione metrica" : "Usa chiave"
+                            text: root.timeSignature ? qsTrc("reprise/picker", "Use time signature") : qsTrc("reprise/picker", "Use clef")
                             enabled: root.pickerModel?.isAdditionalSelected ?? false
                             navigation.panel: extraNavigation
                             navigation.row: additionalGrid.navigationOffset + Math.ceil(additionalGrid.count / root.columns)
@@ -323,7 +323,7 @@ Item {
 
         CheckBox {
             Layout.fillWidth: true
-            text: "Trasporta il contenuto alla tonalità\n(Più vicino)"
+            text: qsTrc("reprise/picker", "Transpose notes to the selected key\n(Closest interval)")
             visible: root.keySignature
             checked: root.transposeRequested
             navigation.panel: controlsNavigation
@@ -337,7 +337,7 @@ Item {
             visible: root.keySignature && root.transposeRequested && !(root.pickerModel?.canTranspose ?? false)
             horizontalAlignment: Text.AlignLeft
             wrapMode: Text.WordWrap
-            text: "Scegli una tonalità di arrivo. Il trasporto richiede un rigo con note di altezza definita."
+            text: qsTrc("reprise/picker", "Choose a target key. Transposition requires a staff with pitched notes.")
         }
 
         RowLayout {
@@ -347,7 +347,7 @@ Item {
             }
 
             FlatButton {
-                text: "Annulla"
+                text: qsTrc("reprise/picker", "Cancel")
                 navigation.panel: controlsNavigation
                 navigation.row: 1
                 navigation.column: 1

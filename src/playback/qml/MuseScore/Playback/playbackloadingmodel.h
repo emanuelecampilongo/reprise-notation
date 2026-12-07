@@ -39,6 +39,7 @@ class PlaybackLoadingModel : public QObject, public muse::async::Asyncable, publ
     Q_PROPERTY(int currentProgress READ currentProgress NOTIFY currentProgressChanged)
     Q_PROPERTY(int totalProgress READ totalProgress NOTIFY totalProgressChanged)
     Q_PROPERTY(QString progressTitle READ progressTitle NOTIFY progressTitleChanged)
+    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
 
     muse::ContextInject<IPlaybackController> playbackController = { this };
 
@@ -50,6 +51,7 @@ public:
     int currentProgress() const;
     int totalProgress() const;
     QString progressTitle() const;
+    bool loading() const;
 
     Q_INVOKABLE void load();
 
@@ -58,16 +60,17 @@ signals:
     void totalProgressChanged();
     void progressTitleChanged();
 
-    void started();
-    void finished();
+    void loadingChanged();
 
 private:
     void setCurrentProgress(int progress);
     void setTotalProgress(int progress);
     void setProgressTitle(const QString& title);
+    void setLoading(bool loading);
 
     int m_currentProgress = 0;
     int m_totalProgress = INT_MAX;
     QString m_progressTitle;
+    bool m_loading = false;
 };
 }

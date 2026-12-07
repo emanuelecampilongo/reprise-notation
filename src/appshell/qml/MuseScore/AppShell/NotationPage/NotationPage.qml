@@ -294,12 +294,101 @@ DockPage {
 
     panels: [
         DockPanel {
+            id: palettesPanel
+
+            objectName: root.pageModel.palettesPanelName()
+            title: qsTrc("appshell", "Palettes")
+            visible: false
+
+            navigationSection: root.navigationPanelSec(palettesPanel.location)
+
+            width: root.verticalPanelDefaultWidth
+            minimumWidth: root.verticalPanelDefaultWidth
+            maximumWidth: root.verticalPanelDefaultWidth
+
+            minimumHeight: root.panelMinDimension
+            maximumHeight: root.panelMaxDimension
+
+            groupName: root.verticalPanelsGroup
+
+            dropDestinations: root.verticalPanelDropDestinations
+
+            PalettesPanel {
+                navigationSection: palettesPanel.navigationSection
+                navigationOrderStart: palettesPanel.contentNavigationPanelOrderStart
+
+                Component.onCompleted: {
+                    palettesPanel.contextMenuModel = contextMenuModel
+                }
+            }
+        },
+
+        DockPanel {
+            id: layoutPanel
+
+            objectName: root.pageModel.layoutPanelName()
+            title: qsTrc("appshell", "Layout")
+            visible: false
+
+            navigationSection: root.navigationPanelSec(layoutPanel.location)
+
+            width: root.verticalPanelDefaultWidth
+            minimumWidth: root.verticalPanelDefaultWidth
+            maximumWidth: root.verticalPanelDefaultWidth
+
+            minimumHeight: root.panelMinDimension
+            maximumHeight: root.panelMaxDimension
+
+            groupName: root.verticalPanelsGroup
+
+            dropDestinations: root.verticalPanelDropDestinations
+
+            LayoutPanel {
+                navigationSection: layoutPanel.navigationSection
+                navigationOrderStart: layoutPanel.contentNavigationPanelOrderStart
+
+                Component.onCompleted: {
+                    layoutPanel.contextMenuModel = contextMenuModel
+                }
+            }
+        },
+
+        DockPanel {
+            id: propertiesPanel
+
+            objectName: root.pageModel.propertiesPanelName()
+            title: qsTrc("appshell", "Properties")
+            visible: false
+
+            navigationSection: root.navigationPanelSec(propertiesPanel.location)
+
+            width: root.verticalPanelDefaultWidth
+            minimumWidth: root.verticalPanelDefaultWidth
+            maximumWidth: root.verticalPanelDefaultWidth
+
+            minimumHeight: root.panelMinDimension
+            maximumHeight: root.panelMaxDimension
+
+            groupName: root.verticalPanelsGroup
+
+            dropDestinations: root.verticalPanelDropDestinations
+
+            PropertiesPanel {
+                navigationSection: propertiesPanel.navigationSection
+                navigationOrderStart: propertiesPanel.contentNavigationPanelOrderStart
+                notationView: root.notationView
+            }
+        },
+
+        // Keep Smart Shape with the native left panels when those are enabled.
+        DockPanel {
             id: contributedSidePanel
             objectName: "contributedSidePanel"
             title: root.pageModel.contributedSidePanelTitle
             visible: false
+            location: Location.Left
             width: root.verticalPanelDefaultWidth
-            minimumWidth: 150
+            minimumWidth: root.verticalPanelDefaultWidth
             maximumWidth: root.panelMaxDimension
             minimumHeight: root.panelMinDimension
             maximumHeight: root.panelMaxDimension
@@ -341,90 +430,6 @@ DockPage {
                         });
                     }
                 }
-            }
-        },
-
-        DockPanel {
-            id: palettesPanel
-
-            objectName: root.pageModel.palettesPanelName()
-            title: qsTrc("appshell", "Palettes")
-
-            navigationSection: root.navigationPanelSec(palettesPanel.location)
-
-            width: root.verticalPanelDefaultWidth
-            minimumWidth: root.verticalPanelDefaultWidth
-            maximumWidth: root.verticalPanelDefaultWidth
-
-            minimumHeight: root.panelMinDimension
-            maximumHeight: root.panelMaxDimension
-
-            groupName: root.verticalPanelsGroup
-
-            dropDestinations: root.verticalPanelDropDestinations
-
-            PalettesPanel {
-                navigationSection: palettesPanel.navigationSection
-                navigationOrderStart: palettesPanel.contentNavigationPanelOrderStart
-
-                Component.onCompleted: {
-                    palettesPanel.contextMenuModel = contextMenuModel
-                }
-            }
-        },
-
-        DockPanel {
-            id: layoutPanel
-
-            objectName: root.pageModel.layoutPanelName()
-            title: qsTrc("appshell", "Layout")
-
-            navigationSection: root.navigationPanelSec(layoutPanel.location)
-
-            width: root.verticalPanelDefaultWidth
-            minimumWidth: root.verticalPanelDefaultWidth
-            maximumWidth: root.verticalPanelDefaultWidth
-
-            minimumHeight: root.panelMinDimension
-            maximumHeight: root.panelMaxDimension
-
-            groupName: root.verticalPanelsGroup
-
-            dropDestinations: root.verticalPanelDropDestinations
-
-            LayoutPanel {
-                navigationSection: layoutPanel.navigationSection
-                navigationOrderStart: layoutPanel.contentNavigationPanelOrderStart
-
-                Component.onCompleted: {
-                    layoutPanel.contextMenuModel = contextMenuModel
-                }
-            }
-        },
-
-        DockPanel {
-            id: propertiesPanel
-
-            objectName: root.pageModel.propertiesPanelName()
-            title: qsTrc("appshell", "Properties")
-
-            navigationSection: root.navigationPanelSec(propertiesPanel.location)
-
-            width: root.verticalPanelDefaultWidth
-            minimumWidth: root.verticalPanelDefaultWidth
-            maximumWidth: root.verticalPanelDefaultWidth
-
-            minimumHeight: root.panelMinDimension
-            maximumHeight: root.panelMaxDimension
-
-            groupName: root.verticalPanelsGroup
-
-            dropDestinations: root.verticalPanelDropDestinations
-
-            PropertiesPanel {
-                navigationSection: propertiesPanel.navigationSection
-                navigationOrderStart: propertiesPanel.contentNavigationPanelOrderStart
-                notationView: root.notationView
             }
         },
 

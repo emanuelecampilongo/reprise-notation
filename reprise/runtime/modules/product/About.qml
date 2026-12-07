@@ -22,7 +22,7 @@ ExtensionBlank {
 
         StyledTextLabel {
             Layout.fillWidth: true
-            text: 'Il plugin (che gestisce tutte le funzioni aggiuntive rese possibili grazie al core esteso del programma) aggiunge "Preferenze RepriseNotation" alla finestra delle "Preferenze..." e i relativi contributi opzionali che puoi configurare da quella pagina.'
+            text: qsTrc("reprise/about", "The plug-in adds tools to Reprise Notation. You can enable or configure them in Reprise Notation Preferences.")
             horizontalAlignment: Text.AlignLeft
             wrapMode: Text.WordWrap
         }

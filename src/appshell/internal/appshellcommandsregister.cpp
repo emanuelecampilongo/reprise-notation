@@ -60,8 +60,8 @@ static const std::vector<CommandInfo> s_commandInfos = {
 
     CommandInfo(
         APP_ABOUT_REPRISE_COMMAND,
-        TranslatableString("action", "Informazioni su RepriseNotation"),
-        TranslatableString("action", "Informazioni su RepriseNotation"),
+        TranslatableString("action", "About Reprise Notation"),
+        TranslatableString("action", "About Reprise Notation"),
         InputSchema(),
         Decoration(),
         Availability::Internal

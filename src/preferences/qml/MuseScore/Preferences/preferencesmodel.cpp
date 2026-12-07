@@ -129,7 +129,9 @@ void PreferencesModel::load(const QString& currentPageId)
     if (pageProvider()) {
         auto pages = pageProvider()->pages();
         for (auto it = pages.crbegin(); it != pages.crend(); ++it) {
-            m_items.prepend(makeItem(it->id, it->title, it->icon, it->source));
+            auto* item = makeItem(it->id, it->title, it->icon, it->source);
+            item->setIconSource(it->iconSource);
+            m_items.prepend(item);
         }
     }
 

@@ -9,7 +9,7 @@ import Muse.UiComponents
 StyledDialogView {
     id: root
 
-    title: qsTrc("reprise/about", "Informazioni su RepriseNotation")
+    title: qsTrc("reprise/about", "About Reprise Notation")
     contentWidth: 480
     contentHeight: content.implicitHeight
     margins: 24
@@ -72,7 +72,7 @@ StyledDialogView {
 
         CopyableInfo {
             value: qsTrc("reprise/about", "Reprise Notation %1").arg(Qt.application.version)
-            copyTitle: qsTrc("reprise/about", "Copia versione")
+            copyTitle: qsTrc("reprise/about", "Copy version")
             navigationRow: 0
         }
 
@@ -87,13 +87,13 @@ StyledDialogView {
         StyledTextLabel {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignLeft
-            text: qsTrc("reprise/about", "Per segnalare un problema o suggerire modifiche, scrivi a:")
+            text: qsTrc("reprise/about", "To report an issue or suggest a change, email:")
             wrapMode: Text.WordWrap
         }
 
         CopyableInfo {
             value: "info@emanuelecampilongo.com"
-            copyTitle: qsTrc("reprise/about", "Copia indirizzo email")
+            copyTitle: qsTrc("reprise/about", "Copy email address")
             navigationRow: 1
         }
 
@@ -102,7 +102,7 @@ StyledDialogView {
             horizontalAlignment: Text.AlignLeft
             textFormat: Text.RichText
             text: qsTrc("reprise/about",
-                "Reprise Notation è sviluppato da <a href=\"https://emanuelecampilongo.com/\">Emanuele Campilongo</a>.")
+                "Reprise Notation is developed by <a href=\"https://emanuelecampilongo.com/\">Emanuele Campilongo</a>.")
             wrapMode: Text.WordWrap
         }
 
@@ -111,7 +111,15 @@ StyledDialogView {
             horizontalAlignment: Text.AlignLeft
             textFormat: Text.RichText
             text: qsTrc("reprise/about",
-                "Pubblicato sotto la <a href=\"https://www.gnu.org/licenses/gpl-3.0.html\">GNU General Public License version 3</a>.")
+                "Released under the <a href=\"https://www.gnu.org/licenses/gpl-3.0.html\">GNU General Public License version 3</a>.")
+            wrapMode: Text.WordWrap
+        }
+
+        StyledTextLabel {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignLeft
+            textFormat: Text.RichText
+            text: "<a href=\"https://github.com/emanuelecampilongo/reprise-notation\">" + qsTrc("reprise/about", "Source code and documentation on GitHub") + "</a>"
             wrapMode: Text.WordWrap
         }
 

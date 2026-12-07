@@ -36,6 +36,14 @@ if ((Test-Path -LiteralPath $output) -or [IO.Path]::GetExtension($output) -ne '.
     throw 'Choose a new output file with the .msix extension.'
 }
 
+# The default playback soundfont and its distribution notice must travel together.
+foreach ($asset in @('MS Basic.sf3', 'MS Basic_License.md')) {
+    $soundFile = Join-Path $install (Join-Path 'sound' $asset)
+    if (!(Test-Path -LiteralPath $soundFile -PathType Leaf) -or (Get-Item -LiteralPath $soundFile).Length -eq 0) {
+        throw "Missing or empty installed sound/$asset. Configure with MUE_INSTALL_SOUNDFONT=ON and reinstall before packaging."
+    }
+}
+
 $executable = Get-Item -LiteralPath (Join-Path $install 'bin\Reprise Notation.exe')
 if (!(Test-Path -LiteralPath (Join-Path $install 'bin\Qt6Core.dll')) -or
     !(Test-Path -LiteralPath (Join-Path $install 'bin\platforms\qwindows.dll'))) {
@@ -103,8 +111,7 @@ try {
 
     Copy-Item -LiteralPath (Join-Path $repository 'share\icons\AppIcon\RepriseAppIcon.ico') -Destination (Join-Path $stage 'Assets')
     foreach ($extension in @('mscz', 'mscx')) {
-        $iconName = (Get-Culture).TextInfo.ToTitleCase($extension) + 'Icon'
-        $source = Join-Path $repository "share\icons\$iconName\MS4_${iconName}_512x512.png"
+        $source = Join-Path $repository 'share\icons\RepriseScoreIcon.png'
         Copy-Item -LiteralPath $source -Destination (Join-Path $stage "Assets\$extension.png")
     }
 

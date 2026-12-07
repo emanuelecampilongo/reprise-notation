@@ -65,7 +65,7 @@ bool applyTimeSignature(mu::notation::INotationUndoStack& undo, Measure& first, 
     }
 
     const Fraction restoreMeter = boundary ? boundary->timesig() : Fraction(0, 1);
-    undo.prepareChanges(muse::TranslatableString("reprise", "Cambia indicazione metrica"));
+    undo.prepareChanges(muse::TranslatableString("reprise/time", "Change Time Signature"));
     Transaction* tx = score->transactionManager()->currentTransaction();
     if (!tx) {
         undo.rollbackChanges();

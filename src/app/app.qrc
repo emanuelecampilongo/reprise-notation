@@ -17,6 +17,7 @@
         <file>configs/workspaces.cfg</file>
         <file>configs/ui.cfg</file>
         <file alias="resources/appIcon.png">../../share/icons/AppIcon/RepriseAppIcon_128x128.png</file>
+        <file alias="resources/repriseAppIcon.svg">../../share/icons/AppIcon/RepriseAppIcon.svg</file>
         <file>configs/user_agent.cfg</file>
     </qresource>
 </RCC>

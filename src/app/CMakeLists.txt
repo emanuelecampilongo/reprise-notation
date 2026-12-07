@@ -331,6 +331,8 @@ install(FILES
     ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/time_signature.svg
     ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/SmartShapePanel.qml
     ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/smart_shape.svg
+    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/ArticulationDialog.qml
+    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/articulation.svg
     DESTINATION ${MUSE_APP_INSTALL_RESOURCES_LOCATION}/extensions/reprise-product
 )
 

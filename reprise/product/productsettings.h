@@ -5,6 +5,7 @@
 #include "async/notification.h"
 
 namespace reprise {
+inline constexpr bool DEFAULT_OPTION_ENABLED = true;
 inline constexpr auto PANEL = "panel/enabled";
 inline constexpr auto BUTTON = "panel/changeClef/enabled";
 inline constexpr auto HIDE_PALETTE = "panel/changeClef/hidePalette";
@@ -19,7 +20,18 @@ inline constexpr auto TIME_HIDE_PALETTE = "panel/changeTime/hidePalette";
 inline constexpr auto TIME_FINALE = "panel/changeTime/finale";
 inline constexpr auto SHAPE_BUTTON = "panel/smartShape/enabled";
 inline constexpr auto SHAPE_HIDE_PALETTE = "panel/smartShape/hidePalette";
-inline constexpr auto SHAPE_MAGNETIC = "panel/smartShape/magnetic";
+inline constexpr auto ARTICULATION_BUTTON = "panel/articulations/enabled";
+inline constexpr auto ARTICULATION_HIDE_PALETTE = "panel/articulations/hidePalette";
+inline constexpr auto EXPRESSION_BUTTON = "panel/expressions/enabled";
+inline constexpr auto EXPRESSION_HIDE_PALETTE = "panel/expressions/hidePalette";
+inline constexpr auto REPEAT_BUTTON = "panel/repeats/enabled";
+inline constexpr auto REPEAT_HIDE_PALETTE = "panel/repeats/hidePalette";
+inline constexpr auto REPEAT_CONTEXT_MENU = "panel/repeats/contextMenu";
+
+inline bool pluginOptionEnabled(const QSettings& settings, const char* key)
+{
+    return settings.value(QString::fromLatin1(key), DEFAULT_OPTION_ENABLED).toBool();
+}
 
 QSettings productSettings();
 muse::async::Notification productSettingsChanged();

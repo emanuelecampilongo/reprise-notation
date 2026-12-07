@@ -14,6 +14,7 @@ struct PreferencePageContribution {
     QString title;
     muse::ui::IconCode::Code icon;
     QString source;
+    QString iconSource;
 };
 
 class IPreferencesPageProvider : MODULE_GLOBAL_INTERFACE

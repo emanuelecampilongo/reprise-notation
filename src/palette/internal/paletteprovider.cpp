@@ -619,7 +619,7 @@ protected:
     bool filterAcceptsRow(int row, const QModelIndex& parent) const override
     {
         if (m_filter) {
-            const auto idx = this->sourceModel()->index(row, 0);
+            const auto idx = this->sourceModel()->index(row, 0, parent);
             const auto* cell = idx.data(PaletteTreeModel::PaletteCellRole).template value<const PaletteCell*>();
             if (parent.isValid() ? (cell && cell->element && m_filter->hides(*cell->element))
                 : m_filter->hides(idx.data(PaletteTreeModel::PaletteTypeRole).template value<Palette::Type>())) {

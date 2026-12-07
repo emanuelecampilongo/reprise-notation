@@ -14,23 +14,32 @@ PreferencesPage {
     property bool applyReprisePreset: false
     property bool panelEnabled: true
     property bool clefEnabled: true
-    property bool hideClefs: false
-    property bool finaleClef: false
+    property bool hideClefs: true
+    property bool finaleClef: true
     property bool keyEnabled: true
-    property bool hideKeys: false
-    property bool finaleKey: false
-    property bool keyNaturals: false
-    property bool keyDoubleBarline: false
+    property bool hideKeys: true
+    property bool finaleKey: true
+    property bool keyNaturals: true
+    property bool keyDoubleBarline: true
     property bool timeEnabled: true
-    property bool hideTimes: false
-    property bool finaleTime: false
+    property bool hideTimes: true
+    property bool finaleTime: true
     property bool smartEnabled: true
     property bool hideShapes: true
-    property bool magneticShapes: true
+    property bool articulationEnabled: true
+    property bool hideArticulations: true
+    property bool expressionEnabled: true
+    property bool hideExpressions: true
+    property bool repeatEnabled: true
+    property bool hideRepeats: true
+    property bool repeatContextMenu: true
     readonly property bool effectiveClef: panelEnabled && clefEnabled
     readonly property bool effectiveKey: panelEnabled && keyEnabled
     readonly property bool effectiveTime: panelEnabled && timeEnabled
     readonly property bool effectiveSmart: panelEnabled && smartEnabled
+    readonly property bool effectiveArticulation: panelEnabled && articulationEnabled
+    readonly property bool effectiveExpression: panelEnabled && expressionEnabled
+    readonly property bool effectiveRepeat: panelEnabled && repeatEnabled
     property string errorMessage: ""
 
     Reprise.PreferencesModel {
@@ -53,7 +62,13 @@ PreferencesPage {
         finaleTime = persisted.finaleTime
         smartEnabled = persisted.smartButton
         hideShapes = persisted.hideShapes
-        magneticShapes = persisted.magneticShapes
+        articulationEnabled = persisted.articulationButton
+        hideArticulations = persisted.hideArticulations
+        expressionEnabled = persisted.expressionButton
+        hideExpressions = persisted.hideExpressions
+        repeatEnabled = persisted.repeatButton
+        hideRepeats = persisted.hideRepeats
+        repeatContextMenu = persisted.repeatContextMenu
     }
 
     function reset() {
@@ -63,7 +78,7 @@ PreferencesPage {
 
     function apply() {
         if (applyReprisePreset && !model.reapplyPreset()) {
-            errorMessage = "Impossibile applicare le impostazioni Reprise."
+            errorMessage = qsTrc("reprise/preferences", "Could not apply Reprise defaults.")
             return false
         }
         applyReprisePreset = false
@@ -73,7 +88,10 @@ PreferencesPage {
             keyButton: keyEnabled, hideKeys: hideKeys, finaleKey: finaleKey,
             keyNaturals: keyNaturals, keyDoubleBarline: keyDoubleBarline,
             timeButton: timeEnabled, hideTimes: hideTimes, finaleTime: finaleTime,
-            smartButton: smartEnabled, hideShapes: hideShapes, magneticShapes: magneticShapes
+            smartButton: smartEnabled, hideShapes: hideShapes,
+            articulationButton: articulationEnabled, hideArticulations: hideArticulations,
+            expressionButton: expressionEnabled, hideExpressions: hideExpressions,
+            repeatButton: repeatEnabled, hideRepeats: hideRepeats, repeatContextMenu: repeatContextMenu
         }
         const changes = {}
         for (const key in values) {
@@ -82,7 +100,7 @@ PreferencesPage {
             }
         }
         if (Object.keys(changes).length > 0 && !model.save(changes)) {
-            errorMessage = "Impossibile salvare le opzioni del plugin."
+            errorMessage = qsTrc("reprise/preferences", "Could not save plug-in settings.")
             return false
         }
         return true
@@ -101,7 +119,7 @@ PreferencesPage {
         }
 
         FlatButton {
-            text: "Riapplica le impostazioni Reprise"
+            text: qsTrc("reprise/preferences", "Restore Reprise defaults")
             navigation.panel: navigation
             navigation.row: 0
             onClicked: {
@@ -115,13 +133,13 @@ PreferencesPage {
             visible: root.applyReprisePreset
             horizontalAlignment: Text.AlignLeft
             wrapMode: Text.WordWrap
-            text: "Premi OK per applicare tema scuro, colore in evidenza arancione, immissione sulla nota precedente e scorciatoie Reprise."
+            text: qsTrc("reprise/preferences", "Click OK to apply the dark theme, orange accent color, note entry on the previous note, and Reprise shortcuts.")
         }
 
         SeparatorLine {}
 
         CheckBox {
-            text: "Mostra pannello Reprise"
+            text: qsTrc("reprise/preferences", "Show the Reprise toolbar")
             checked: root.panelEnabled
             navigation.panel: navigation
             navigation.row: 1
@@ -129,7 +147,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: 'Abilita "Cambio chiave"'
+            text: qsTrc("reprise/preferences", "Enable \"Change Clef\"")
             x: 20
             checked: root.effectiveClef
             enabled: root.panelEnabled
@@ -139,7 +157,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: "Nascondi tavolozza Chiavi"
+            text: qsTrc("reprise/preferences", "Hide the \"Clefs\" palette")
             x: 40
             checked: root.effectiveClef && root.hideClefs
             enabled: root.effectiveClef
@@ -149,7 +167,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: "Applica il cambio chiave come in Finale"
+            text: qsTrc("reprise/preferences", "Apply clef changes as in Finale")
             x: 40
             checked: root.effectiveClef && root.finaleClef
             enabled: root.effectiveClef
@@ -159,7 +177,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: 'Abilita "Cambio tonalità"'
+            text: qsTrc("reprise/preferences", "Enable \"Change Key Signature\"")
             x: 20
             checked: root.effectiveKey
             enabled: root.panelEnabled
@@ -169,7 +187,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: "Nascondi tavolozza Armature di chiave"
+            text: qsTrc("reprise/preferences", "Hide the \"Key Signatures\" palette")
             x: 40
             checked: root.effectiveKey && root.hideKeys
             enabled: root.effectiveKey
@@ -179,7 +197,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: "Applica il cambio tonalità come in Finale"
+            text: qsTrc("reprise/preferences", "Apply key signature changes as in Finale")
             x: 40
             checked: root.effectiveKey && root.finaleKey
             enabled: root.effectiveKey
@@ -189,7 +207,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: "Mostra i bequadri di annullamento nella partitura"
+            text: qsTrc("reprise/preferences", "Show cancellation naturals in the score")
             x: 40
             checked: root.effectiveKey && root.keyNaturals
             enabled: root.effectiveKey
@@ -199,7 +217,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: "Inserisci una doppia stanghetta al cambio di tonalità"
+            text: qsTrc("reprise/preferences", "Insert a double barline at key signature changes")
             x: 40
             checked: root.effectiveKey && root.keyDoubleBarline
             enabled: root.effectiveKey
@@ -209,7 +227,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: 'Abilita "Cambio indicazioni metriche"'
+            text: qsTrc("reprise/preferences", "Enable \"Change Time Signature\"")
             x: 20
             checked: root.effectiveTime
             enabled: root.panelEnabled
@@ -219,7 +237,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: "Nascondi tavolozza Indicazioni metriche"
+            text: qsTrc("reprise/preferences", "Hide the \"Time Signatures\" palette")
             x: 40
             checked: root.effectiveTime && root.hideTimes
             enabled: root.effectiveTime
@@ -229,7 +247,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: "Applica il cambio di indicazione metrica come in Finale"
+            text: qsTrc("reprise/preferences", "Apply time signature changes as in Finale")
             x: 40
             checked: root.effectiveTime && root.finaleTime
             enabled: root.effectiveTime
@@ -239,7 +257,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: 'Abilita "Smart Shape"'
+            text: qsTrc("reprise/preferences", "Enable \"Smart Shape\"")
             x: 20
             checked: root.effectiveSmart
             enabled: root.panelEnabled
@@ -249,7 +267,7 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: "Nascondi gli strumenti Smart Shape dalle tavolozze"
+            text: qsTrc("reprise/preferences", "Hide \"Smart Shape\" tools from the palettes")
             x: 40
             checked: root.effectiveSmart && root.hideShapes
             enabled: root.effectiveSmart
@@ -259,13 +277,73 @@ PreferencesPage {
         }
 
         CheckBox {
-            text: "Aggancia automaticamente gli estremi agli elementi musicali"
-            x: 40
-            checked: root.effectiveSmart && root.magneticShapes
-            enabled: root.effectiveSmart
+            text: qsTrc("reprise/preferences", "Enable \"Articulations\"")
+            x: 20
+            checked: root.effectiveArticulation
+            enabled: root.panelEnabled
             navigation.panel: navigation
             navigation.row: 15
-            onClicked: root.magneticShapes = !checked
+            onClicked: root.articulationEnabled = !checked
+        }
+
+        CheckBox {
+            text: qsTrc("reprise/preferences", "Hide symbols available in \"Articulations\" from the palettes")
+            x: 40
+            checked: root.effectiveArticulation && root.hideArticulations
+            enabled: root.effectiveArticulation
+            navigation.panel: navigation
+            navigation.row: 16
+            onClicked: root.hideArticulations = !checked
+        }
+
+        CheckBox {
+            text: qsTrc("reprise/expression", "Enable \"Expressions\"")
+            x: 20
+            checked: root.effectiveExpression
+            enabled: root.panelEnabled
+            navigation.panel: navigation
+            navigation.row: 17
+            onClicked: root.expressionEnabled = !checked
+        }
+
+        CheckBox {
+            text: qsTrc("reprise/expression", "Hide symbols available in \"Expressions\" from the palettes")
+            x: 40
+            checked: root.effectiveExpression && root.hideExpressions
+            enabled: root.effectiveExpression
+            navigation.panel: navigation
+            navigation.row: 18
+            onClicked: root.hideExpressions = !checked
+        }
+
+        CheckBox {
+            text: qsTrc("reprise/repeats", "Enable \"Repeats\"")
+            x: 20
+            checked: root.effectiveRepeat
+            enabled: root.panelEnabled
+            navigation.panel: navigation
+            navigation.row: 19
+            onClicked: root.repeatEnabled = !checked
+        }
+
+        CheckBox {
+            text: qsTrc("reprise/repeats", "Hide symbols available in \"Repeats\" from the palettes")
+            x: 40
+            checked: root.effectiveRepeat && root.hideRepeats
+            enabled: root.effectiveRepeat
+            navigation.panel: navigation
+            navigation.row: 20
+            onClicked: root.hideRepeats = !checked
+        }
+
+        CheckBox {
+            text: qsTrc("reprise/repeats", "Use the \"Repeats\" context menu")
+            x: 40
+            checked: root.effectiveRepeat && root.repeatContextMenu
+            enabled: root.effectiveRepeat
+            navigation.panel: navigation
+            navigation.row: 21
+            onClicked: root.repeatContextMenu = !checked
         }
 
         StyledTextLabel {

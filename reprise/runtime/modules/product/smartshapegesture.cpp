@@ -2,6 +2,7 @@
 #include "smartshapegesture.h"
 
 #include <algorithm>
+#include <vector>
 
 #include <QGuiApplication>
 #include <QMouseEvent>
@@ -10,12 +11,20 @@
 #include <QQuickPaintedItem>
 #include <QStyleHints>
 
+#include "draw/painter.h"
 #include "engraving/dom/chord.h"
+#include "engraving/dom/hairpin.h"
+#include "engraving/dom/line.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/score.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/slur.h"
+#include "engraving/dom/staff.h"
+#include "engraving/dom/system.h"
+#include "engraving/rendering/score/autoplace.h"
+#include "engraving/rendering/single/singledraw.h"
+#include "engraving/rendering/single/singlelayout.h"
 #include "engraving/editing/editslur.h"
 #include "engraving/editing/editspanner.h"
 #include "engraving/editing/transaction/undostack.h"
@@ -51,6 +60,7 @@ public:
 
     void show(Shape shape, const muse::PointF& a, const muse::PointF& b, bool valid, bool snapped)
     {
+        m_lines.clear();
         m_shape = shape;
         m_a = a;
         m_b = b;
@@ -59,8 +69,124 @@ public:
         update();
     }
 
+
+    bool showLine(const SLine& preset, const Segment* first, const Segment* last, staff_idx_t staffIndex)
+    {
+        const auto* startSystem = first->system();
+        const auto* endSystem = last->system();
+        auto* score = const_cast<Score*>(first->score());
+        const auto& systems = score->systems();
+        const auto firstSystem = std::find(systems.begin(), systems.end(), startSystem);
+        const auto lastSystem = std::find(systems.begin(), systems.end(), endSystem);
+        const auto* staff = score->staff(staffIndex);
+        if (!staff || !startSystem || !endSystem || firstSystem == systems.end()
+            || lastSystem == systems.end() || firstSystem > lastSystem) {
+            return false;
+        }
+
+        // Layout palette clones, never live score items. The drawing and segment
+        // types come from the engraving engine; the pointer supplies no vertical offset.
+        auto* rightAnchor = last;
+        if (preset.isHairpin()) {
+            const auto* previous = last->prev1(SegmentType::EndBarLine);
+            if (previous && previous->tick() == last->tick() && previous->system() == endSystem) {
+                rightAnchor = previous;
+            }
+        } else {
+            const auto* previous = rightAnchor->prev1();
+            while (previous && previous->tick() == last->tick() && previous->system() == endSystem) {
+                rightAnchor = previous;
+                previous = rightAnchor->prev1();
+            }
+        }
+
+        std::vector<LinePart> parts;
+        for (auto it = firstSystem; it <= lastSystem; ++it) {
+            const auto* system = *it;
+            const auto* sysStaff = system->staff(staffIndex);
+            if (system->vbox() || !system->firstMeasure() || !sysStaff || !sysStaff->show()) {
+                continue;
+            }
+            const bool begins = it == firstSystem;
+            const bool ends = it == lastSystem;
+            const auto tick = begins ? first->tick() : system->firstMeasure()->tick();
+            const auto staffSpace = staff->spatium(tick);
+            const auto origin = system->canvasPos();
+            double x1 = begins ? first->canvasPos().x() : origin.x() + system->firstNoteRestSegmentX(true);
+            double x2 = ends ? rightAnchor->canvasPos().x() - staffSpace : origin.x() + system->endingXForOpenEndedLines();
+            if (preset.isHairpin()) {
+                const auto track = staff2track(staffIndex);
+                const auto gap = score->style().styleAbsolute(Sid::autoplaceHairpinDynamicsDistance) * staff->staffMag(tick);
+                if (begins) {
+                    const auto* dynamic = first->findAnnotation(ElementType::DYNAMIC, track, track + VOICES - 1);
+                    if (dynamic && dynamic->visible()) {
+                        x1 = std::max(x1, dynamic->canvasPos().x() + dynamic->ldata()->bbox().right() + gap);
+                    }
+                }
+                if (ends) {
+                    const auto* dynamic = last->findAnnotation(ElementType::DYNAMIC, track, track + VOICES - 1);
+                    if (dynamic && dynamic->visible()) {
+                        x2 = std::min(x2, dynamic->canvasPos().x() + dynamic->ldata()->bbox().left() - gap);
+                    }
+                }
+            }
+            if (x2 <= x1) {
+                continue;
+            }
+            auto line = std::unique_ptr<SLine>(static_cast<SLine*>(preset.clone()));
+            line->setScore(score);
+            line->setTrack(staff2track(staffIndex));
+            line->setTrack2(line->track());
+            line->setTick(tick);
+            line->setTick2(last->tick());
+            line->setLen(x2 - x1);
+            auto* segment = line->frontSegment();
+            segment->setTrack(line->track());
+            segment->setSpannerSegmentType(begins
+                                          ? (ends ? SpannerSegmentType::SINGLE : SpannerSegmentType::BEGIN)
+                                          : (ends ? SpannerSegmentType::END : SpannerSegmentType::MIDDLE));
+            rendering::single::SingleLayout::layoutItem(line.get());
+            const auto offset = segment->defaultPos();
+            const double staffY = system->staffCanvasYpage(staffIndex);
+            double y = segment->staffOffsetY() + (line->placeBelow() ? staff->staffHeight(tick) : 0.0) + offset.y();
+            if (segment->autoplace()) {
+                auto bounds = segment->ldata()->shape();
+                if (bounds.empty()) {
+                    bounds = mu::engraving::Shape(segment->ldata()->bbox(), segment);
+                }
+                const bool above = line->placeAbove();
+                const auto& skyline = above ? sysStaff->skyline().north() : sysStaff->skyline().south();
+                bounds.translate({ x1 + offset.x() - origin.x(), y });
+                y += rendering::score::Autoplace::distanceToMoveItem(segment, skyline, bounds, above,
+                                                                   0.0, segment->minDistance().toAbsolute(staffSpace));
+            }
+            parts.push_back({ std::move(line), { x1 + offset.x(), staffY + y } });
+        }
+        m_lines = std::move(parts);
+        update();
+        return !m_lines.empty();
+    }
+
     void paint(QPainter* painter) override
     {
+        if (!m_lines.empty()) {
+            const double scale = m_view.currentScaling();
+            if (scale <= 0.0) {
+                return;
+            }
+            muse::draw::Painter native(painter, "reprise-smart-shape-preview");
+            native.setAntialiasing(true);
+            rendering::PaintOptions options;
+            options.overrideItemColor = [](const EngravingItem*, muse::Color) { return muse::Color(25, 125, 220); };
+            for (const auto& part : m_lines) {
+                native.save();
+                native.translate(m_view.fromLogical(part.position));
+                native.scale(scale, scale);
+                rendering::single::SingleDraw::drawItem(part.line->frontSegment(), &native, options);
+                native.restore();
+            }
+            return;
+        }
         const auto a = m_view.fromLogical(m_a).toQPointF();
         const auto b = m_view.fromLogical(m_b).toQPointF();
         const auto span = b - a;
@@ -89,6 +215,11 @@ public:
     }
 
 private:
+    struct LinePart {
+        std::unique_ptr<SLine> line;
+        muse::PointF position;
+    };
+    std::vector<LinePart> m_lines;
     IControlledView& m_view;
     muse::PointF m_a;
     muse::PointF m_b;
@@ -158,7 +289,7 @@ void SmartShapeGesture::forget(const IControlledView& view)
     }
 }
 
-std::optional<SmartShapeGesture::Anchor> SmartShapeGesture::locate(const Drag& drag, const QMouseEvent& event, bool magnetic) const
+std::optional<SmartShapeGesture::Anchor> SmartShapeGesture::locate(const Drag& drag, const QMouseEvent& event) const
 {
     const auto notation = drag.notation.lock();
     if (!notation || drag.view.notationInteraction() != notation->interaction()
@@ -193,12 +324,12 @@ std::optional<SmartShapeGesture::Anchor> SmartShapeGesture::locate(const Drag& d
 
     const auto point = drag.view.toLogical(event.position());
     const bool noteOnly = glissando(drag.shape);
-    const bool snap = magnetic != bool(event.modifiers() & Qt::AltModifier);
+
     const double scale = drag.view.currentScaling();
     if (scale <= 0.0) {
         return {};
     }
-    if (noteOnly || snap) {
+    {
         const auto radius = (drag.last && drag.last->snapped ? 14.0 : 9.0) / scale;
         const auto hits = notation->interaction()->hitElements(point, float(radius));
         for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
@@ -238,11 +369,11 @@ std::optional<SmartShapeGesture::Anchor> SmartShapeGesture::locate(const Drag& d
     if (handleSegment && handleStaff == staff) {
         segment = handleSegment;
     }
-    return Anchor { segment->tick(), segment->segmentType(), staff2track(staff), nullptr, -1, {}, point, false };
+    return Anchor { segment->tick(), segment->segmentType(), staff2track(staff), nullptr, -1, {}, segment->canvasPos(), false };
 }
 
 bool SmartShapeGesture::handle(IControlledView& view, const INotationPtr& notation, QEvent& event,
-                               const mu::palette::PaletteCellPtr& preset, bool eligible, bool magnetic)
+                               const mu::palette::PaletteCellPtr& preset, bool eligible)
 {
     if (m_capture == &view) {
         if (event.type() == QEvent::MouseMove) {
@@ -250,12 +381,30 @@ bool SmartShapeGesture::handle(IControlledView& view, const INotationPtr& notati
                 return true;
             }
             const auto& mouse = static_cast<QMouseEvent&>(event);
-            const auto end = locate(*m_drag, mouse, magnetic);
+            const auto end = locate(*m_drag, mouse);
             const auto& start = m_drag->start;
             const bool valid = end && start.tick < end->tick && track2staff(start.track) == track2staff(end->track);
             if (m_drag->preview) {
-                m_drag->preview->show(m_drag->shape, start.point, valid ? end->point : view.toLogical(mouse.position()),
-                                      valid, valid && end->snapped);
+                const bool line = m_drag->preset->element->isSLine() && !glissando(m_drag->shape);
+                if (line && valid && m_drag->last && m_drag->last->tick == end->tick
+                    && m_drag->last->segmentType == end->segmentType && m_drag->last->track == end->track) {
+                    return true;
+                }
+                bool drawn = false;
+                if (line && valid) {
+                    const auto activeNotation = m_drag->notation.lock();
+                    auto* score = activeNotation ? activeNotation->elements()->msScore() : nullptr;
+                    const auto* first = score ? score->tick2segment(start.tick, true, start.segmentType, true) : nullptr;
+                    const auto* last = score ? score->tick2segment(end->tick, true, end->segmentType, true) : nullptr;
+                    if (first && last) {
+                        drawn = m_drag->preview->showLine(*static_cast<const SLine*>(m_drag->preset->element.get()), first, last, track2staff(start.track));
+                    }
+                }
+                if (!drawn) {
+                    m_drag->preview->show(m_drag->shape, start.point,
+                                          line ? start.point : (valid ? end->point : view.toLogical(mouse.position())),
+                                          !line && valid, !line && valid && end->snapped);
+                }
             }
             m_drag->last = valid ? end : std::nullopt;
             return true;
@@ -272,7 +421,7 @@ bool SmartShapeGesture::handle(IControlledView& view, const INotationPtr& notati
                     drag->preview->setVisible(false);
                     drag->preview->deleteLater();
                 }
-                if (const auto end = locate(*drag, mouse, magnetic)) {
+                if (const auto end = locate(*drag, mouse)) {
                     commit(*drag, *end);
                 }
             }
@@ -302,7 +451,7 @@ bool SmartShapeGesture::handle(IControlledView& view, const INotationPtr& notati
     if (shape == Shape::Count || (shape == Shape::Slur && !drag->chordAnchors)) {
         return true;
     }
-    if (const auto start = locate(*drag, mouse, magnetic)) {
+    if (const auto start = locate(*drag, mouse)) {
         drag->start = *start;
         drag->preview = new ShapePreview(view);
         drag->preview->show(shape, start->point, start->point, false, false);
@@ -371,6 +520,7 @@ bool SmartShapeGesture::commit(Drag& drag, const Anchor& end)
             return false;
         }
     }
+    auto* hairpin = element->isHairpin() ? toHairpin(element.get()) : nullptr;
     undo->transaction(label, [&](Transaction& tx) {
         auto* spanner = element.release();
         if (fromNote) {
@@ -378,26 +528,23 @@ bool SmartShapeGesture::commit(Drag& drag, const Anchor& end)
             score->undoAddElement(spanner);
         } else {
             EditSpanner::addSpanner(tx, score, spanner, track2staff(start.track), first, last);
-            if (spanner->isSLine() && (!start.snapped || !end.snapped)) {
-                score->doLayoutRange(start.tick, end.tick);
-                if (!spanner->spannerSegments().empty()) {
-                    auto* firstPart = spanner->frontSegment();
-                    auto* lastPart = spanner->backSegment();
-                    if (!end.snapped) {
-                        const auto offset = end.point - lastPart->canvasPos() - lastPart->ipos2();
-                        lastPart->undoChangeProperty(Pid::OFFSET2, offset);
-                    }
-                    if (!start.snapped) {
-                        const auto offset = start.point - firstPart->canvasPos();
-                        firstPart->undoChangeProperty(Pid::OFFSET, firstPart->offset() + offset);
-                        if (firstPart == lastPart) {
-                            firstPart->undoChangeProperty(Pid::OFFSET2, firstPart->userOff2() - offset);
-                        }
-                    }
-                }
-            }
         }
     });
+    if (undo->currentStateIndex() == drag.undoIndex) {
+        return false;
+    }
+    // Same destination chooser as the native right grip. Only after committing,
+    // and only if a musical endpoint does not already have a dynamic/expression.
+    if (hairpin && last->isChordRestType() && score->tick2measure(hairpin->tick2())
+        && !hairpin->spannerSegments().empty()) {
+        auto* segment = toHairpinSegment(hairpin->backSegment());
+        if (!segment->findElementToSnapAfter()) {
+            const auto interaction = notation->interaction();
+            interaction->select({ segment });
+            interaction->startEditGrip(segment, Grip::END);
+            interaction->toggleDynamicPopup();
+        }
+    }
     return undo->currentStateIndex() != drag.undoIndex;
 }
 }

@@ -3,12 +3,13 @@
 
 #include "engraving/dom/glissando.h"
 #include "engraving/dom/hairpin.h"
+#include "engraving/dom/gradualtempochange.h"
 #include "engraving/dom/ottava.h"
 #include "engraving/dom/pedal.h"
 #include "engraving/dom/slur.h"
 #include "engraving/dom/textline.h"
 #include "engraving/dom/trill.h"
-#include "palette/internal/palettecreator.h"
+#include "engraving/dom/vibrato.h"
 #include "log.h"
 
 namespace reprise {
@@ -35,6 +36,8 @@ Shape classifyShape(const EngravingItem& element)
         case OttavaType::OTTAVA_8VB: return Shape::OctaveDown;
         case OttavaType::OTTAVA_15MA: return Shape::FifteenthUp;
         case OttavaType::OTTAVA_15MB: return Shape::FifteenthDown;
+        case OttavaType::OTTAVA_22MA: return Shape::TwentySecondUp;
+        case OttavaType::OTTAVA_22MB: return Shape::TwentySecondDown;
         default: break;
         }
         break;
@@ -53,6 +56,33 @@ Shape classifyShape(const EngravingItem& element)
         default: break;
         }
         break;
+    case ElementType::VIBRATO:
+        switch (toVibrato(&element)->vibratoType()) {
+        case VibratoType::GUITAR_VIBRATO: return Shape::GuitarVibrato;
+        case VibratoType::GUITAR_VIBRATO_WIDE: return Shape::GuitarVibratoWide;
+        case VibratoType::VIBRATO_SAWTOOTH: return Shape::SawtoothVibrato;
+        case VibratoType::VIBRATO_SAWTOOTH_WIDE: return Shape::SawtoothVibratoWide;
+        default: break;
+        }
+        break;
+    case ElementType::GRADUAL_TEMPO_CHANGE:
+        switch (toGradualTempoChange(&element)->tempoChangeType()) {
+        case GradualTempoChangeType::Ritardando: return Shape::Ritardando;
+        case GradualTempoChangeType::Rallentando: return Shape::Rallentando;
+        case GradualTempoChangeType::Accelerando: return Shape::Accelerando;
+        case GradualTempoChangeType::Allargando: return Shape::Allargando;
+        case GradualTempoChangeType::Calando: return Shape::Calando;
+        case GradualTempoChangeType::Lentando: return Shape::Lentando;
+        case GradualTempoChangeType::Morendo: return Shape::Morendo;
+        case GradualTempoChangeType::Precipitando: return Shape::Precipitando;
+        case GradualTempoChangeType::Smorzando: return Shape::Smorzando;
+        case GradualTempoChangeType::Sostenuto: return Shape::SostenutoTempo;
+        case GradualTempoChangeType::Stringendo: return Shape::Stringendo;
+        default: break;
+        }
+        break;
+    case ElementType::LET_RING: return Shape::LetRing;
+    case ElementType::PALM_MUTE: return Shape::PalmMute;
     case ElementType::PEDAL: {
         const auto* pedal = toPedal(&element);
         const auto begin = pedal->beginHookType();
@@ -89,6 +119,9 @@ Shape classifyShape(const EngravingItem& element)
             if (line->systemFlag() && line->beginText() == u"System") {
                 return Shape::SystemLine;
             }
+            if (!line->systemFlag() && line->beginText() == u"VII") {
+                return Shape::BarreLine;
+            }
             if (!line->systemFlag() && line->beginText() == u"Staff") {
                 return Shape::StaffLine;
             }
@@ -112,23 +145,4 @@ Shape classifyShape(const EngravingItem& element)
     return Shape::Count;
 }
 
-std::vector<mu::palette::PaletteCellPtr> smartShapeCatalog(const muse::modularity::ContextPtr& context)
-{
-    mu::palette::PaletteCreator creator(context);
-    auto cells = std::vector<mu::palette::PaletteCellPtr>(static_cast<size_t>(Shape::Count));
-    for (const auto& palette : { creator.newLinesPalette(), creator.newArpeggioPalette() }) {
-        for (const auto& candidate : palette->cells()) {
-            const auto shape = classifyShape(*candidate->element);
-            if (shape != Shape::Count && !cells[int(shape)]) {
-                cells[int(shape)] = candidate;
-            }
-        }
-    }
-    for (size_t index = 0; index < cells.size(); ++index) {
-        if (!cells[index]) {
-            LOGW() << "Missing native Smart Shape preset " << index;
-        }
-    }
-    return cells;
-}
 }

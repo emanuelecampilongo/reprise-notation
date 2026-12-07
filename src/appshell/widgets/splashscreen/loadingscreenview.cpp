@@ -37,7 +37,7 @@ static const QString imagePath(":/resources/LoadingScreen.svg");
 
 static constexpr QSize loadingScreenSize(800, 380);
 
-static const QColor versionNumberColor("#685B50");
+static const QColor versionNumberColor("#E7C3A6");
 static constexpr QRectF versionNumberRect(545, 327, 206, 28);
 
 LoadingScreenView::LoadingScreenView(QWidget* parent)

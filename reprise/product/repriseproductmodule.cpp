@@ -62,8 +62,9 @@ public:
         if (!page.isFile() || QFileInfo(page.canonicalFilePath()).absolutePath() != bundle.canonicalPath()) {
             return {};
         }
-        return { { "reprise", muse::qtrc("reprise/preferences", "Preferenze RepriseNotation"),
-                   muse::ui::IconCode::Code::SETTINGS_COG, QUrl::fromLocalFile(page.canonicalFilePath()).toString() } };
+        return { { "reprise", muse::qtrc("reprise/preferences", "Reprise Notation Preferences"),
+                   muse::ui::IconCode::Code::SETTINGS_COG, QUrl::fromLocalFile(page.canonicalFilePath()).toString(),
+                   "qrc:/qml/Reprise/PreferencesIcon.svg" } };
     }
 };
 
@@ -77,21 +78,27 @@ public:
     Q_INVOKABLE QVariantMap load() const
     {
         QSettings settings = productSettings();
-        return { { "panel", settings.value(PANEL, true) },
-                 { "button", settings.value(BUTTON, true) },
-                 { "hidePalette", settings.value(HIDE_PALETTE, false) },
-                 { "finale", settings.value(FINALE, false) },
-                 { "keyButton", settings.value(KEY_BUTTON, true) },
-                 { "hideKeys", settings.value(KEY_HIDE_PALETTE, false) },
-                 { "finaleKey", settings.value(KEY_FINALE, false) },
-                 { "keyNaturals", settings.value(KEY_NATURALS, false) },
-                 { "keyDoubleBarline", settings.value(KEY_DOUBLE_BARLINE, false) },
-                 { "timeButton", settings.value(TIME_BUTTON, true) },
-                 { "hideTimes", settings.value(TIME_HIDE_PALETTE, false) },
-                 { "finaleTime", settings.value(TIME_FINALE, false) },
-                 { "smartButton", settings.value(SHAPE_BUTTON, true) },
-                 { "hideShapes", settings.value(SHAPE_HIDE_PALETTE, true) },
-                 { "magneticShapes", settings.value(SHAPE_MAGNETIC, true) } };
+        return { { "panel", pluginOptionEnabled(settings, PANEL) },
+                 { "button", pluginOptionEnabled(settings, BUTTON) },
+                 { "hidePalette", pluginOptionEnabled(settings, HIDE_PALETTE) },
+                 { "finale", pluginOptionEnabled(settings, FINALE) },
+                 { "keyButton", pluginOptionEnabled(settings, KEY_BUTTON) },
+                 { "hideKeys", pluginOptionEnabled(settings, KEY_HIDE_PALETTE) },
+                 { "finaleKey", pluginOptionEnabled(settings, KEY_FINALE) },
+                 { "keyNaturals", pluginOptionEnabled(settings, KEY_NATURALS) },
+                 { "keyDoubleBarline", pluginOptionEnabled(settings, KEY_DOUBLE_BARLINE) },
+                 { "timeButton", pluginOptionEnabled(settings, TIME_BUTTON) },
+                 { "hideTimes", pluginOptionEnabled(settings, TIME_HIDE_PALETTE) },
+                 { "finaleTime", pluginOptionEnabled(settings, TIME_FINALE) },
+                 { "smartButton", pluginOptionEnabled(settings, SHAPE_BUTTON) },
+                 { "hideShapes", pluginOptionEnabled(settings, SHAPE_HIDE_PALETTE) },
+                 { "articulationButton", pluginOptionEnabled(settings, ARTICULATION_BUTTON) },
+                 { "hideArticulations", pluginOptionEnabled(settings, ARTICULATION_HIDE_PALETTE) },
+                 { "expressionButton", pluginOptionEnabled(settings, EXPRESSION_BUTTON) },
+                 { "hideExpressions", pluginOptionEnabled(settings, EXPRESSION_HIDE_PALETTE) },
+                 { "repeatButton", pluginOptionEnabled(settings, REPEAT_BUTTON) },
+                 { "hideRepeats", pluginOptionEnabled(settings, REPEAT_HIDE_PALETTE) },
+                 { "repeatContextMenu", pluginOptionEnabled(settings, REPEAT_CONTEXT_MENU) } };
     }
 
     Q_INVOKABLE bool save(const QVariantMap& changes) const
@@ -116,7 +123,13 @@ public:
         writeChanged("finaleTime", TIME_FINALE);
         writeChanged("smartButton", SHAPE_BUTTON);
         writeChanged("hideShapes", SHAPE_HIDE_PALETTE);
-        writeChanged("magneticShapes", SHAPE_MAGNETIC);
+        writeChanged("articulationButton", ARTICULATION_BUTTON);
+        writeChanged("hideArticulations", ARTICULATION_HIDE_PALETTE);
+        writeChanged("expressionButton", EXPRESSION_BUTTON);
+        writeChanged("hideExpressions", EXPRESSION_HIDE_PALETTE);
+        writeChanged("repeatButton", REPEAT_BUTTON);
+        writeChanged("hideRepeats", REPEAT_HIDE_PALETTE);
+        writeChanged("repeatContextMenu", REPEAT_CONTEXT_MENU);
         settings.sync();
         if (settings.status() != QSettings::NoError) {
             return false;
@@ -144,6 +157,13 @@ class ClefToolModel : public QObject, public muse::Contextable
     Q_PROPERTY(bool smartActive READ smartActive NOTIFY stateChanged)
     Q_PROPERTY(bool smartButtonEnabled READ smartButtonEnabled NOTIFY stateChanged)
     Q_PROPERTY(QObject* smartPalette READ smartPalette NOTIFY stateChanged)
+    Q_PROPERTY(bool articulationActive READ articulationActive NOTIFY stateChanged)
+    Q_PROPERTY(bool expressionActive READ expressionActive NOTIFY stateChanged)
+    Q_PROPERTY(bool repeatActive READ repeatActive NOTIFY stateChanged)
+    Q_PROPERTY(bool repeatButtonEnabled READ repeatButtonEnabled NOTIFY stateChanged)
+    Q_PROPERTY(bool expressionButtonEnabled READ expressionButtonEnabled NOTIFY stateChanged)
+    Q_PROPERTY(bool articulationButtonEnabled READ articulationButtonEnabled NOTIFY stateChanged)
+    Q_PROPERTY(QObject* articulationPalette READ articulationPalette NOTIFY stateChanged)
 
 public:
     explicit ClefToolModel(QObject* parent = nullptr)
@@ -173,6 +193,35 @@ public:
     Q_INVOKABLE void toggleKey() { if (m_tool) { m_tool->toggleKey(); } }
     Q_INVOKABLE void toggleTime() { if (m_tool) { m_tool->toggleTime(); } }
     Q_INVOKABLE void toggleSmart() { if (m_tool) { m_tool->toggleSmart(); } }
+    bool articulationActive() const { return m_tool && m_tool->articulationActive(); }
+    bool articulationButtonEnabled() const { return m_tool && m_tool->articulationButtonEnabled(); }
+    bool repeatActive() const { return m_tool && m_tool->repeatActive(); }
+    bool repeatButtonEnabled() const { return m_tool && m_tool->repeatButtonEnabled(); }
+    Q_INVOKABLE void toggleRepeat() { if (m_tool) { m_tool->toggleRepeat(); } }
+    Q_INVOKABLE QVariantList repeatOptions(bool graphics) const { return m_tool ? m_tool->repeatOptions(graphics) : QVariantList(); }
+    Q_INVOKABLE QString repeatTargetLabel() const { return m_tool ? m_tool->repeatTargetLabel() : QString(); }
+    Q_INVOKABLE bool repeatCustom() const { return m_tool && m_tool->repeatCustom(); }
+    Q_INVOKABLE QString applyRepeat(const QString& id, const QString& passes, bool open)
+    {
+        return m_tool ? m_tool->applyRepeat(id, passes, open) : muse::qtrc("reprise/repeats", "Repeats are unavailable.");
+    }
+    bool expressionActive() const { return m_tool && m_tool->expressionActive(); }
+    bool expressionButtonEnabled() const { return m_tool && m_tool->expressionButtonEnabled(); }
+    Q_INVOKABLE void toggleExpression() { if (m_tool) { m_tool->toggleExpression(); } }
+    QObject* articulationPalette() const
+    {
+        return expressionActive() ? m_tool->expressionPalette() : articulationActive() ? m_tool->articulationPalette() : nullptr;
+    }
+    Q_INVOKABLE QUrl articulationSource() const { return m_tool ? m_tool->articulationSource() : QUrl(); }
+    Q_INVOKABLE void toggleArticulation() { if (m_tool) { m_tool->toggleArticulation(); } }
+    Q_INVOKABLE QVariantMap expressionTempoInfo(const QString& groupId, const QString& toolId)
+    {
+        return m_tool ? m_tool->expressionTempoInfo(groupId, toolId) : QVariantMap();
+    }
+    Q_INVOKABLE bool applyArticulation(const QString& groupId, const QString& toolId, double tempoBpm = 0)
+    {
+        return m_tool && m_tool->applyArticulation(groupId, toolId, tempoBpm);
+    }
     Q_INVOKABLE QObject* picker() const { return m_tool ? m_tool->picker() : nullptr; }
     Q_INVOKABLE QUrl pickerSource() const { return m_tool ? m_tool->pickerSource() : QUrl(); }
 
@@ -251,6 +300,8 @@ void RepriseProductModule::resolveImports()
     auto registry = globalIoc()->resolve<muse::interactive::IInteractiveUriRegister>(MODULE);
     if (registry) {
         registry->registerQmlUri(ClefTool::pickerUri(), QStringLiteral("Reprise/ClefPickerHost.qml"));
+        registry->registerQmlUri(ClefTool::articulationUri(), QStringLiteral("Reprise/ArticulationDialogHost.qml"));
+        registry->registerQmlUri(ClefTool::repeatUri(), QStringLiteral("Reprise/RepeatDialog.qml"));
     }
 }
 

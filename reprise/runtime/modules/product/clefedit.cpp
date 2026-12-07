@@ -132,7 +132,7 @@ bool applyClef(mu::notation::INotationUndoStack& undo, Staff& staff, Measure& fi
         }
     }
 
-    undo.prepareChanges(muse::TranslatableString("reprise", "Cambia chiave"));
+    undo.prepareChanges(muse::TranslatableString("reprise/clef", "Change Clef"));
     Transaction* tx = score->transactionManager()->currentTransaction();
     if (!tx) {
         undo.rollbackChanges();

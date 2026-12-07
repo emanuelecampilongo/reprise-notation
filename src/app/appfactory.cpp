@@ -109,7 +109,9 @@
 #endif
 
 #ifdef MUSE_MODULE_UI
+#include "global/settings.h"
 #include "framework/ui/uimodule.h"
+#include "framework/ui/uitypes.h"
 #include "framework/uicomponents/uicomponentsmodule.h"
 #endif
 
@@ -299,6 +301,25 @@
 using namespace muse;
 using namespace mu::app;
 
+#ifdef MUSE_MODULE_UI
+namespace {
+class RepriseUiModule final : public muse::ui::UiModule
+{
+public:
+    void onPreInit(const muse::IApplication::RunMode& mode) override
+    {
+        const muse::Settings::Key themeKey("ui", "ui/application/currentThemeCode");
+        const muse::Val darkTheme(muse::ui::DARK_THEME_CODE);
+        // Seed the missing value before UI initialization; saved values are left alone.
+        muse::settings()->setDefaultValue(themeKey, darkTheme);
+        UiModule::onPreInit(mode);
+        // The framework registers its light default during initialization.
+        muse::settings()->setDefaultValue(themeKey, darkTheme);
+    }
+};
+}
+#endif
+
 std::shared_ptr<muse::IApplication> AppFactory::newApp(const std::shared_ptr<MuseScoreCmdOptions>& options) const
 {
     IF_ASSERT_FAILED(options) {
@@ -357,7 +378,7 @@ std::shared_ptr<muse::IApplication> AppFactory::newGuiApp(const std::shared_ptr<
     app->addModule(new muse::network::NetworkModule());
     app->addModule(new muse::shortcuts::ShortcutsModule());
 #ifdef MUSE_MODULE_UI
-    app->addModule(new muse::ui::UiModule());
+    app->addModule(new RepriseUiModule());
     app->addModule(new muse::uicomponents::UiComponentsModule());
 #endif
 
