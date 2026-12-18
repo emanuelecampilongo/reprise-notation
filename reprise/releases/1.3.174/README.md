@@ -1,6 +1,6 @@
 # Reprise Notation 1.3.174 — Windows x64
 
-This is the corresponding-source and documentation branch for Reprise Notation 1.3.174. The tested application and plugin were built from development revision $base. The [public source snapshot](https://github.com/emanuelecampilongo/reprise-notation/tree/08133895951e08629debb5a05c0a3c57ee563a64) has the identical Git tree $t; the commit hash differs only because the public snapshot does not depend on partial development history. The package release version is 1.3.174.0. The documentation commit does not change compiled sources.
+This is the corresponding-source and documentation branch for Reprise Notation 1.3.174. The tested application and plugin were built from development revision ec1f8d6e55eabe86a54a5e7d184d79a918ef23e6. The [public source snapshot](https://github.com/emanuelecampilongo/reprise-notation/tree/08133895951e08629debb5a05c0a3c57ee563a64) has the identical Git tree 71fc024a27c8ccccf383781a971dad791ecef557; the commit hash differs only because the public snapshot does not depend on partial development history. The package release version is 1.3.174.0. The documentation commit does not change compiled sources.
 
 - [User guide (PDF)](user-guide.pdf)
 - [Developer guide (PDF)](developer-guide.pdf)
@@ -13,11 +13,11 @@ The Windows candidate opened the owner-provided Finale score in Reprise and save
 
 ## Build the corresponding source
 
-Use a Visual Studio 2026 x64 Developer PowerShell, CMake with Ninja, Python, Node.js, and Qt 6.10.2 MSVC x64. Start from the [official MuseScore Windows build instructions](https://github.com/musescore/MuseScore/wiki/Compiling-MuseScore) for prerequisites. Use this branch to retrieve this README and its patch, then check out tag `reprise-v1.3.174` in a clean clone of the same repository (keep the patch outside that checkout). Run `git submodule update --init --recursive` and check that `muse` is at `ec2eb0d5cb70a889fbd530856f4bfc3cca1b7aef` and `muse_deps` at `4dc7c4db3a6156cbf09738815b5768e77f0cc603`. At the framework root, apply the full overlay **once**, not on top of the individual development patches:
+Use a Visual Studio 2026 x64 Developer PowerShell, CMake with Ninja, Python, Node.js, and Qt 6.10.2 MSVC x64. Start from the [official MuseScore Windows build instructions](https://github.com/musescore/MuseScore/wiki/Compiling-MuseScore) for prerequisites. Use this branch to retrieve this README and its patch, then check out tag `reprise-v1.3.174` in a clean clone of the same repository (keep the patch outside that checkout). Run `git submodule update --init --recursive` and check that `muse` is at `ec2eb0d5cb70a889fbd530856f4bfc3cca1b7aef` and `muse_deps` at `4dc7c4db3a6156cbf09738815b5768e77f0cc603`. At the framework root, set $patch to the absolute path of the downloaded patch file and apply the full overlay **once**, not on top of the individual development patches:
 
 ```powershell
-git -C muse apply --check <absolute-path-to-muse-framework-1.3.174.patch>
-git -C muse apply <absolute-path-to-muse-framework-1.3.174.patch>
+git -C muse apply --check $patch
+git -C muse apply $patch
 ```
 
 Set `$musxdom` to a clean checkout of [musxdom dcc858d](https://github.com/openmusx/musxdom/commit/dcc858ddc61a4600a762798d18344d057c872868), `$pugixml` to the [pugixml v1.15](https://github.com/zeux/pugixml/tree/v1.15) source, `$zlib` to the [zlib v1.3.1](https://github.com/madler/zlib/tree/v1.3.1) source and `$qt` to the Qt installation root. Use source bytes as distributed by those projects (avoid Git newline conversion for files whose hashes are checked; see `PinnedSources.cmake`). Qt module source and licensing information are available from the [Qt 6.10.2 source archives](https://download.qt.io/official_releases/qt/6.10/6.10.2/submodules/) and the notices included with the package. The narrow score-data decoder is included in the repository under its own notice. No access to Finale, a proprietary font library, or the example score is required to build.
