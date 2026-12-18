@@ -1,0 +1,25 @@
+{
+  "uri": "extension://reprise/meter-picker",
+  "type": "macros",
+  "title": "Reprise Meter Picker",
+  "description": "Change the time signature of one selected complete measure.",
+  "apiversion": 2,
+  "actions": [
+    {
+      "code": "choose",
+      "title": "Meter",
+      "icon": "TIME_SIGNATURE",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": true,
+      "path": "arm.js"
+    },
+    {
+      "code": "edit-selection",
+      "title": "Meter (edit selection)",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": false,
+      "show_on_appmenu": true,
+      "path": "choose.js"
+    }
+  ]
+}

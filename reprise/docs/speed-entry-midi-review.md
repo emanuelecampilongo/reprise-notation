@@ -1,0 +1,14 @@
+# Speed Entry: MIDI keyboard review
+
+This source revision adds a separate Windows review command, not the default Speed Entry mode. Stage with `--held-midi` and configure the build with `MUE_INSTALL_REPRISE_HELD_MIDI_REVIEW=ON` only with the native MIDI port patch. A public package does not advertise this command until its Windows hardware acceptance is complete.
+
+Arm **Extensions > Reprise Notation Plugin > Speed Entry: MIDI keyboard (review)**. Click a compatible note or rest, or explicitly select native Note Input by Duration. The click itself does not change the score. Native By Duration still handles normal previews and controllers; it does not enter every incoming note as it would in Note Input by Name. The plugin alone requests a typed native note, chord or rest transaction. It does not take over MIDI Remote or modify the normal MIDI preference.
+
+- **Caps Lock off:** hold notes on the selected MIDI input port, then press a duration key. An empty hand enters a rest. Notes held on separate channels are tracked independently; the same pitch uses its highest active velocity.
+- **Caps Lock on:** choose a duration, then tap to enter notes. Notes whose original onsets are within 35 ms of the first onset form a group. Releases do not remove a pitch from the current group. Three distinct adjacent pitches form a rest in this mode only; an ordinary triad remains a chord.
+- **Escape**, a Caps Lock change, focus or document loss, changed score/cursor, input-device replacement or a panic controller cancels a fixed-duration group. A lost history or invalid source fails closed. Only after matching the view, source and current cursor does the host issue a fresh one-use write token.
+- This path needs the selected Windows MIDI 1 input port, enabled native MIDI input, concert-pitch MIDI mode and no MIDI Remote mappings bound to note presses. It does not process MuseScore's on-screen piano as a physical port. Another driver can present a virtual port; the code verifies origin from the selected input port, not that it is physically external. Device notes already held when opening the port must be released and played again. It accepts only the native writer's supported targets and never forces a rewrite of occupied notes, stretched timing or tuplets.
+
+## Final acceptance still required
+
+On a disposable Windows VM profile with a real device, check stock input before/after. Verify duplicate pitch across channels, velocity, held rest, adjacent held three as a chord, fixed three adjacent as a rest, fast note releases, fixed ordinary triad and two groups around the 35 ms boundary. Check deliberate rests, exact cursor advance, a single Undo and redo, focus and Caps Lock cancellation, panic, unplug/reconnect, no wrong-score writes with a second view, and remote configuration unaffected. Measure audible output separately from score contents. No device test or passing build is claimed here.

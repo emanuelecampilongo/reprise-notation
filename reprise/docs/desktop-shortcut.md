@@ -1,0 +1,13 @@
+# Reprise Notation desktop shortcut (Windows)
+
+Go to **Preferences > Reprise Notation** and choose **Create desktop shortcut**. Reprise creates a single **Reprise Notation.lnk** on the current Windows user's Desktop, including a Desktop redirected to another folder. Click the button again to reuse that shortcut. A shortcut previously created by Reprise can be updated after moving an unpackaged build. A conflicting file or user-customized shortcut is left alone and Reprise reports the conflict instead of creating duplicates.
+
+This is an immediate app-identity command, not a preference; nothing is written until you click the button, and closing Preferences afterwards does not undo a shortcut. It does not activate the notation plugin, change the Reprise profile or touch your scores. macOS and Linux do not show the button.
+
+## Package and manual validation
+
+- On Windows, with an isolated user/VM and an unpackaged Reprise build, open **Preferences > Reprise Notation**. Confirm that there is no shortcut before clicking. Click, verify a single canonical link, close the app and open it from the new desktop link. Check that the normal app starts with no extra arguments.
+- Click again: the app should report that the link already exists. Move the unpackaged app to a different directory without changing the executable name and launch it there. Click again, confirm the prior managed link updates, and open it. Also confirm unrelated desktop links remain untouched.
+- In an isolated desktop, place an unrelated shortcut with the canonical name. The button should show a conflict and leave the file unchanged. Test under a non-admin account, including a Unicode Desktop path.
+- With the real signed MSIX/Store package installed, repeat create, reopen and reuse. The link should launch the package through its registered **AppsFolder** item rather than a versioned WindowsApps executable. Repeat after package update. An unpackaged run does not verify this MSIX path.
+- **RepriseDesktopShortcut** unit tests exercise the Windows Shell Link logic against isolated temporary directories; no test writes to the real Desktop. The Windows application derives package identity with Microsoft’s [application-user-model ID](https://learn.microsoft.com/en-us/windows/win32/api/appmodel/nf-appmodel-getcurrentapplicationusermodelid) and [package-identity](https://learn.microsoft.com/en-us/windows/win32/api/appmodel/nf-appmodel-getcurrentpackagefullname) APIs, and resolves the real Desktop via [SHGetKnownFolderPath](https://learn.microsoft.com/en-us/windows/win32/api/shlobj_core/nf-shlobj_core-shgetknownfolderpath). No Explorer process or shell script is launched.

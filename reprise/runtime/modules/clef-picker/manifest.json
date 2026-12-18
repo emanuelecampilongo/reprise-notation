@@ -1,0 +1,25 @@
+{
+  "uri": "extension://reprise/clef-picker",
+  "type": "macros",
+  "title": "Reprise Clef Picker",
+  "description": "Choose a clef for the staff and measure of the selected item.",
+  "apiversion": 2,
+  "actions": [
+    {
+      "code": "choose",
+      "title": "Clef",
+      "icon": "CLEF_TREBLE",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": true,
+      "path": "arm.js"
+    },
+    {
+      "code": "edit-selection",
+      "title": "Clef (edit selection)",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": false,
+      "show_on_appmenu": true,
+      "path": "choose.js"
+    }
+  ]
+}

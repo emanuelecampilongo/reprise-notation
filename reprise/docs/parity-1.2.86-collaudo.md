@@ -1,0 +1,39 @@
+# Reprise 1.3: parity acceptance after the 1.3.42 Collaudo run
+
+Release blocker. The 1.3.42 application passed its automated suites but failed hands-on parity. Do not update the existing Collaudo desktop link or publish it. Do not infer completion from the number of small tests. Finish the source changes, build once, then run all scenarios in the same staged app and profile. Preserve the clean-base split: generic, revocable host capabilities only; Reprise layouts, artwork, workflow and translations belong to the plugin.
+
+Reference: legacy checkout F:/Projects/reprise-notation-1.2, commit 9362e6e63b. Read committed files with git show, not the dirty working tree. Visual references: reprise/docs/user-guide/images/release-1286 (approved user guide). Legacy source contains reusable QML under reprise/runtime/modules/product and dialogs under reprise/product; keep their layout, spacing, icons and interaction, replacing only their data and command adapters.
+
+| Area | Observed in 1.3.42 | Required in an installed application |
+| --- | --- | --- |
+| Direct copy | Ctrl+click copies the measure | Retain, with one Undo and no changes after cancellation |
+| Filtered copy | Ctrl+Shift+click appears to do nothing | From a whole selected source measure click an empty point on a target staff; show the original-style marking dialog, keep target rhythm and pitches, copy selected markings and support Undo. Preserve native outgoing drag of an existing movable marking and reject AltGr/invalid targets. Test actual click through to modal and actual acceptance/cancel, not just component construction. |
+| Multiple copy | Ctrl+left Alt+click appears to do nothing | Show the original-style number/direction dialog from valid target; test cancel, confirmation, bounds and atomic Undo. Check same gesture with right Alt does not trigger it. |
+| Playback | Space starts immediately; ordinary clicks reposition playback | In score focus while stopped, key down must not start playback; click with Space held starts once at the clicked position. Release without a click retains native playback; normal playing, text input and keyboard navigation must not regress. Verify staff-only and scrub separately. |
+| Toolbar | Reprise actions move with MuseScore note input and disappear when docked elsewhere | Own top toolbar. Move native note input to left/right/bottom and back: Reprise remains visible and independent. Verify master toggle, overflow at narrow widths, reopen and plugin-disabled state. Match old icons, labels, order, appearance and height. |
+| Plugin preferences | No page in program Preferences | Open program Preferences and select the plugin-owned Reprise page without a separate window. Match reference design and all existing controls (including MetaTools, toolbar, palettes, shortcut navigation and reader options where available). Do not alter native pages or their reset; disabling plugin removes only the contributed page. |
+| Selection tool | No visible active state | Selected style reflects actual native normal selection mode, not a local toggle: test entering via the first Reprise button and via Escape, leaving for another tool or note input, then restoring. Use chosen pointer with corner brackets. |
+| Existing windows and panels | Appearance changed | A/B against reference captures at matching DPI/theme/language, preserving layouts, icons, controls, typography and visual hierarchy. The work is a refactor, not a redesign. |
+| Clef, Meter, Key | No verified click-through from the toolbar tools | Arm each tool and double-click the expected score target: the agreed original picker opens. Check single click still selects, cancellation leaves score unchanged and approval has one Undo. Also preserve clef/key/meter scope and boundaries. |
+| Smart Shape | Appeared not to work | Enable, arm, drag between legal note anchors (preview and one editable native line), then Undo/Redo. Check failed drag, switching tools, favorite ordering and the original right panel and More behavior. |
+
+Source findings from the first pass:
+- The Reprise row was physically parented to NoteInputBar. The host now has a separate generic dock for extension actions declaring the stacked layout; native note entry keeps its original toolbar and the plugin still determines actions, visibility and artwork. Pending build and actual docking/restore check.
+- Default Space is assigned both to the playback toggle and to navigation trigger-control. Existing lease treated the stock lower-priority navigation entry as a competing command even when PLAYBACK owns the shortcut. Added narrowly bounded handling and regression cases; cannot claim the full gesture fixed until actual use in the application.
+- The combined ProductPreferences component exists but is opened as a standalone editor; native Preferences has no contribution for it on this branch. Port the legacy page-provider seam as a generic, lifecycle-scoped mechanism and bind the existing plugin stores; do not move the settings back into core.
+- Both copy dialogs share the deferred scoped editor path. Direct copy working does not validate entry to the filtered/multiple editors. Compare selection, release and editor activation against the legacy behavior; do not weaken safety checks based only on the symptom.
+
+## 17 December hands-on GUI follow-up (1.3.93 baseline)
+
+Compare the same score, DPI, locale and theme. Use an isolated profile, then check dark and light with two accent colours. The results below are acceptance criteria for the next local build, not a claim that the 1.3.93 binary contains these changes.
+
+| Surface | User-visible acceptance |
+| --- | --- |
+| Clef | **More** is flat at rest and uses the theme accent and native rounded corners on hover. The popup uses a single grid and the native palette layout. Reorder within either grid and drag between the main grid and More. Dismissing a popup does not edit the score. **Use clef** applies to the bound score selection once and closes both surfaces; **Add to grid** only changes the palette. |
+| Meter | **More** uses the same native treatment. On the existing score, select one complete 4/4 bar and accept 2/4, then check the next bar and Undo. Try 3/4 on the same bounded range: when refused, show the reason above the footer instead of making OK appear unresponsive. |
+| Key signature | The transposition explanation stays visible before and after toggling the checkbox. Select a key in light/dark themes and compare the square tile tint to the corresponding stock palette. Use a right-click reorder action and reopen; the order persists without modifying the score. |
+| Articulations / Expressions | **Show groups** opens a readable list with checkboxes; toggles take effect without changing the score. Scroll the main and More grids independently. Test actual drag of a symbol, within each grid and between More and the main group, then reopen. Right-click a main symbol and a More symbol; exercise a palette-only action from each menu. |
+| Repeats | Both groups remain visible without disclosure arrows. Check all 21 navigation entries and the barline/ending symbols against 1.2.86. Custom ending opens a separate dialog; Cancel and the window close button return to Repeats without editing. Valid OK applies once and closes both, and Undo removes the ending. An invalid or no-longer-applicable choice does not close the editor silently. |
+| MetaTools | Compare with native Shortcuts in the same theme: ruled two-column header, border, divider, alternating rows and accent selection. Verify single click selects, double click opens editing and Cancel leaves the original assignment. |
+
+Dragging within and between Reprise picker grids changes their order or membership, not the content of a score. Test score editing through each picker's explicit action. Do not mark visual or pointer parity on QML parsing alone.

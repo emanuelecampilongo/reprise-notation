@@ -1,0 +1,56 @@
+diff --git a/framework/global/api/iapiengine.h b/framework/global/api/iapiengine.h
+index b2112955..16400a36 100644
+--- a/framework/global/api/iapiengine.h
++++ b/framework/global/api/iapiengine.h
+@@ -36,6 +36,9 @@ struct ApiContext {
+     int apiversion = 0;
+     io::path_t bundlePath;
+     std::string scopeId;
++    // Canonical entry selected by the native extension runner, if available.
++    // Not an argument supplied by an extension script.
++    io::path_t entryPath = {};
+ };
+ 
+ struct JsPromise {
+diff --git a/framework/extensions/internal/extensionsession.cpp b/framework/extensions/internal/extensionsession.cpp
+index d21bef04..618e8d11 100644
+--- a/framework/extensions/internal/extensionsession.cpp
++++ b/framework/extensions/internal/extensionsession.cpp
+@@ -18,16 +18,36 @@
+  */
+ #include "extensionsession.h"
+ 
++#include <QFileInfo>
++
+ #include "extensions/extensionstypes.h"
+ 
+ using namespace muse;
+ using namespace muse::extensions;
+ 
++namespace {
++io::path_t verifiedBundleEntry(const Manifest& manifest, const io::path_t& scriptPath)
++{
++    const QFileInfo bundle(io::dirpath(manifest.path).toQString());
++    const QFileInfo entry(scriptPath.toQString());
++    if (!bundle.isDir() || !entry.isAbsolute() || !entry.isFile()) {
++        return {};
++    }
++    const QString root = bundle.canonicalFilePath();
++    const QString selected = entry.canonicalFilePath();
++    if (root.isEmpty() || !selected.startsWith(root + QLatin1Char('/'))) {
++        return {};
++    }
++    return io::path_t(selected);
++}
++}
++
+ ExtensionSession::ExtensionSession(const modularity::ContextPtr& iocContext, const Manifest& manifest, const io::path_t& scriptPath)
+     : m_engine(iocContext, muse::api::ApiContext {
+     manifest.apiversion,
+     io::dirpath(manifest.path),
+-    manifest.uri.toString() })
++    manifest.uri.toString(),
++    verifiedBundleEntry(manifest, scriptPath) })
+ {
+     m_engine.setScriptPath(scriptPath);
+ 

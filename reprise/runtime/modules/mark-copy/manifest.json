@@ -1,0 +1,29 @@
+{
+  "description": "Copy selected chord markings or repeat a bounded score passage.",
+  "actions": [
+    {"ui_context":"ProjectOpened", "title":"Copy selected passage", "path":"range.js", "code":"range"},
+    {"ui_context":"ProjectOpened", "title":"Copy and replace passage at point", "path":"point.js", "code":"point"},
+    {
+      "ui_context": "ProjectOpened",
+      "title": "Copy articulations",
+      "path": "articulations.js",
+      "code": "articulations"
+    },
+    {
+      "ui_context": "ProjectOpened",
+      "title": "Copy dynamics",
+      "path": "dynamics.js",
+      "code": "dynamics"
+    },
+    {
+      "ui_context": "ProjectOpened",
+      "title": "Copy articulations and dynamics",
+      "path": "both.js",
+      "code": "both"
+    }
+  ],
+  "type": "macros",
+  "uri": "extension://reprise/mark-copy",
+  "title": "Reprise Copy Markings",
+  "apiversion": 2
+}

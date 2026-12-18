@@ -1,0 +1,53 @@
+{
+  "uri": "extension://reprise/speed-entry",
+  "type": "macros",
+  "title": "Reprise Keyboard Entry Pilot",
+  "description": "Opt-in desktop pilot: try three plain keys in note input without MIDI.",
+  "apiversion": 2,
+  "actions": [
+    {
+      "code": "toggle",
+      "title": "Keyboard Entry Pilot",
+      "show_on_toolbar": false,
+      "path": "toggle.js"
+    },
+    {
+      "code": "held-midi-review",
+      "title": "Speed Entry: MIDI keyboard (review)",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": false,
+      "path": "computer-keyboard-toggle.js",
+      "func": "heldMidi"
+    },
+    {
+      "code": "computer-keyboard",
+      "title": "Speed Entry: computer keyboard",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": false,
+      "path": "computer-keyboard-toggle.js"
+    },
+    {
+      "code": "duration-reflow",
+      "title": "Speed Entry: extend across barlines",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": false,
+      "path": "duration-reflow.js"
+    },
+    {
+      "code": "computer-keyboard-toolbar",
+      "title": "Speed Entry",
+      "icon": "NOTE_QUARTER",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": true,
+      "show_on_appmenu": false,
+      "path": "computer-keyboard-toggle.js",
+      "func": "toolbar"
+    },
+    {
+      "code": "toolbar-preferences",
+      "title": "Configure Speed Entry toolbar",
+      "ui_context": "Any",
+      "path": "toolbar-preferences.js"
+    }
+  ]
+}

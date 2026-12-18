@@ -1,0 +1,7 @@
+# Toolbar and native palettes
+
+The consolidated plugin's **Reprise preferences > Toolbar and native palettes** section has its own live settings port. Its master control hides only the Reprise toolbar contributions and preserves the individual button choices. The Extension menu remains accessible so the user can bring the toolbar back.
+
+The three whole-palette toggles affect the native Clefs, Key signatures and Time signatures palettes in the Palettes pane and its search. If such a built-in palette contains user-added cells, the view leaves the palette available for those cells while hiding matching built-in cells. The Dynamics toggle hides only the native dynamic values also offered by Reprise. The rule inventory is stored with the installed plugin. None of these options alters MuseScore settings, edits a score, deletes custom palettes or removes native commands. Disable the plugin to restore the native view immediately. Scope selection and stale-editor revocation are independent of these options.
+
+For final QA, use a temporary profile with a custom palette and a custom cell in the native Clefs palette. Toggle each group separately; verify search, a custom cell's visibility, independent per-button toolbar settings after restoring the toolbar, normal Extensions access and no mutation of the score. Disable the plugin, return to the same score and compare the preferences and palette file with the initial hashes. Reopen in Italian and English to verify explanations and individual labels. These cases are pending the consolidated build.

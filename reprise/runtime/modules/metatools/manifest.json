@@ -1,0 +1,82 @@
+{
+    "uri": "extension://reprise/metatools",
+    "type": "macros",
+    "title": "Reprise Metatools",
+    "description": "Hold an assigned key and select a note or rest to apply a marking.",
+    "apiversion": 2,
+    "preferences": {
+        "title": "Configure Metatools",
+        "component": "PreferencesSection.qml",
+        "shortcutsNavigation": true
+    },
+    "actions": [
+        {
+            "code": "articulations",
+            "title": "Articulation Metatools",
+            "icon": "ARTICULATION",
+            "ui_context": "ProjectOpened",
+            "show_on_toolbar": true,
+            "path": "actions.js",
+            "func": "articulations"
+        },
+        {
+            "code": "expressions",
+            "title": "Expression Metatools",
+            "icon": "DYNAMIC_FORTE",
+            "ui_context": "ProjectOpened",
+            "show_on_toolbar": true,
+            "path": "actions.js",
+            "func": "expressions"
+        },
+        {
+            "code": "articulation-picker",
+            "title": "Articulations",
+            "icon": "ARTICULATION",
+            "ui_context": "ProjectOpened",
+            "path": "actions.js",
+            "func": "chooseArticulations"
+        },
+        {
+            "code": "expression-picker",
+            "title": "Expressions",
+            "icon": "DYNAMIC_FORTE",
+            "ui_context": "ProjectOpened",
+            "path": "actions.js",
+            "func": "chooseExpressions"
+        },
+        {
+            "code": "onset-audition",
+            "title": "Audition onset",
+            "ui_context": "ProjectOpened",
+            "path": "actions.js",
+            "func": "auditionOnset"
+        },
+        {
+            "code": "play-point", "title": "Play from point", "ui_context": "ProjectOpened", "path": "actions.js", "func": "playFromPoint"
+        },
+        {
+            "code": "play-staff-point", "title": "Play one staff from point", "ui_context": "ProjectOpened", "path": "actions.js", "func": "playStaffFromPoint"
+        },
+        {
+            "code": "scrub-all",
+            "title": "Scrub audition (all visible staves)",
+            "ui_context": "ProjectOpened",
+            "path": "actions.js",
+            "func": "scrubAllStaves"
+        },
+        {
+            "code": "scrub-staff",
+            "title": "Scrub audition (selected staff)",
+            "ui_context": "ProjectOpened",
+            "path": "actions.js",
+            "func": "scrubOneStaff"
+        },
+        {
+            "code": "configure",
+            "title": "Reprise Preferences",
+            "ui_context": "Any",
+            "path": "actions.js",
+            "func": "configure"
+        }
+    ]
+}

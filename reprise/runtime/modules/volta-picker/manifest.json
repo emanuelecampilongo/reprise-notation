@@ -1,0 +1,31 @@
+{
+  "uri": "extension://reprise/volta-picker",
+  "type": "macros",
+  "title": "Reprise Repeats",
+  "description": "Place repeat barlines for a selected measure or edit an existing ending.",
+  "apiversion": 2,
+  "actions": [
+    {
+      "code": "choose",
+      "title": "Repeats",
+      "icon": "REPEAT_START",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": true,
+      "path": "arm.js"
+    },
+    {
+      "code": "edit-selection",
+      "title": "Edit repeats at selection",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": false,
+      "show_on_appmenu": false,
+      "path": "choose.js"
+    },
+    {"code":"quick-simple","title":"Create a simple repeat","ui_context":"ProjectOpened","show_on_toolbar":false,"show_on_appmenu":false,"path":"quick-simple.js"},
+    {"code":"quick-pair","title":"Create first and second endings","ui_context":"ProjectOpened","show_on_toolbar":false,"show_on_appmenu":false,"path":"quick-pair.js"},
+    {"code":"quick-start","title":"Start repeat","ui_context":"ProjectOpened","show_on_toolbar":false,"show_on_appmenu":false,"path":"quick-start.js"},
+    {"code":"quick-end","title":"End repeat","ui_context":"ProjectOpened","show_on_toolbar":false,"show_on_appmenu":false,"path":"quick-end.js"},
+    {"code":"quick-end-start","title":"End and start a repeat","ui_context":"ProjectOpened","show_on_toolbar":false,"show_on_appmenu":false,"path":"quick-end-start.js"},
+    {"code":"quick-custom","title":"Create a custom ending…","ui_context":"ProjectOpened","show_on_toolbar":false,"show_on_appmenu":false,"path":"quick-custom.js"}
+  ]
+}
