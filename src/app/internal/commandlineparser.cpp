@@ -27,6 +27,10 @@
 #include "global/internal/baseapplication.h"
 
 #include "app_config.h"
+#include "reprise_product_version.h"
+
+#include <cstdio>
+#include <cstdlib>
 #include "muse_framework_config.h"
 
 #ifdef MUSE_MODULE_TESTFLOW
@@ -69,7 +73,7 @@ void CommandLineParser::init()
 {
     // Common
     m_parser.addHelpOption(); // -?, -h, --help
-    m_parser.addVersionOption(); // -v, --version
+    m_parser.addOption(QCommandLineOption({ "v", "version" }, "Display Reprise Notation version information."));
 
     m_parser.addPositionalArgument("scorefiles", "The files to open", "[scorefile...]");
 
@@ -558,6 +562,10 @@ void CommandLineParser::processBuiltinArgs(const QCoreApplication& app)
 {
     //! NOTE: some options require an instance of QCoreApplication
     m_parser.process(app);
+    if (m_parser.isSet(QStringLiteral("version"))) {
+        std::puts("Reprise Notation " REPRISE_PRODUCT_VERSION);
+        std::exit(EXIT_SUCCESS);
+    }
 }
 
 IApplication::RunMode CommandLineParser::runMode() const

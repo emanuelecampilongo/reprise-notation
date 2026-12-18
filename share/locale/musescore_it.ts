@@ -9755,6 +9755,14 @@ seguite da trattini</translation>
         <source>Se&amp;lection filter</source>
         <translation>Filtro se&amp;lezione</translation>
     </message>
+    <message>
+        <source>Manage &amp;extensions</source>
+        <translation>Gestisci &amp;estensioni</translation>
+    </message>
+    <message>
+        <source>Manage extensions</source>
+        <translation>Gestisci estensioni</translation>
+    </message>
 </context>
 <context>
     <name>appshell</name>
@@ -10384,6 +10392,10 @@ Pubblicato sotto la &lt;a href=&quot;%1&quot;&gt;GNU General Public License vers
         <location filename="../../src/appshell/qml/MuseScore/AppShell/appmenumodel.cpp" line="430"/>
         <source>&amp;Plugins</source>
         <translation>&amp;Plugin</translation>
+    </message>
+    <message>
+        <source>E&amp;xtensions</source>
+        <translation>E&amp;stensioni</translation>
     </message>
 </context>
 <context>
@@ -39638,6 +39650,265 @@ fallita: %2</translation>
         <location filename="../../src/framework/workspace/qml/Muse/Workspace/workspacelistmodel.cpp" line="273"/>
         <source>Name already exists</source>
         <translation>Nome già esistente</translation>
+    </message>
+</context>
+<context>
+    <name>reprise/factory</name>
+    <message>
+        <source>Restore Reprise Notation to factory settings</source>
+        <translation>Ripristina Reprise Notation alle impostazioni di fabbrica</translation>
+    </message>
+    <message>
+        <source>This restores one setting: show Reprise Welcome on startup. Scores, recent files, layouts, shortcuts, MuseScore settings and extensions stay unchanged.</source>
+        <translation>Ripristina una sola impostazione: mostra il benvenuto di Reprise all'avvio. Partiture, file recenti, layout, scorciatoie, impostazioni di MuseScore ed estensioni non cambiano.</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation>Ripristina</translation>
+    </message>
+    <message>
+        <source>Could not restore the Reprise Welcome setting.</source>
+        <translation>Impossibile ripristinare l'impostazione di benvenuto di Reprise.</translation>
+    </message>
+</context>
+<context>
+    <name>reprise/about</name>
+    <message>
+        <source>About Reprise Notation</source>
+        <translation>Informazioni su Reprise Notation</translation>
+    </message>
+    <message>
+        <source>Reprise Notation %1</source>
+        <translation>Reprise Notation %1</translation>
+    </message>
+    <message>
+        <source>Copy version</source>
+        <translation>Copia la versione</translation>
+    </message>
+    <message>
+        <source>Reprise Notation is an independent, open-source music notation application based on MuseScore Studio.</source>
+        <translation>Reprise Notation è un programma indipendente e open source per la notazione musicale, basato su MuseScore Studio.</translation>
+    </message>
+    <message>
+        <source>To report an issue or suggest a change, email:</source>
+        <translation>Per segnalare un problema o proporre una modifica, scrivi a:</translation>
+    </message>
+    <message>
+        <source>Copy email address</source>
+        <translation>Copia l'indirizzo email</translation>
+    </message>
+    <message>
+        <source>Reprise Notation is developed by &lt;a href=&quot;https://emanuelecampilongo.com/&quot;&gt;Emanuele Campilongo&lt;/a&gt;.</source>
+        <translation>Reprise Notation è sviluppato da &lt;a href=&quot;https://emanuelecampilongo.com/&quot;&gt;Emanuele Campilongo&lt;/a&gt;.</translation>
+    </message>
+    <message>
+        <source>Released under the &lt;a href=&quot;https://www.gnu.org/licenses/gpl-3.0.html&quot;&gt;GNU General Public License version 3&lt;/a&gt;.</source>
+        <translation>Distribuito con la &lt;a href=&quot;https://www.gnu.org/licenses/gpl-3.0.html&quot;&gt;GNU General Public License versione 3&lt;/a&gt;.</translation>
+    </message>
+    <message>
+        <source>Source code and documentation on GitHub</source>
+        <translation>Codice sorgente e documentazione su GitHub</translation>
+    </message>
+    <message>
+        <source>Version:</source>
+        <translation>Versione:</translation>
+    </message>
+    <message>
+        <source>An independent, open-source music notation application.</source>
+        <translation>Programma indipendente e open source per la notazione musicale.</translation>
+    </message>
+    <message>
+        <source>Developed by Emanuele Campilongo. Based on MuseScore Studio.</source>
+        <translation>Sviluppato da Emanuele Campilongo. Basato su MuseScore Studio.</translation>
+    </message>
+    <message>
+        <source>Feedback and issue reports</source>
+        <translation>Feedback e segnalazioni</translation>
+    </message>
+    <message>
+        <source>Website</source>
+        <translation>Sito web</translation>
+    </message>
+    <message>
+        <source>Source code</source>
+        <translation>Codice sorgente</translation>
+    </message>
+    <message>
+        <source>GPLv3 license</source>
+        <translation>Licenza GPLv3</translation>
+    </message>
+    <message>
+        <source>Privacy policy</source>
+        <translation>Informativa sulla privacy</translation>
+    </message>
+</context>
+<context>
+    <name>reprise/desktop-shortcut</name>
+    <message>
+        <source>Create desktop shortcut</source>
+        <translation>Crea collegamento sul desktop</translation>
+    </message>
+    <message>
+        <source>Reprise Notation shortcut created on your desktop.</source>
+        <translation>Collegamento a Reprise Notation creato sul desktop.</translation>
+    </message>
+    <message>
+        <source>Reprise Notation shortcut updated on your desktop.</source>
+        <translation>Collegamento a Reprise Notation aggiornato sul desktop.</translation>
+    </message>
+    <message>
+        <source>The Reprise Notation shortcut is already on your desktop.</source>
+        <translation>Il collegamento a Reprise Notation è già sul desktop.</translation>
+    </message>
+    <message>
+        <source>A different shortcut or file with the same name is already on your desktop. It was not changed.</source>
+        <translation>Sul desktop esiste già un altro collegamento o file con lo stesso nome. È rimasto invariato.</translation>
+    </message>
+    <message>
+        <source>Could not access your desktop folder.</source>
+        <translation>Impossibile accedere alla cartella del desktop.</translation>
+    </message>
+    <message>
+        <source>Could not identify this installation of Reprise Notation.</source>
+        <translation>Impossibile identificare questa installazione di Reprise Notation.</translation>
+    </message>
+    <message>
+        <source>Could not save the Reprise Notation shortcut on your desktop.</source>
+        <translation>Impossibile salvare il collegamento a Reprise Notation sul desktop.</translation>
+    </message>
+</context>
+<context>
+    <name>reprise/updates</name>
+    <message>
+        <source>Open Microsoft Store to check for Reprise updates</source>
+        <translation>Cerca aggiornamenti di Reprise nel Microsoft Store</translation>
+    </message>
+</context>
+<context>
+    <name>reprise/welcome</name>
+    <message>
+        <source>Welcome to Reprise Notation</source>
+        <translation>Benvenuto in Reprise Notation</translation>
+    </message>
+    <message>
+        <source>Reprise Notation is an independent, open-source music notation application based on MuseScore Studio. See the Help menu for project information.</source>
+        <translation>Reprise Notation è un programma indipendente e open source per la notazione musicale, basato su MuseScore Studio. Per informazioni sul progetto, apri il menu Aiuto.</translation>
+    </message>
+    <message>
+        <source>Don't show Reprise Welcome on startup</source>
+        <translation>Non mostrare il benvenuto di Reprise all'avvio</translation>
+    </message>
+    <message>
+        <source>Could not save the Reprise Welcome setting.</source>
+        <translation>Impossibile salvare l'impostazione di benvenuto di Reprise.</translation>
+    </message>
+    <message>
+        <source>Reprise Welcome</source>
+        <translation>Benvenuto di Reprise</translation>
+    </message>
+    <message>
+        <source>Reprise Notation is an independent open-source project developed by Emanuele Campilongo. It is based on MuseScore Studio and recreates the workflow familiar to Finale users.</source>
+        <translation>Reprise Notation è un progetto open source e indipendente, sviluppato da Emanuele Campilongo. Si basa su MuseScore Studio e ripropone il modo di lavorare familiare a chi usa Finale.</translation>
+    </message>
+    <message>
+        <source>Reprise extends the architecture of MuseScore Studio with new APIs that support the plugin’s tools. This separation makes it easier to update Reprise as the underlying application evolves. If equivalent APIs become available in the future, the plugin can be adapted to work in MuseScore Studio without Reprise.</source>
+        <translation>Reprise estende l’architettura di MuseScore Studio con nuove API, su cui si basano gli strumenti del plugin. Questa separazione facilita l’aggiornamento di Reprise man mano che evolve il programma di base. Se in futuro saranno disponibili API equivalenti, il plugin potrà essere adattato per funzionare anche in MuseScore Studio senza Reprise.</translation>
+    </message>
+    <message>
+        <source>Reprise is updated regularly. Feedback and suggestions help prioritize improvements.</source>
+        <translation>Reprise viene aggiornato regolarmente. Feedback e suggerimenti aiutano a capire quali miglioramenti vengono prima.</translation>
+    </message>
+    <message>
+        <source>Resources and feedback</source>
+        <translation>Risorse e feedback</translation>
+    </message>
+    <message>
+        <source>Reprise website</source>
+        <translation>Sito di Reprise</translation>
+    </message>
+    <message>
+        <source>User guide</source>
+        <translation>Guida utente</translation>
+    </message>
+    <message>
+        <source>Developer guide</source>
+        <translation>Guida sviluppatori</translation>
+    </message>
+    <message>
+        <source>Privacy</source>
+        <translation>Privacy</translation>
+    </message>
+    <message>
+        <source>Licenses</source>
+        <translation>Licenze</translation>
+    </message>
+    <message>
+        <source>Emanuele’s website</source>
+        <translation>Sito di Emanuele</translation>
+    </message>
+    <message>
+        <source>Feedback email</source>
+        <translation>Email per i feedback</translation>
+    </message>
+    <message>
+        <source>Copy email address</source>
+        <translation>Copia indirizzo email</translation>
+    </message>
+    <message>
+        <source>Don’t show again at startup</source>
+        <translation>Non mostrare più all’avvio</translation>
+    </message>
+    <message>
+        <source>Get started</source>
+        <translation>Inizia</translation>
+    </message>
+    <message>
+        <source>https://emanuelecampilongo.com/en/software/reprise-notation/</source>
+        <translation>https://emanuelecampilongo.com/software/reprise-notation/</translation>
+    </message>
+    <message>
+        <source>Version %1</source>
+        <translation>Versione %1</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Chiudi</translation>
+    </message>
+    <message>
+        <source>The project</source>
+        <translation>Il progetto</translation>
+    </message>
+    <message>
+        <source>Developed by Emanuele Campilongo</source>
+        <translation>Sviluppato da Emanuele Campilongo</translation>
+    </message>
+    <message>
+        <source>Reprise Notation is an independent, open-source project based on MuseScore Studio. It recreates the workflow familiar to Finale users.</source>
+        <translation>Reprise Notation è un progetto open source e indipendente basato su MuseScore Studio. Ripropone il modo di lavorare familiare a chi usa Finale.</translation>
+    </message>
+    <message>
+        <source>How it works</source>
+        <translation>Come funziona</translation>
+    </message>
+    <message>
+        <source>Reprise extends the architecture of MuseScore Studio with new APIs that support the plugin&apos;s tools. This separation makes it easier to update Reprise as the underlying application evolves.</source>
+        <translation>Reprise estende l’architettura di MuseScore Studio con nuove API, su cui si basano gli strumenti del plugin. Questa separazione facilita l’aggiornamento di Reprise man mano che evolve il programma di base.</translation>
+    </message>
+    <message>
+        <source>If equivalent APIs become available in the future, the plugin can be adapted to work in MuseScore Studio without Reprise.</source>
+        <translation>Se in futuro saranno disponibili API equivalenti, il plugin potrà essere adattato per funzionare anche in MuseScore Studio senza Reprise.</translation>
+    </message>
+    <message>
+        <source>Source code on GitHub</source>
+        <translation>Codice sorgente su GitHub</translation>
+    </message>
+    <message>
+        <source>Emanuele Campilongo&apos;s website</source>
+        <translation>Sito di Emanuele Campilongo</translation>
+    </message>
+    <message>
+        <source>Privacy policy</source>
+        <translation>Informativa sulla privacy</translation>
     </message>
 </context>
 </TS>

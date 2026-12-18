@@ -4,24 +4,55 @@
 #include <QMouseEvent>
 
 #include "pointertoolrouter.h"
+#include "scopedkeyevent.h"
+#include "scopedinputepoch.h"
+#include "notationscene/qml/MuseScore/NotationScene/inotationviewinputhook.h"
 
 namespace reprise {
 namespace {
 class TestTool final : public PointerTool
 {
 public:
-    bool begin(const QMouseEvent&) override { ++presses; return accepts; }
+    bool begin(const QMouseEvent& event) override
+    {
+        ++presses;
+        return accepts && (!doubleOnly || event.type() == QEvent::MouseButtonDblClick);
+    }
     void move(const QMouseEvent&) override { ++moves; }
     void finish(const QMouseEvent&) override { ++releases; }
     void cancel() override { ++cancellations; }
 
+    bool key(const QKeyEvent&) override { ++keys; return acceptsKey; }
+    void resetInputState() override { ++resets; epoch.invalidate(); }
+    ScopedInputEpoch epoch;
+    bool acceptsKey = false;
+    int keys = 0;
+    int resets = 0;
     bool accepts = true;
+    bool doubleOnly = false;
     int presses = 0;
     int moves = 0;
     int releases = 0;
     int cancellations = 0;
 };
 
+TEST(ScopedInputEpoch, RealRouterFocusAndToolReplacementInvalidateThePriorEvent)
+{
+    PointerToolRouter router;
+    auto first = std::make_shared<TestTool>();
+    auto replacement = std::make_shared<TestTool>();
+    router.setTool(first);
+    const auto original = first->epoch.snapshot();
+    QFocusEvent lost(QEvent::FocusOut);
+    EXPECT_FALSE(router.handleEvent(lost, true));
+    EXPECT_FALSE(first->epoch.matches(original));
+    const auto beforeReplace = first->epoch.snapshot();
+    router.setTool(replacement);
+    EXPECT_FALSE(first->epoch.matches(beforeReplace));
+    const auto beforeReset = replacement->epoch.snapshot();
+    router.cancelGesture();
+    EXPECT_FALSE(replacement->epoch.matches(beforeReset));
+}
 class PointerToolRouterTests : public ::testing::Test
 {
 protected:
@@ -60,6 +91,26 @@ TEST_F(PointerToolRouterTests, IneligibleDeclinedAndUnregisteredGesturesPassThro
     EXPECT_EQ(tool->presses, 1);
 }
 
+TEST_F(PointerToolRouterTests, CursorOnlyNoteInputBlocksNativeWriteButRetainsPanAndCapture)
+{
+    using mu::notation::NoteInputPointerPolicy;
+    using mu::notation::blocksNativeNoteInputStart;
+    tool->accepts = false;
+    EXPECT_FALSE(press()); // an out-of-score or unsupported hit
+    EXPECT_FALSE(blocksNativeNoteInputStart(NoteInputPointerPolicy::Native, QEvent::MouseButtonPress, Qt::LeftButton));
+    EXPECT_TRUE(blocksNativeNoteInputStart(NoteInputPointerPolicy::CursorOnly, QEvent::MouseButtonPress, Qt::LeftButton));
+    EXPECT_TRUE(blocksNativeNoteInputStart(NoteInputPointerPolicy::CursorOnly, QEvent::MouseButtonPress, Qt::RightButton));
+    EXPECT_TRUE(blocksNativeNoteInputStart(NoteInputPointerPolicy::CursorOnly, QEvent::MouseButtonDblClick, Qt::LeftButton));
+    EXPECT_FALSE(blocksNativeNoteInputStart(NoteInputPointerPolicy::CursorOnly, QEvent::MouseButtonPress, Qt::MiddleButton));
+    EXPECT_FALSE(blocksNativeNoteInputStart(NoteInputPointerPolicy::CursorOnly, QEvent::MouseButtonRelease, Qt::LeftButton));
+    EXPECT_FALSE(blocksNativeNoteInputStart(NoteInputPointerPolicy::CursorOnly, QEvent::ShortcutOverride, Qt::NoButton));
+    tool->accepts = true;
+    EXPECT_TRUE(press());
+    EXPECT_TRUE(move());
+    EXPECT_TRUE(release());
+    EXPECT_EQ(tool->releases, 1);
+}
+
 TEST_F(PointerToolRouterTests, CapturedGestureConsumesItsWholeSequence)
 {
     EXPECT_TRUE(press());
@@ -85,6 +136,21 @@ TEST_F(PointerToolRouterTests, UnregistrationCancelsButDoesNotLeakRelease)
     EXPECT_EQ(tool->cancellations, 1);
 }
 
+TEST_F(PointerToolRouterTests, SuspensionCancelsAndResetsWithoutDisarming)
+{
+    ASSERT_TRUE(press());
+    const auto previous = tool->epoch.snapshot();
+    router.suspend();
+    EXPECT_FALSE(tool->epoch.matches(previous));
+    EXPECT_EQ(tool->cancellations, 1);
+    EXPECT_FALSE(move());
+    EXPECT_FALSE(release());
+    EXPECT_EQ(tool->releases, 0);
+    EXPECT_TRUE(press());
+    EXPECT_TRUE(release());
+    EXPECT_EQ(tool->releases, 1);
+}
+
 TEST_F(PointerToolRouterTests, EscapeCancelsWhileFocusLossIsForwarded)
 {
     ASSERT_TRUE(press());
@@ -100,6 +166,21 @@ TEST_F(PointerToolRouterTests, EscapeCancelsWhileFocusLossIsForwarded)
     EXPECT_TRUE(release());
     EXPECT_EQ(tool->releases, 0);
     EXPECT_EQ(tool->cancellations, 2);
+}
+
+TEST_F(PointerToolRouterTests, UngrabAfterReleaseDoesNotRevokeCompletedAction)
+{
+    ASSERT_TRUE(press());
+    ASSERT_TRUE(release());
+    const auto completion = tool->epoch.snapshot();
+    router.mouseUngrabbed();
+    EXPECT_EQ(tool->releases, 1);
+    EXPECT_EQ(tool->cancellations, 0);
+    EXPECT_TRUE(tool->epoch.matches(completion));
+
+    QFocusEvent lost(QEvent::FocusOut);
+    EXPECT_FALSE(router.handleEvent(lost, true));
+    EXPECT_FALSE(tool->epoch.matches(completion));
 }
 
 TEST_F(PointerToolRouterTests, UngrabCancelsAndAllowsAnotherPress)
@@ -124,6 +205,21 @@ TEST_F(PointerToolRouterTests, DoubleClickDoesNotReachNativeAfterCapturedPress)
     EXPECT_FALSE(release());
 }
 
+TEST_F(PointerToolRouterTests, ToolCapturesSecondPressButLeavesFirstClickToNative)
+{
+    tool->doubleOnly = true;
+    EXPECT_FALSE(press());
+    EXPECT_FALSE(release());
+    EXPECT_FALSE(send(QEvent::MouseButtonDblClick, Qt::LeftButton, Qt::LeftButton, false));
+    EXPECT_FALSE(release());
+    ASSERT_TRUE(send(QEvent::MouseButtonDblClick, Qt::LeftButton, Qt::LeftButton));
+    EXPECT_TRUE(move());
+    EXPECT_TRUE(release());
+    EXPECT_FALSE(release());
+    EXPECT_EQ(tool->presses, 2);
+    EXPECT_EQ(tool->moves, 1);
+    EXPECT_EQ(tool->releases, 1);
+}
 TEST_F(PointerToolRouterTests, AdditionalButtonCancelsAndBothReleasesAreConsumed)
 {
     ASSERT_TRUE(press());
@@ -138,6 +234,56 @@ TEST_F(PointerToolRouterTests, AdditionalButtonCancelsAndBothReleasesAreConsumed
     EXPECT_FALSE(router.handleEvent(mouseMenu, true));
     EXPECT_EQ(tool->cancellations, 1);
     EXPECT_EQ(tool->releases, 0);
+}
+TEST_F(PointerToolRouterTests, SecondClickToolDoesNotClaimInactiveMetatoolKeys)
+{
+    tool->doubleOnly = true;
+    QKeyEvent nativeShortcut(QEvent::ShortcutOverride, Qt::Key_S, Qt::NoModifier);
+    EXPECT_FALSE(router.handleEvent(nativeShortcut, true));
+    EXPECT_FALSE(press());
+    EXPECT_FALSE(release());
+    EXPECT_TRUE(send(QEvent::MouseButtonDblClick, Qt::LeftButton, Qt::LeftButton));
+    EXPECT_FALSE(router.handleEvent(nativeShortcut, true));
+    EXPECT_TRUE(move());
+    EXPECT_TRUE(release());
+    EXPECT_EQ(tool->releases, 1);
+    router.setTool(nullptr);
+    EXPECT_FALSE(router.handleEvent(nativeShortcut, true));
+}
+TEST_F(PointerToolRouterTests, ScopedKeysAreAvailableOnlyToTheEligibleTool)
+{
+    QKeyEvent overrideEvent(QEvent::ShortcutOverride, Qt::Key_F, Qt::NoModifier);
+    QKeyEvent pressEvent(QEvent::KeyPress, Qt::Key_F, Qt::NoModifier);
+    QKeyEvent releaseEvent(QEvent::KeyRelease, Qt::Key_F, Qt::NoModifier);
+    EXPECT_FALSE(router.handleEvent(overrideEvent, true)); // declined => native path
+    EXPECT_FALSE(router.handleEvent(pressEvent, false));
+    EXPECT_EQ(tool->keys, 1);
+    tool->acceptsKey = true;
+    EXPECT_TRUE(router.handleEvent(overrideEvent, true));
+    EXPECT_TRUE(router.handleEvent(pressEvent, true));
+    EXPECT_TRUE(router.handleEvent(releaseEvent, true));
+    EXPECT_EQ(tool->keys, 4);
+
+    const int resets = tool->resets;
+    QFocusEvent focusOut(QEvent::FocusOut);
+    EXPECT_FALSE(router.handleEvent(focusOut, true));
+    EXPECT_EQ(tool->resets, resets + 1);
+    router.setTool(nullptr);
+    EXPECT_FALSE(router.handleEvent(pressEvent, true));
+    EXPECT_EQ(tool->resets, resets + 2);
+    EXPECT_EQ(tool->keys, 4);
+}
+
+TEST(ScopedKeyEventTests, UsesLogicalKeyAndExposesNoTypedPayload)
+{
+    QKeyEvent event(QEvent::KeyPress, Qt::Key_F, Qt::KeypadModifier, QStringLiteral("unrelated"), true);
+    const auto value = normalizeScopedKeyEvent(event);
+    ASSERT_TRUE(value);
+    EXPECT_EQ(value->phase, QStringLiteral("press"));
+    EXPECT_EQ(value->key, QStringLiteral("F"));
+    EXPECT_TRUE(value->keypad);
+    EXPECT_TRUE(value->repeat);
+    EXPECT_FALSE(value->plain);
 }
 }
 }

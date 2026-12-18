@@ -3,6 +3,7 @@
 
 #include "notationscene/qml/MuseScore/NotationScene/inotationviewinputhook.h"
 
+class QKeyEvent;
 class QMouseEvent;
 
 namespace reprise {
@@ -14,6 +15,8 @@ public:
     virtual void move(const QMouseEvent& event) = 0;
     virtual void finish(const QMouseEvent& event) = 0;
     virtual void cancel() = 0;
+    virtual bool key(const QKeyEvent&) { return false; }
+    virtual void resetInputState() {}
 };
 
 class PointerToolRouter final : public mu::notation::INotationViewInputHook
@@ -23,6 +26,7 @@ public:
     bool handleEvent(QEvent& event, bool canStartGesture) override;
     void cancelGesture() override;
     void mouseUngrabbed() override;
+    void suspend();
 
 private:
     bool press(const QMouseEvent& event, bool canStartGesture);

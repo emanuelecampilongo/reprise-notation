@@ -48,6 +48,7 @@ class AboutModel : public QObject, public muse::Contextable
 public:
     explicit AboutModel(QObject* parent = nullptr);
 
+    Q_INVOKABLE QString repriseProductVersion() const;
     Q_INVOKABLE QString museScoreVersion() const;
     Q_INVOKABLE QString museScoreRevisionLink() const;
     Q_INVOKABLE QString museScoreBuildDateTime() const;

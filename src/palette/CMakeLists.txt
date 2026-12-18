@@ -24,6 +24,7 @@ target_sources(palette PRIVATE
     palettemodule.cpp
     palettemodule.h
     ipaletteconfiguration.h
+    ipaletteviewfilter.h
     palettetypes.h
     palettecommands.h
 

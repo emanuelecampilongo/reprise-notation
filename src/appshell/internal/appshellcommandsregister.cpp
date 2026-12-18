@@ -59,15 +59,34 @@ static const std::vector<CommandInfo> s_commandInfos = {
         ),
 
     CommandInfo(
-        APP_ABOUT_REPRISE_COMMAND,
-        TranslatableString("action", "About Reprise Notation"),
-        TranslatableString("action", "About Reprise Notation"),
-        InputSchema(),
-        Decoration(),
-        Availability::Internal
-        ),
+         APP_RESTORE_REPRISE_IDENTITY_COMMAND,
+         TranslatableString("reprise/factory", "Restore Reprise Notation to factory settings"),
+         TranslatableString("reprise/factory", "Restore Reprise Notation to factory settings"),
+         InputSchema(),
+         Decoration(),
+         Availability::Internal
+         ),
+
     CommandInfo(
-        APP_ABOUT_MUSESCORE_COMMAND,
+         APP_ABOUT_REPRISE_COMMAND,
+         TranslatableString("reprise/about", "About Reprise Notation"),
+         TranslatableString("reprise/about", "About Reprise Notation"),
+         InputSchema(),
+         Decoration(),
+         Availability::Internal
+         ),
+#ifdef Q_OS_WIN
+    CommandInfo(
+         APP_REPRISE_STORE_COMMAND,
+         TranslatableString("reprise/updates", "Open Microsoft Store to check for Reprise updates"),
+         TranslatableString("reprise/updates", "Open the Reprise Notation listing in Microsoft Store"),
+         InputSchema(),
+         Decoration(),
+         Availability::Internal
+         ),
+#endif
+    CommandInfo(
+         APP_ABOUT_MUSESCORE_COMMAND,
         TranslatableString("action", "&About MuseScore Studio…"),
         TranslatableString("action", "About MuseScore Studio"),
         InputSchema(),

@@ -24,6 +24,7 @@
 
 #include <unordered_map>
 #include <map>
+#include <optional>
 #include <functional>
 
 #include "async/asyncable.h"
@@ -58,6 +59,7 @@ public:
 
     void load(Score* score);
     void reload();
+    bool setAuditionStaff(std::optional<muse::ID> staffId);
 
     void setSendEventsOnScoreChange(const InstrumentTrackId& trackId, bool send);
     void sendEventsForChangedTracks();
@@ -168,6 +170,7 @@ private:
     static void applyTieTickBoundaries(const Tie* tie, TickBoundaries& tickBoundaries);
 
     Score* m_score = nullptr;
+    std::optional<muse::ID> m_auditionStaff;
     bool m_expandRepeats = true;
     bool m_playChordSymbols = true;
     bool m_useScoreDynamicsForOffstreamPlayback = true;

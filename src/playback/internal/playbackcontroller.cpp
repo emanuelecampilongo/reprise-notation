@@ -34,11 +34,13 @@
 #include "engraving/dom/factory.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/stafftext.h"
+#include "engraving/dom/staff.h"
 #include "engraving/dom/utils.h"
 
 #include "notation/iexcerptnotation.h" // IWYU pragma: keep
 #include "notation/imasternotation.h"
 #include "notation/inotationautomation.h"
+#include "notation/inotationelements.h"
 #include "notation/inotationinteraction.h"
 #include "notation/inotationnoteinput.h" // IWYU pragma: keep
 #include "notation/inotationparts.h"
@@ -674,6 +676,9 @@ void PlaybackController::onSelectionChanged()
 
 muse::Ret PlaybackController::togglePlay()
 {
+    if (m_auditionActive && !m_auditionHasPlayed) {
+        return stop();
+    }
     if (isPlaying()) {
         return pause();
     }
@@ -800,6 +805,71 @@ muse::Ret PlaybackController::playFromSelection(bool showErrors)
     return make_ok();
 }
 
+bool PlaybackController::playFromStaff(const engraving::EngravingItem* start, engraving::staff_idx_t staff)
+{
+    const auto player = currentPlayer();
+    const auto playbackData = notationPlayback();
+    const auto* score = start ? start->score() : nullptr;
+    if (!m_notation || !m_notation->elements() || score != m_notation->elements()->msScore()) return false;
+    const auto* sourceStaff = score ? score->staff(staff) : nullptr;
+    if (!player || !playbackData || !sourceStaff || !isPlayAllowed() || isPlaying()
+        || m_auditionActive || m_isExportingAudio
+        || m_onlineSoundsController->shouldShowOnlineSoundsProcessingError(false)) {
+        return false;
+    }
+    const auto& loop = playbackData->loopBoundaries();
+    auto tick = start->tick();
+    if (loop.enabled && (tick < loop.loopInTick || tick >= loop.loopOutTick)) {
+        tick = loop.loopInTick;
+    }
+    const auto playbackTick = playbackData->playPositionTickByRawTick(tick.ticks());
+    if (!playbackTick.ret || !playbackData->setAuditionStaff(sourceStaff->id())) {
+        return false;
+    }
+
+    m_auditionActive = true;
+    m_auditionHasPlayed = false;
+    const auto generation = ++m_auditionGeneration;
+    updateSoloMuteStates(); // Ignore an unrelated range selection, but keep the user's mixer settings.
+    seek(playedTickToSecs(playbackTick.val), true);
+    const bool resume = isPaused();
+    player->prepareToPlay().onResolve(this, [this, player, generation, resume, tick](const Ret& ret) {
+        if (generation != m_auditionGeneration || !m_auditionActive || player != currentPlayer()) {
+            return;
+        }
+        if (!ret) {
+            clearStaffAudition();
+            return;
+        }
+        secs_t delay = 0.;
+        if (notationConfiguration()->isCountInEnabled()) {
+            notationPlayback()->triggerCountIn(tick.ticks(), delay);
+        }
+        if (resume) {
+            player->resume(delay);
+        } else {
+            player->play(delay);
+        }
+    }).onReject(this, [this, player, generation](int, const std::string&) {
+        if (generation == m_auditionGeneration && m_auditionActive && player == currentPlayer()) clearStaffAudition();
+    });
+    return true;
+}
+
+void PlaybackController::clearStaffAudition()
+{
+    if (!m_auditionActive) {
+        return;
+    }
+    m_auditionActive = false;
+    m_auditionHasPlayed = false;
+    ++m_auditionGeneration;
+    if (const auto data = notationPlayback()) {
+        data->setAuditionStaff(std::nullopt);
+    }
+    updateSoloMuteStates();
+}
+
 void PlaybackController::doPlay()
 {
     IF_ASSERT_FAILED(currentPlayer()) {
@@ -863,6 +933,7 @@ void PlaybackController::doStop()
     }
 
     currentPlayer()->stop();
+    clearStaffAudition();
 }
 
 void PlaybackController::doResume()
@@ -892,6 +963,13 @@ void PlaybackController::doResume()
 void PlaybackController::onPlaybackStatusChanged()
 {
     const bool playing = isPlaying();
+    if (m_auditionActive) {
+        if (playing) {
+            m_auditionHasPlayed = true;
+        } else if (m_auditionHasPlayed) {
+            clearStaffAudition();
+        }
+    }
     m_isPlayingChanged.send(playing);
 
     if (!notationPlayback()) {
@@ -1897,7 +1975,7 @@ void PlaybackController::updateSoloMuteStates()
     }
 
     InstrumentTrackIdSet allowedInstrumentTrackIdSet = instrumentTrackIdSetForRangePlayback();
-    bool isRangePlaybackMode = !m_isExportingAudio && selection()->isRange() && !allowedInstrumentTrackIdSet.empty();
+    bool isRangePlaybackMode = !m_isExportingAudio && !m_auditionActive && selection()->isRange() && !allowedInstrumentTrackIdSet.empty();
 
     for (const InstrumentTrackId& instrumentTrackId : existingTrackIdSet) {
         if (!muse::contains(m_instrumentTrackIdMap, instrumentTrackId)) {
@@ -2056,6 +2134,9 @@ void PlaybackController::setNotation(notation::INotationPtr notation)
         return;
     }
 
+    if (m_auditionActive) {
+        doStop();
+    }
     if (m_notation) {
         INotationPartsPtr notationParts = m_notation->parts();
         NotifyList<const Part*> partList = notationParts->partList();
@@ -2158,6 +2239,9 @@ void PlaybackController::setIsExportingAudio(bool exporting)
         return;
     }
 
+    if (exporting && m_auditionActive) {
+        doStop();
+    }
     m_isExportingAudio = exporting;
     updateSoloMuteStates();
 

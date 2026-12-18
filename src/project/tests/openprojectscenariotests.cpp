@@ -27,6 +27,7 @@
 #include "async/async.h"
 
 #include "project/internal/openprojectscenario.h"
+#include "project/internal/notationreadersregister.h"
 #include "project/projecterrors.h"
 
 #include "cloud/clouderrors.h"
@@ -329,6 +330,44 @@ TEST_F(OpenProjectScenarioTests, OpenProject_NothingGiven_AsksTheUserForAFile)
     Ret ret = openProject(ProjectFile());
 
     EXPECT_TRUE(ret);
+}
+
+TEST_F(OpenProjectScenarioTests, OpenProject_ExtensionFilterAndDropEligibilityFollowLiveEnablement)
+{
+    auto registry = std::make_shared<NotationReadersRegister>();
+    auto reader = std::make_shared<NiceMock<NotationReaderMock> >();
+    m_scenario->readers.set(registry);
+    bool enabled = false;
+    const auto registration = registry->registerExtensionReader({ "Test format", { "readerfixture", "readerfixture2" } },
+                                                                reader, [&enabled] { return enabled; });
+    ASSERT_NE(registration, INotationReadersRegister::INVALID_EXTENSION_REGISTRATION);
+    const auto url = QUrl::fromLocalFile("score.readerfixture");
+    EXPECT_FALSE(m_scenario->isUrlSupported(url));
+    EXPECT_TRUE(m_scenario->isUrlSupported(QUrl::fromLocalFile("score.mscz")));
+
+    bool pickFile = false;
+    EXPECT_CALL(*m_interactive, selectOpeningFile(_, _, _))
+    .Times(3)
+    .WillRepeatedly([&](const std::string&, const io::path_t&, const std::vector<std::string>& filters) {
+        EXPECT_NE(filters.front().find("*.mscz"), std::string::npos);
+        EXPECT_EQ(filters.front().find("*.readerfixture") != std::string::npos, enabled);
+        EXPECT_EQ(filters.back() == "Test format (*.readerfixture *.readerfixture2)", enabled);
+        const io::path_t path = pickFile ? io::path_t("dir/score.readerfixture") : io::path_t();
+        return async::make_promise<io::path_t>([path](auto resolve, auto) { return resolve(path); });
+    });
+    EXPECT_EQ(openProject(ProjectFile()).code(), int(Ret::Code::Cancel));
+
+    enabled = true;
+    pickFile = true;
+    EXPECT_TRUE(m_scenario->isUrlSupported(url));
+    EXPECT_CALL(*m_project, load(io::path_t("dir/score.readerfixture"), _, _)).Times(1);
+    EXPECT_TRUE(openProject(ProjectFile()));
+
+    registry->withdrawExtensionReader(registration);
+    enabled = false;
+    pickFile = false;
+    EXPECT_FALSE(m_scenario->isUrlSupported(url));
+    EXPECT_EQ(openProject(ProjectFile()).code(), int(Ret::Code::Cancel));
 }
 
 TEST_F(OpenProjectScenarioTests, OpenProject_FileDialogCancelled_OpensNothing)

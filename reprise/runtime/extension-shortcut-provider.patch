@@ -1,0 +1,701 @@
+diff --git a/framework/global/globalmodule.cpp b/framework/global/globalmodule.cpp
+index fec8253..d847390 100644
+--- a/framework/global/globalmodule.cpp
++++ b/framework/global/globalmodule.cpp
+@@ -45,6 +45,10 @@
+ 
+ #include "settings.h"
+ 
++#ifdef Q_OS_WIN
++#include <QFileInfo>
++#endif
++
+ #include "io/dir.h"
+ 
+ #include "api/internal/apiregister.h"
+@@ -137,6 +141,17 @@ void GlobalModule::onPreInit(const IApplication::RunMode& mode)
+ 
+     //! NOTE: settings must be inited before initialization of any module
+     //! because modules can use settings at the moment of their initialization
++#ifdef Q_OS_WIN
++    if (mode == IApplication::RunMode::GuiApp) {
++        const QFileInfo profile(m_configuration->userAppDataPath().toQString());
++        const QFileInfo config(settings()->filePath().toQString());
++        // Both stores must be known, absolute and absent. Do not treat an
++        // existing (even empty) profile, settings file or redirected path as new.
++        m_configuration->setStartedWithNewUserProfile(profile.isAbsolute() && config.isAbsolute()
++                                                      && !profile.exists() && !profile.isSymLink()
++                                                      && !config.exists() && !config.isSymLink());
++    }
++#endif
+     settings()->load();
+ 
+     //! --- Setup logger ---
+diff --git a/framework/global/iglobalconfiguration.h b/framework/global/iglobalconfiguration.h
+index e1735d0..29cd670 100644
+--- a/framework/global/iglobalconfiguration.h
++++ b/framework/global/iglobalconfiguration.h
+@@ -70,6 +70,9 @@ public:
+     //! Like: user/appdata/MuseScore
+     virtual io::path_t userAppDataPath() const = 0;
+ 
++    // Snapshot taken before settings/logs create the user profile. False if unknown.
++    virtual bool startedWithNewUserProfile() const { return false; }
++
+     //! NOTE The path to the dir with the user backup files (must be writable, probably private for a user)
+     //! Like: user/appdata/MuseScore/backups
+     virtual io::path_t userBackupPath() const = 0;
+diff --git a/framework/global/internal/globalconfiguration.h b/framework/global/internal/globalconfiguration.h
+index 3c88293..2c428ad 100644
+--- a/framework/global/internal/globalconfiguration.h
++++ b/framework/global/internal/globalconfiguration.h
+@@ -51,6 +51,8 @@ public:
+     io::path_t fromBundledPath(const io::path_t& path) const override;
+ 
+     io::path_t userAppDataPath() const override;
++    bool startedWithNewUserProfile() const override { return m_startedWithNewUserProfile; }
++    void setStartedWithNewUserProfile(bool fresh) { m_startedWithNewUserProfile = fresh; }
+     io::path_t userBackupPath() const override;
+     io::path_t userDataPath() const override;
+ 
+@@ -80,6 +82,7 @@ private:
+     mutable io::path_t m_userAppDataPath;
+     mutable io::path_t m_userDataPath;
+     io::path_t m_userDataDir;
++    bool m_startedWithNewUserProfile = false;
+ };
+ }
+ 
+diff --git a/framework/shortcuts_v2/CMakeLists.txt b/framework/shortcuts_v2/CMakeLists.txt
+index 8a01b0c..dd4b9cf 100644
+--- a/framework/shortcuts_v2/CMakeLists.txt
++++ b/framework/shortcuts_v2/CMakeLists.txt
+@@ -28,6 +28,7 @@ target_sources(muse_shortcuts PRIVATE
+     shortcutstypes.h
+     shortcutcontext.h
+     icommandshortcutsregister.h
++    iexternalshortcutpresets.h
+     ishortcutscontroller.h
+     ishortcutsconfiguration.h
+     ishortcutsresolver.h
+diff --git a/framework/shortcuts_v2/icommandshortcutsregister.h b/framework/shortcuts_v2/icommandshortcutsregister.h
+index 1a29e67..0689ca2 100644
+--- a/framework/shortcuts_v2/icommandshortcutsregister.h
++++ b/framework/shortcuts_v2/icommandshortcutsregister.h
+@@ -59,6 +59,12 @@ public:
+     virtual void setCurrentPresetName(const std::string& presetName) = 0;
+     virtual async::Channel<std::string> currentPresetNameChanged() const = 0;
+ 
++    virtual std::string externalPresetTitle(const std::string&) const { return {}; }
++    virtual bool activePresetReadOnly() const { return false; }
++    virtual bool activePresetAcceptsImport() const { return true; }
++    virtual bool restoreInitialExternalPreset() { return false; }
++    virtual unsigned long long viewRevision() const { return 0; }
++
+     virtual bool isPresetEdited(const std::string& presetName) const = 0;
+     virtual bool canDeletePreset(const std::string& presetName) const = 0;
+     virtual void deletePreset(const std::string& presetName) = 0;
+diff --git a/framework/shortcuts_v2/iexternalshortcutpresets.h b/framework/shortcuts_v2/iexternalshortcutpresets.h
+new file mode 100644
+index 0000000..0922bcf
+--- /dev/null
++++ b/framework/shortcuts_v2/iexternalshortcutpresets.h
+@@ -0,0 +1,46 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#pragma once
++
++#include <memory>
++#include <optional>
++#include <string>
++#include <vector>
++
++#include "shortcutstypes.h"
++#include "types/ret.h"
++#include "async/notification.h"
++#include "modularity/imoduleinterface.h"
++
++namespace muse::shortcuts {
++struct ExternalPresetDescriptor {
++    // Opaque token in a reserved namespace; never used as a path or native preset key.
++    std::string token;
++    std::string title;
++    bool operator==(const ExternalPresetDescriptor&) const = default;
++};
++struct ExternalPresetView {
++    ShortcutList defaults;
++    ShortcutList effective;
++    std::string revision;
++    bool editable = false;
++};
++
++// Registered by native integration. A bundle cannot register this interface
++// directly. Verify its live enabled registry winner before exposing a view.
++class IExternalShortcutPresets : MODULE_GLOBAL_INTERFACE
++{
++    INTERFACE_ID(IExternalShortcutPresets)
++public:
++    virtual ~IExternalShortcutPresets() = default;
++    virtual std::vector<ExternalPresetDescriptor> availablePresets() const = 0;
++    virtual std::string initialDefaultToken() const { return {}; }
++    virtual std::optional<ExternalPresetView> preview(
++        const std::string& token, const ShortcutList& platformDefaults) const = 0;
++    // Mutations are only for provider-scoped overrides and must check expectedRevision.
++    virtual Ret updateOverrides(const std::string&, const std::string&, const ShortcutList&, const ShortcutList&)
++    { return make_ret(Ret::Code::NotSupported); }
++    virtual Ret resetOverrides(const std::string&, const std::string&, const ShortcutList&)
++    { return make_ret(Ret::Code::NotSupported); }
++    virtual async::Notification availabilityChanged() const = 0;
++};
++}
+diff --git a/framework/shortcuts_v2/internal/commandshortcutsregister.cpp b/framework/shortcuts_v2/internal/commandshortcutsregister.cpp
+index f8c7e97..1374eeb 100644
+--- a/framework/shortcuts_v2/internal/commandshortcutsregister.cpp
++++ b/framework/shortcuts_v2/internal/commandshortcutsregister.cpp
+@@ -55,6 +55,15 @@ static const Shortcut& findShortcut(const ShortcutList& shortcuts, const Command
+ }
+ }
+ 
++static bool isExternalPresetToken(const std::string& token)
++{
++    constexpr std::string_view prefix("extension:");
++    if (token.size() != prefix.size() + 64 || token.compare(0, prefix.size(), prefix) != 0) return false;
++    return std::all_of(token.begin() + prefix.size(), token.end(), [](char c) {
++        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
++    });
++}
++
+ void CommandShortcutsRegister::init()
+ {
+     multiwindowsProvider()->resourceChanged().onReceive(this, [this](const std::string& resourceName) {
+@@ -66,7 +75,10 @@ void CommandShortcutsRegister::init()
+     configuration()->currentShortcutsPresetNameChanged().onReceive(this, [this](const std::string&) {
+         reload();
+     });
+-
++    configuration()->externalPresetTokenChanged().onNotify(this, [this]() { reload(); });
++    if (const auto provider = externalPresetProvider()) {
++        provider->availabilityChanged().onNotify(this, [this]() { reload(); });
++    }
+     reload();
+ }
+ 
+@@ -74,6 +86,11 @@ void CommandShortcutsRegister::reload(bool onlyDef)
+ {
+     TRACEFUNC;
+ 
++    ++m_viewRevision;
++    m_effectiveExternalToken.clear();
++    m_externalRevision.clear();
++    m_externalEditable = false;
++    m_platformDefaults.clear();
+     m_shortcuts.clear();
+     m_defaultShortcuts.clear();
+ 
+@@ -88,6 +105,7 @@ void CommandShortcutsRegister::reload(bool onlyDef)
+             applyShortcutsDiff(defaultName, m_defaultShortcuts);
+         }
+ 
++        m_platformDefaults = m_defaultShortcuts;
+         std::string presetName = configuration()->currentShortcutsPresetName();
+         if (!presetName.empty()) {
+             applyShortcutsDiff(presetName, m_defaultShortcuts);
+@@ -110,7 +128,15 @@ void CommandShortcutsRegister::reload(bool onlyDef)
+                 Shortcut sc;
+                 sc.command = commandInfo.command;
+                 sc.scope = makeScope(commandInfo.command);
+-                m_defaultShortcuts.push_back(std::move(sc));
++                m_defaultShortcuts.push_back(sc);
++            }
++            if (std::none_of(m_platformDefaults.cbegin(), m_platformDefaults.cend(), [&](const Shortcut& sc) {
++                return sc.command == commandInfo.command;
++            })) {
++                Shortcut sc;
++                sc.command = commandInfo.command;
++                sc.scope = makeScope(commandInfo.command);
++                m_platformDefaults.push_back(std::move(sc));
+             }
+         }
+     }
+@@ -140,6 +166,33 @@ void CommandShortcutsRegister::reload(bool onlyDef)
+         ok = true;
+     }
+ 
++    // Include dynamic native registrations in the snapshot used for conflict checks.
++    // The fallback user's shortcuts are separate and are never written by this branch.
++    std::string initialToken;
++    if (ok) {
++        mergeAdditionalShortcuts(m_platformDefaults);
++        removeNotAvailableCommands(m_platformDefaults);
++        makeUnique(m_platformDefaults);
++        auto token = configuration()->externalPresetToken();
++        if (!token.empty() || !configuration()->currentShortcutsPresetName().empty() || io::File::exists(userPath)) {
++            m_initialSelectionClosed = true;
++        }
++        if (!m_initialSelectionClosed && !onlyDef && globalConfiguration() && globalConfiguration()->startedWithNewUserProfile()) {
++            if (const auto provider = externalPresetProvider()) token = provider->initialDefaultToken();
++        }
++        if (auto view = externalPresetView(token)) {
++            if (!token.empty() && configuration()->externalPresetToken().empty()) {
++                m_initialSelectionClosed = true;
++                initialToken = token;
++            }
++            m_effectiveExternalToken = token;
++            m_externalRevision = view->revision;
++            m_externalEditable = view->editable;
++            m_defaultShortcuts = std::move(view->defaults);
++            m_shortcuts = std::move(view->effective);
++        }
++    }
++
+     {
+         //! NOTE Checking command availability.
+         //! If a command is not available in the user file, it should have been filtered out earlier in the code.
+@@ -158,6 +211,10 @@ void CommandShortcutsRegister::reload(bool onlyDef)
+     if (ok) {
+         m_shortcutsChanged.notify();
+     }
++    m_currentPresetChanged.send(currentPresetName());
++    if (!initialToken.empty() && configuration()->externalPresetToken().empty()) {
++        configuration()->setExternalPresetToken(initialToken);
++    }
+ }
+ 
+ std::string CommandShortcutsRegister::makeScope(const rcommand::Command& command) const
+@@ -483,6 +540,14 @@ const ShortcutList& CommandShortcutsRegister::shortcuts() const
+ Ret CommandShortcutsRegister::updateShortcuts(const ShortcutList& shortcuts)
+ {
+     TRACEFUNC;
++    if (!m_effectiveExternalToken.empty()) {
++        if (shortcuts.empty()) return make_ok();
++        const auto provider = externalPresetProvider();
++        if (!m_externalEditable || !provider) return make_ret(Ret::Code::NotAllowed);
++        const auto result = provider->updateOverrides(m_effectiveExternalToken, m_externalRevision, m_platformDefaults, shortcuts);
++        if (result) reload();
++        return result;
++    }
+ 
+     for (const Shortcut& sc : shortcuts) {
+         auto it = std::find_if(m_shortcuts.begin(), m_shortcuts.end(), [&sc](const Shortcut& candidate) {
+@@ -512,6 +577,13 @@ Ret CommandShortcutsRegister::updateShortcuts(const ShortcutList& shortcuts)
+ 
+ void CommandShortcutsRegister::resetShortcuts()
+ {
++    if (!m_effectiveExternalToken.empty()) {
++        const auto provider = externalPresetProvider();
++        if (m_externalEditable && provider && provider->resetOverrides(m_effectiveExternalToken, m_externalRevision, m_platformDefaults)) {
++            reload();
++        }
++        return;
++    }
+     //! NOTE Even if the removal failed, reload to keep the state in sync with the file
+     removeUserFile();
+     reload();
+@@ -525,6 +597,11 @@ Notification CommandShortcutsRegister::shortcutsChanged() const
+ Ret CommandShortcutsRegister::setAdditionalShortcuts(const std::string& context, const ShortcutList& shortcuts)
+ {
+     m_additionalShortcutsMap[context] = shortcuts;
++    if (!configuration()->externalPresetToken().empty()) {
++        reload();
++        return muse::make_ok();
++    }
++    mergeShortcuts(m_platformDefaults, m_additionalShortcutsMap[context]);
+ 
+     mergeShortcuts(m_shortcuts, m_additionalShortcutsMap[context]);
+     m_shortcutsChanged.notify();
+@@ -556,6 +633,7 @@ const Shortcut& CommandShortcutsRegister::defaultShortcut(const Command& command
+ 
+ Ret CommandShortcutsRegister::importFromFile(const io::path_t& filePath)
+ {
++    if (!activePresetAcceptsImport()) return make_ret(Ret::Code::NotAllowed);
+     io::path_t userPath = userShortcutsPath();
+     if (userPath.empty()) {
+         LOGE() << "failed import file: invalid user shortcuts path";
+@@ -581,35 +659,103 @@ Ret CommandShortcutsRegister::exportToFile(const io::path_t& filePath) const
+     return writeToFile(m_shortcuts, filePath);
+ }
+ 
++std::optional<ExternalPresetView> CommandShortcutsRegister::externalPresetView(const std::string& token) const
++{
++    if (!isExternalPresetToken(token) || m_platformDefaults.empty()) return {};
++    const auto provider = externalPresetProvider();
++    if (!provider) return {};
++    const auto offers = provider->availablePresets();
++    if (std::count_if(offers.cbegin(), offers.cend(), [&](const auto& offer) { return offer.token == token; }) != 1) return {};
++    auto view = provider->preview(token, m_platformDefaults);
++    if (!view || view->revision.empty()) return {};
++    const auto matchesNative = [this](const ShortcutList& rows) {
++        if (rows.size() != m_platformDefaults.size()) return false;
++        for (size_t i = 0; i < rows.size(); ++i) {
++            const auto& base = m_platformDefaults[i];
++            const auto& item = rows[i];
++            if (base.command != item.command || base.scope != item.scope
++                || base.autoRepeat != item.autoRepeat || base.standardKey != item.standardKey) return false;
++        }
++        return true;
++    };
++    return matchesNative(view->defaults) && matchesNative(view->effective) ? std::move(view) : std::nullopt;
++}
++
+ std::vector<std::string> CommandShortcutsRegister::availablePresets() const
+ {
+-    return configuration()->availableShortcutsPresets();
++    auto result = configuration()->availableShortcutsPresets();
++    if (const auto provider = externalPresetProvider()) {
++        for (const auto& offer : provider->availablePresets()) {
++            if (!offer.title.empty() && !muse::contains(result, offer.token) && externalPresetView(offer.token)) {
++                result.push_back(offer.token);
++            }
++        }
++    }
++    return result;
++}
++
++std::string CommandShortcutsRegister::externalPresetTitle(const std::string& token) const
++{
++    if (isExternalPresetToken(token)) {
++        if (const auto provider = externalPresetProvider()) {
++            for (const auto& offer : provider->availablePresets()) {
++                if (offer.token == token) return offer.title;
++            }
++        }
++    }
++    return {};
+ }
+ 
+ std::string CommandShortcutsRegister::currentPresetName() const
+ {
+-    return configuration()->currentShortcutsPresetName();
++    return m_effectiveExternalToken.empty() ? configuration()->currentShortcutsPresetName() : m_effectiveExternalToken;
++}
++
++bool CommandShortcutsRegister::restoreInitialExternalPreset()
++{
++    const auto provider = externalPresetProvider();
++    const auto token = provider ? provider->initialDefaultToken() : std::string();
++    // An absent or disabled extension is not a request to change stock shortcuts.
++    if (token.empty()) return true;
++    const auto view = externalPresetView(token);
++    if (!view || !view->editable || !provider->resetOverrides(token, view->revision, m_platformDefaults)) return false;
++    m_initialSelectionClosed = true;
++    configuration()->setExternalPresetToken(token);
++    reload();
++    return m_effectiveExternalToken == token;
+ }
+ 
+ void CommandShortcutsRegister::setCurrentPresetName(const std::string& presetName)
+ {
++    m_initialSelectionClosed = true;
++    if (presetName.starts_with("extension:")) {
++        if (externalPresetView(presetName)) {
++            configuration()->setExternalPresetToken(presetName);
++        }
++        return;
++    }
++    configuration()->setExternalPresetToken({});
+     configuration()->setCurrentShortcutsPresetName(presetName);
+ }
+ 
+ async::Channel<std::string> CommandShortcutsRegister::currentPresetNameChanged() const
+ {
+-    return configuration()->currentShortcutsPresetNameChanged();
++    return m_currentPresetChanged;
+ }
+ 
+ bool CommandShortcutsRegister::isPresetEdited(const std::string& presetName) const
+ {
++    if (presetName.starts_with("extension:")) {
++        const auto view = externalPresetView(presetName);
++        return view && view->defaults != view->effective;
++    }
+     std::string name = presetName.empty() ? configuration()->defaultShortcutsName() : presetName;
+     return io::File::exists(configuration()->commandShortcutsUserAppDataPath(name));
+ }
+ 
+ bool CommandShortcutsRegister::canDeletePreset(const std::string& presetName) const
+ {
+-    if (presetName.empty()) {
++    if (presetName.empty() || presetName.starts_with("extension:")) {
+         return false;
+     }
+ 
+diff --git a/framework/shortcuts_v2/internal/commandshortcutsregister.h b/framework/shortcuts_v2/internal/commandshortcutsregister.h
+index 0a33936..9de0c2e 100644
+--- a/framework/shortcuts_v2/internal/commandshortcutsregister.h
++++ b/framework/shortcuts_v2/internal/commandshortcutsregister.h
+@@ -24,8 +24,10 @@
+ #include <unordered_map>
+ 
+ #include "../icommandshortcutsregister.h"
++#include "../iexternalshortcutpresets.h"
+ 
+ #include "global/async/asyncable.h"
++#include "global/iglobalconfiguration.h"
+ 
+ #include "modularity/ioc.h"
+ #include "ishortcutsconfiguration.h"
+@@ -37,6 +39,8 @@ namespace muse::shortcuts {
+ class CommandShortcutsRegister : public ICommandShortcutsRegister, public async::Asyncable
+ {
+     GlobalInject<IShortcutsConfiguration> configuration;
++    GlobalInject<IGlobalConfiguration> globalConfiguration;
++    GlobalInject<IExternalShortcutPresets> externalPresetProvider;
+     GlobalInject<mi::IMultiWindowsProvider> multiwindowsProvider;
+     GlobalInject<rcommand::ICommandsRegister> commandsRegister;
+ 
+@@ -66,6 +70,12 @@ public:
+     void setCurrentPresetName(const std::string& presetName) override;
+     async::Channel<std::string> currentPresetNameChanged() const override;
+ 
++    std::string externalPresetTitle(const std::string& token) const override;
++    bool activePresetReadOnly() const override { return !m_effectiveExternalToken.empty() && !m_externalEditable; }
++    bool activePresetAcceptsImport() const override { return m_effectiveExternalToken.empty(); }
++    bool restoreInitialExternalPreset() override;
++    unsigned long long viewRevision() const override { return m_viewRevision; }
++
+     bool isPresetEdited(const std::string& presetName) const override;
+     bool canDeletePreset(const std::string& presetName) const override;
+     void deletePreset(const std::string& presetName) override;
+@@ -96,6 +106,14 @@ private:
+ 
+     ShortcutList filterAndUpdateAdditionalShortcuts(const ShortcutList& shortcuts);
+ 
++    std::optional<ExternalPresetView> externalPresetView(const std::string& token) const;
++    ShortcutList m_platformDefaults;
++    std::string m_effectiveExternalToken;
++    std::string m_externalRevision;
++    bool m_externalEditable = false;
++    bool m_initialSelectionClosed = false;
++    unsigned long long m_viewRevision = 0;
++    async::Channel<std::string> m_currentPresetChanged;
+     ShortcutList m_shortcuts;
+     ShortcutList m_defaultShortcuts;
+     std::unordered_map<std::string, ShortcutList> m_additionalShortcutsMap;
+diff --git a/framework/shortcuts_v2/internal/shortcutsconfiguration.cpp b/framework/shortcuts_v2/internal/shortcutsconfiguration.cpp
+index 149adbc..fe236f6 100644
+--- a/framework/shortcuts_v2/internal/shortcutsconfiguration.cpp
++++ b/framework/shortcuts_v2/internal/shortcutsconfiguration.cpp
+@@ -33,6 +33,18 @@ using namespace muse::shortcuts;
+ 
+ static const muse::Settings::Key CURRENT_SHORTCUTS_PRESET_KEY("shortcuts", "shortcuts/currentPreset");
+ 
++static const muse::Settings::Key EXTERNAL_SHORTCUTS_PRESET_KEY("shortcuts", "shortcuts/externalPreset");
++
++std::string ShortcutsConfiguration::externalPresetToken() const
++{
++    return settings()->value(EXTERNAL_SHORTCUTS_PRESET_KEY).toString();
++}
++
++void ShortcutsConfiguration::setExternalPresetToken(const std::string& token)
++{
++    settings()->setSharedValue(EXTERNAL_SHORTCUTS_PRESET_KEY, Val(token));
++}
++
+ void ShortcutsConfiguration::init()
+ {
+     m_config = ConfigReader::read(":/configs/shortcuts.cfg");
+@@ -42,6 +54,11 @@ void ShortcutsConfiguration::init()
+         m_currentPresetNameChanged.send(name.toString());
+     });
+ 
++    settings()->setDefaultValue(EXTERNAL_SHORTCUTS_PRESET_KEY, Val(""));
++    settings()->valueChanged(EXTERNAL_SHORTCUTS_PRESET_KEY).onReceive(this, [this](const Val&) {
++        m_externalPresetTokenChanged.notify();
++    });
++
+     fileSystem()->makePath(userShortcutsDirPath());
+ }
+ 
+diff --git a/framework/shortcuts_v2/internal/shortcutsconfiguration.h b/framework/shortcuts_v2/internal/shortcutsconfiguration.h
+index a298d0a..9211d82 100644
+--- a/framework/shortcuts_v2/internal/shortcutsconfiguration.h
++++ b/framework/shortcuts_v2/internal/shortcutsconfiguration.h
+@@ -56,6 +56,10 @@ public:
+     void setCurrentShortcutsPresetName(const std::string& name) override;
+     async::Channel<std::string> currentShortcutsPresetNameChanged() const override;
+ 
++    std::string externalPresetToken() const override;
++    void setExternalPresetToken(const std::string& token) override;
++    async::Notification externalPresetTokenChanged() const override { return m_externalPresetTokenChanged; }
++
+     io::path_t commandShortcutsUserAppDataPath(const std::string& shortcutsName) const override;
+     io::path_t commandShortcutsAppDataPath(const std::string& shortcutsName) const override;
+ 
+@@ -63,6 +67,7 @@ private:
+     io::path_t userShortcutsDirPath() const;
+ 
+     Config m_config;
++    async::Notification m_externalPresetTokenChanged;
+     async::Channel<std::string> m_currentPresetNameChanged;
+ };
+ }
+diff --git a/framework/shortcuts_v2/ishortcutsconfiguration.h b/framework/shortcuts_v2/ishortcutsconfiguration.h
+index d9355d6..ee6f691 100644
+--- a/framework/shortcuts_v2/ishortcutsconfiguration.h
++++ b/framework/shortcuts_v2/ishortcutsconfiguration.h
+@@ -51,6 +51,10 @@ public:
+     virtual void setCurrentShortcutsPresetName(const std::string& name) = 0;
+     virtual async::Channel<std::string> currentShortcutsPresetNameChanged() const = 0;
+ 
++    virtual std::string externalPresetToken() const { return {}; }
++    virtual void setExternalPresetToken(const std::string&) {}
++    virtual async::Notification externalPresetTokenChanged() const { return {}; }
++
+     virtual io::path_t commandShortcutsUserAppDataPath(const std::string& shortcutsName) const = 0;
+     virtual io::path_t commandShortcutsAppDataPath(const std::string& shortcutsName) const = 0;
+ };
+diff --git a/framework/shortcuts_v2/qml/Muse/Shortcuts/ShortcutsPage.qml b/framework/shortcuts_v2/qml/Muse/Shortcuts/ShortcutsPage.qml
+index 21c3b98..a1022b6 100644
+--- a/framework/shortcuts_v2/qml/Muse/Shortcuts/ShortcutsPage.qml
++++ b/framework/shortcuts_v2/qml/Muse/Shortcuts/ShortcutsPage.qml
+@@ -51,6 +51,7 @@ Item {
+     }
+ 
+     function startEditCurrentShortcut() {
++        if (shortcutsModel.activePresetReadOnly) return
+         editShortcutDialog.load(shortcutsModel.currentShortcut, shortcutsModel.shortcuts())
+         editShortcutDialog.open()
+     }
+@@ -84,8 +85,8 @@ Item {
+             Layout.fillWidth: true
+             Layout.preferredHeight: childrenRect.height
+ 
+-            canEditCurrentShortcut: Boolean(shortcutsModel.currentShortcut)
+-            canClearCurrentShortcuts: shortcutsView.hasSelection
++            canEditCurrentShortcut: !shortcutsModel.activePresetReadOnly && Boolean(shortcutsModel.currentShortcut)
++            canClearCurrentShortcuts: !shortcutsModel.activePresetReadOnly && shortcutsView.hasSelection
+ 
+             buttonMinWidth: prv.buttonMinWidth
+ 
+@@ -139,7 +140,8 @@ Item {
+             Layout.fillWidth: true
+             Layout.preferredHeight: childrenRect.height
+ 
+-            canResetCurrentShortcut: shortcutsView.hasSelection
++            canImport: shortcutsModel.activePresetAcceptsImport
++            canResetCurrentShortcut: !shortcutsModel.activePresetReadOnly && shortcutsView.hasSelection
+ 
+             buttonMinWidth: prv.buttonMinWidth
+ 
+diff --git a/framework/shortcuts_v2/qml/Muse/Shortcuts/internal/ShortcutsBottomPanel.qml b/framework/shortcuts_v2/qml/Muse/Shortcuts/internal/ShortcutsBottomPanel.qml
+index 79666f7..b9b7523 100644
+--- a/framework/shortcuts_v2/qml/Muse/Shortcuts/internal/ShortcutsBottomPanel.qml
++++ b/framework/shortcuts_v2/qml/Muse/Shortcuts/internal/ShortcutsBottomPanel.qml
+@@ -30,6 +30,7 @@ import Muse.Shortcuts
+ RowLayout {
+     id: root
+ 
++    property bool canImport: true
+     property alias canResetCurrentShortcut: resetButton.enabled
+ 
+     property int buttonMinWidth: 0
+@@ -54,6 +55,7 @@ RowLayout {
+     FlatButton {
+         minWidth: root.buttonMinWidth
+ 
++        enabled: root.canImport
+         text: qsTrc("shortcuts", "Import")
+ 
+         navigation.name: "ImportButton"
+diff --git a/framework/shortcuts_v2/qml/Muse/Shortcuts/shortcutsmodel.cpp b/framework/shortcuts_v2/qml/Muse/Shortcuts/shortcutsmodel.cpp
+index aa4582e..e797cea 100644
+--- a/framework/shortcuts_v2/qml/Muse/Shortcuts/shortcutsmodel.cpp
++++ b/framework/shortcuts_v2/qml/Muse/Shortcuts/shortcutsmodel.cpp
+@@ -91,6 +91,7 @@ QHash<int, QByteArray> ShortcutsModel::roleNames() const
+ 
+ void ShortcutsModel::load()
+ {
++    m_loadedViewRevision = commandShortcutsRegister()->viewRevision();
+     beginResetModel();
+     m_items.clear();
+     m_modifiedShortcuts.clear();
+@@ -145,6 +146,11 @@ void ShortcutsModel::load()
+ 
+ bool ShortcutsModel::apply()
+ {
++    if (m_modifiedShortcuts.empty()) return true;
++    if (activePresetReadOnly() || m_loadedViewRevision != commandShortcutsRegister()->viewRevision()) {
++        load();
++        return false;
++    }
+     Ret ret = commandShortcutsRegister()->updateShortcuts(muse::values(m_modifiedShortcuts));
+     if (!ret) {
+         LOGE() << ret.toString();
+@@ -200,12 +206,14 @@ void ShortcutsModel::setSelection(const QItemSelection& selection)
+ 
+ void ShortcutsModel::importShortcutsFromFile()
+ {
++    if (!activePresetAcceptsImport()) return;
++    const auto revision = commandShortcutsRegister()->viewRevision();
+     io::path_t path = interactive()->selectOpeningFileSync(
+         muse::trc("shortcuts", "Import shortcuts"),
+         globalConfiguration()->homePath(),
+         shortcutsFileFilter());
+ 
+-    if (!path.empty()) {
++    if (!path.empty() && activePresetAcceptsImport() && revision == commandShortcutsRegister()->viewRevision()) {
+         commandShortcutsRegister()->importFromFile(path);
+     }
+ }
+@@ -229,6 +237,7 @@ void ShortcutsModel::exportShortcutsToFile()
+ 
+ void ShortcutsModel::applySequenceToCurrentShortcut(const QString& newSequence, int conflictShortcutIndex)
+ {
++    if (activePresetReadOnly()) return;
+     QModelIndex currIndex = currentShortcutIndex();
+     if (!currIndex.isValid()) {
+         return;
+@@ -269,6 +278,7 @@ void ShortcutsModel::applySequenceToCurrentShortcut(const QString& newSequence,
+ 
+ void ShortcutsModel::clearSelectedShortcuts()
+ {
++    if (activePresetReadOnly()) return;
+     for (const QModelIndex& index : m_selection.indexes()) {
+         Item& item = m_items[index.row()];
+         item.shortcut.clear();
+@@ -289,6 +299,7 @@ void ShortcutsModel::notifyAboutShortcutChanged(const QModelIndex& index)
+ 
+ void ShortcutsModel::resetToDefaultSelectedShortcuts()
+ {
++    if (activePresetReadOnly()) return;
+     auto resolveConflicts = [this](const Shortcut& shortcut) {
+         if (shortcut.sequences.empty()) {
+             return;
+@@ -414,6 +425,8 @@ void ShortcutsModel::deleteCurrentPreset()
+ 
+ QString ShortcutsModel::presetTitle(const std::string& presetName) const
+ {
++    const auto externalTitle = commandShortcutsRegister()->externalPresetTitle(presetName);
++    if (!externalTitle.empty()) return QString::fromStdString(externalTitle);
+     static const QString PREFIX("shortcuts_");
+ 
+     QString title = QString::fromStdString(presetName);
+diff --git a/framework/shortcuts_v2/qml/Muse/Shortcuts/shortcutsmodel.h b/framework/shortcuts_v2/qml/Muse/Shortcuts/shortcutsmodel.h
+index 0e68ac4..1e8c39a 100644
+--- a/framework/shortcuts_v2/qml/Muse/Shortcuts/shortcutsmodel.h
++++ b/framework/shortcuts_v2/qml/Muse/Shortcuts/shortcutsmodel.h
+@@ -48,6 +48,8 @@ class ShortcutsModel : public QAbstractListModel, public Contextable, public asy
+     Q_PROPERTY(QVariantList presets READ presets NOTIFY presetsChanged)
+     Q_PROPERTY(QString currentPresetName READ currentPresetName WRITE setCurrentPresetName NOTIFY currentPresetNameChanged)
+     Q_PROPERTY(bool isCurrentPresetEdited READ isCurrentPresetEdited NOTIFY presetsChanged)
++    Q_PROPERTY(bool activePresetAcceptsImport READ activePresetAcceptsImport NOTIFY presetsChanged)
++    Q_PROPERTY(bool activePresetReadOnly READ activePresetReadOnly NOTIFY presetsChanged)
+     Q_PROPERTY(bool canDeleteCurrentPreset READ canDeleteCurrentPreset NOTIFY presetsChanged)
+ 
+     QML_ELEMENT
+@@ -72,6 +74,8 @@ public:
+     void setCurrentPresetName(const QString& name);
+ 
+     bool isCurrentPresetEdited() const;
++    bool activePresetAcceptsImport() const { return commandShortcutsRegister()->activePresetAcceptsImport(); }
++    bool activePresetReadOnly() const { return commandShortcutsRegister()->activePresetReadOnly(); }
+     bool canDeleteCurrentPreset() const;
+ 
+     Q_INVOKABLE void resetCurrentPreset();
+@@ -131,6 +135,7 @@ private:
+ 
+     QList<Item> m_items;
+     QItemSelection m_selection;
++    unsigned long long m_loadedViewRevision = 0;
+     bool m_hasUnsavedChanges = false;
+     std::map<rcommand::Command, Shortcut> m_modifiedShortcuts;
+ };

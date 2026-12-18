@@ -32,5 +32,10 @@ class NotationReadersRegisterMock : public INotationReadersRegister
 public:
     MOCK_METHOD(void, reg, (const std::vector<std::string>& suffixes, INotationReaderPtr reader), (override));
     MOCK_METHOD(INotationReaderPtr, reader, (const std::string& suffix), (override));
+    MOCK_METHOD(INotationReaderPtr, nativeReader, (const std::string& suffix), (const, override));
+    MOCK_METHOD(ExtensionRegistration, registerExtensionReader, (ExtensionFormat format, INotationReaderPtr reader, ExtensionEnabled isEnabled),
+                (override));
+    MOCK_METHOD(void, withdrawExtensionReader, (ExtensionRegistration registration), (override));
+    MOCK_METHOD(std::vector<ExtensionFormat>, activeExtensionFormats, (), (const, override));
 };
 }

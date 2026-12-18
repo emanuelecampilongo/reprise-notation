@@ -1,0 +1,39 @@
+[
+    {
+        "scope": "NOTATION",
+        "shortcuts": [
+            {
+                "command": "command://notation/set-duration/longa",
+                "sequences": [
+                    "9"
+                ]
+            },
+            {
+                "command": "command://notation/toggle-tie",
+                "sequences": [
+                    "Alt++",
+                    "T",
+                    "Num+/"
+                ]
+            }
+        ]
+    },
+    {
+        "scope": "NOTATION_SELECTION",
+        "shortcuts": [
+            {
+                "command": "command://notation/add-acciaccatura",
+                "sequences": [
+                    "/"
+                ]
+            },
+            {
+                "command": "command://notation/add-triplet",
+                "sequences": [
+                    "Ctrl+3",
+                    "Num+9"
+                ]
+            }
+        ]
+    }
+]

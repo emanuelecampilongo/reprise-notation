@@ -353,6 +353,7 @@ void InputState::moveInputPos(EngravingItem* e)
             s = m->findSegment(SegmentType::ChordRest, m->tick());
         }
         m_lastSegment = m_segment;
+        if (m_segment != s) touchCursor();
         m_segment = s;
     }
 }
@@ -361,12 +362,21 @@ void InputState::moveInputPos(EngravingItem* e)
 //   setSegment
 //---------------------------------------------------------
 
+void InputState::restoreFrom(const InputState& state)
+{
+    const auto revision = m_cursorRevision;
+    *this = state;
+    // Undo snapshots can predate the current context. Never restore their token.
+    m_cursorRevision = revision;
+    touchCursor();
+}
 void InputState::setSegment(Segment* s)
 {
     if (s && s->measure()->isMMRest()) {
         Measure* m = s->measure()->mmRestFirst();
         s = m->findSegment(SegmentType::ChordRest, m->tick());
     }
+    if (m_segment != s) touchCursor();
     m_segment = s;
     m_lastSegment = s;
 }
@@ -398,10 +408,11 @@ void InputState::moveToNextInputPos()
     Segment* s   = nextInputPos();
     m_lastSegment = m_segment;
     if (s) {
+        if (m_segment != s) touchCursor();
         m_segment = s;
-        m_beyondScore = false;
+        setBeyondScore(false);
     } else {
-        m_beyondScore = true;
+        setBeyondScore(true);
     }
 }
 }

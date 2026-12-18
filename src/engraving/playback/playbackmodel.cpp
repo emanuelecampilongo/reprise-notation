@@ -92,6 +92,9 @@ void PlaybackModel::load(Score* score)
         return;
     }
 
+    if (m_score != score) {
+        m_auditionStaff.reset();
+    }
     m_score = score;
     m_playbackCtx = std::make_shared<PlaybackContext>(score);
 
@@ -129,6 +132,33 @@ void PlaybackModel::load(Score* score)
 
     m_tracksDataChanged.send(trackIdSet);
     m_changedTrackIdSet.clear();
+}
+
+
+bool PlaybackModel::setAuditionStaff(std::optional<muse::ID> staffId)
+{
+    if (staffId) {
+        const auto* staff = m_score ? m_score->staffById(*staffId) : nullptr;
+        if (!staff) {
+            return false;
+        }
+        if (!staff->isPrimaryStaff()) {
+            const auto links = staff->links();
+            const auto& staves = m_score->staves();
+            const auto primary = std::find_if(staves.cbegin(), staves.cend(), [links](const Staff* candidate) {
+                return links && candidate->links() == links && candidate->isPrimaryStaff();
+            });
+            if (primary == staves.cend()) {
+                return false;
+            }
+            staffId = (*primary)->id();
+        }
+    }
+    if (m_auditionStaff != staffId) {
+        m_auditionStaff = staffId;
+        reload();
+    }
+    return true;
 }
 
 void PlaybackModel::reload()
@@ -649,8 +679,8 @@ void PlaybackModel::updateEvents(const int tickFrom, const int tickTo, const tra
 {
     TRACEFUNC;
 
-    std::set<staff_idx_t> staffToProcessIdxSet = m_score->staffIdxSetFromRange(trackFrom, trackTo, [](const Staff& staff) {
-        return staff.isPrimaryStaff(); // skip linked staves
+    std::set<staff_idx_t> staffToProcessIdxSet = m_score->staffIdxSetFromRange(trackFrom, trackTo, [this](const Staff& staff) {
+        return staff.isPrimaryStaff() && (!m_auditionStaff || *m_auditionStaff == staff.id());
     });
 
     const ArticulationsProfilePtr metronomeProfile = defaultActiculationProfile(METRONOME_TRACK_ID);

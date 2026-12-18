@@ -1,14 +1,39 @@
-# Reprise Notation for Windows
+# Windows build and distribution
 
-Reprise Notation is developed by [Emanuele Campilongo](https://emanuelecampilongo.com/) and is based on MuseScore Studio. See the accompanying LICENSE.txt for the program license and the upstream copyright notice.
+Reprise Notation is distributed through the Microsoft Store. GitHub hosts the source code and documentation, not application packages.
 
-Development source is available in the [Reprise Notation repository](https://github.com/emanuelecampilongo/reprise-notation). For a public binary, provide a link alongside its download to the exact corresponding source and build instructions for that version, including required third-party source and notices.
+The [corresponding source commit](https://github.com/emanuelecampilongo/reprise-notation/tree/08133895951e08629debb5a05c0a3c57ee563a64) and the [matching framework overlay](muse-framework-overlay.patch) identify the exact inputs for the Windows package. The version in the configuration below identifies that build; it is not a separate distribution channel.
 
-Visit the [Reprise Notation website](https://emanuelecampilongo.com/en/software/reprise-notation/) for product information. Send problem reports to [info@emanuelecampilongo.com](mailto:info@emanuelecampilongo.com).
+## Build on Windows
 
-## Preparing a Store package
+Use a Visual Studio 2026 x64 Developer PowerShell, CMake with Ninja, Python, Node.js, and Qt 6.10.2 MSVC x64. Start from the [official MuseScore Windows build instructions](https://github.com/musescore/MuseScore/wiki/Compiling-MuseScore) for prerequisites. For the exact Store source, download the [matching framework overlay](muse-framework-overlay.patch), then check out commit `08133895951e08629debb5a05c0a3c57ee563a64` in a clean clone of this repository. Keep the patch outside that checkout. Run `git submodule update --init --recursive` and check that `muse` is at `ec2eb0d5cb70a889fbd530856f4bfc3cca1b7aef` and `muse_deps` at `4dc7c4db3a6156cbf09738815b5768e77f0cc603`. At the framework root, set $patch to the absolute path of the downloaded patch file and apply the full overlay **once**, not on top of the individual development patches:
 
-1. In a Visual Studio x64 developer prompt, clone this repository with `git clone --recurse-submodules https://github.com/emanuelecampilongo/reprise-notation.git` and check out the package's source revision. Run `git submodule update --init --recursive` after switching revisions. Use the upstream toolchain requirements and Qt 6.10.2. Configure CMake with `-DCMAKE_BUILD_TYPE=Release -DMUSE_APP_BUILD_MODE=release -DMUSE_MODULE_UPDATE=OFF -DMUE_BUILD_REPRISE_BRIDGE=OFF` for the Microsoft Store variant, which uses Store updates and does not ship the experimental bridge. Build the `MuseScoreStudio` and `translations` targets and run `cmake --install <build> --prefix <stage>`. Set `MUE_INSTALL_SOUNDFONT=ON` and verify that the stage contains both `sound/MS Basic.sf3` and `sound/MS Basic_License.md`. Build the translation catalogues (`MUE_RUN_LRELEASE=ON`) and include the Reprise catalogue alongside the upstream catalogues. In the Store staging directory, name the executable `bin/Reprise Notation.exe` as required by the manifest. Deploy the matching Qt SDK with `windeployqt --release --no-translations --no-compiler-runtime --qmldir <source>/src "<stage>/bin/Reprise Notation.exe"` and include the redistributable runtime DLLs required by the executable. Test the staged executable on Windows without developer environment variables or a Qt SDK on the machine.
-2. Run `pack-reprise-msix.ps1` against the staging directory. Pass the successful build's `reprise_product_version.h.last` as `-BuiltVersionFile`. The packager uses that application version with a final component of zero. On the local workstation, set `-WorkDirectory` to an existing directory under `F:/Workspace`. The default identity matches the reserved Partner Center app (Store ID `9P6V1L676P93`). For Store distribution, pass the corresponding public Git commit with `-SourceRevision` and the Qt license and attribution files with `-QtNoticesDirectory`.
-3. For local signed testing, supply the thumbprint of an existing code-signing certificate in the current user's store. Its subject must match the package publisher. Test installation and coexistence with MuseScore in a clean Windows environment.
-4. Record the MSIX version and the SHA-256 of the package submitted to Partner Center. Confirm that the package records the exact public source commit and includes the applicable notices. Verify that the Store user can find the corresponding source and build instructions at no additional charge, then validate the package and listing in Partner Center. Verify the desktop shortcut and update flow by installing one Store build and offering a newer one with the same package identity.
+```powershell
+git -C muse apply --check $patch
+git -C muse apply $patch
+```
+
+Set `$musxdom` to a clean checkout of [musxdom dcc858d](https://github.com/openmusx/musxdom/commit/dcc858ddc61a4600a762798d18344d057c872868), `$pugixml` to the [pugixml v1.15](https://github.com/zeux/pugixml/tree/v1.15) source, `$zlib` to the [zlib v1.3.1](https://github.com/madler/zlib/tree/v1.3.1) source and `$qt` to the Qt installation root. Use source bytes as distributed by those projects (avoid Git newline conversion for files whose hashes are checked; see `PinnedSources.cmake`). Qt module source and licensing information are available from the [Qt 6.10.2 source archives](https://download.qt.io/official_releases/qt/6.10/6.10.2/submodules/) and the notices included with the package. The narrow score-data decoder is included in the repository under its own notice. No access to Finale, a proprietary font library, or the example score is required to build.
+
+```powershell
+$root = (Get-Location).Path
+$out = Join-Path (Split-Path -Parent $root) 'reprise-build'
+$helper = Join-Path $out 'reader/reprise-finale-reader.exe'
+cmake -S reprise/runtime/modules/finale-reader-pilot/helper -B "$out/reader" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DREPRISE_MUSXDOM_SOURCE=$musxdom" "-DREPRISE_PUGIXML_SOURCE=$pugixml" "-DREPRISE_ZLIB_SOURCE=$zlib"
+cmake --build "$out/reader" --target reprise-finale-reader --parallel 2
+node reprise/runtime/stage-product-review.cjs "$out/product" --named-presets --release-artwork --held-midi --reader-pilot
+$bundle = "$out/product/reprise-unified-review/bundle"
+cmake -S . -B "$out/app" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$qt" "-DMUSE_FRAMEWORK_PATH=$root/muse" -DREPRISE_PRODUCT_VERSION=1.3.174 -DMUSESCORE_REVISION=f9d465aa806cb800fea5d2540886e43576e16c59 -DMUE_INSTALL_REPRISE_CONSOLIDATED_REVIEW=ON -DMUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW=ON -DMUE_INSTALL_REPRISE_HELD_MIDI_REVIEW=ON "-DREPRISE_REVIEW_BUNDLE_DIR=$bundle" -DMUE_INSTALL_TRUSTED_FORMAT_READER_PILOT=ON "-DREPRISE_TRUSTED_READER_PILOT_HELPER=$helper" "-DREPRISE_TRUSTED_READER_PILOT_BUNDLE=$bundle" -DMUE_RUN_LRELEASE=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF -DMUE_INSTALL_SOUNDFONT=OFF -DMUSE_MODULE_UPDATE=OFF
+cmake --build "$out/app" --target translations --parallel 2
+cmake --build "$out/app" --target MuseScoreStudio --parallel 2
+cmake --install "$out/app" --prefix "$out/stage"
+& "$qt/bin/windeployqt.exe" --release --no-translations --no-compiler-runtime --qmldir "$root/src" --qmldir "$root/muse/framework" "$out/stage/bin/RepriseNotation5.exe"
+```
+
+Keep the notices for the SDK and redistributable runtime libraries in the Windows distribution. Store packaging, signing and optional installation of the separately licensed MS Basic SoundFont are distribution steps, not requirements for compiling the source. These instructions identify the corresponding inputs and configuration, not a promise of bit-for-bit reproducible timestamps.
+
+Verified candidate SHA-256: app `2ECAC02C2C1B2C243477D6FFE76638051749C7D8F065D6FA5EA6CD163219F380`; standalone reader `F7EB57E0D944BF003F15BA6E89AF4BF77C17053980C41C3DF73EC686EDC5C4AC`.
+
+Framework overlay SHA-256: A7A9F4F83226D9CDF9CF50B92B59A5994AD2454B67563273F914B377A1B1893B. Verified tree: 3813c675cb9f7b18a3167b3eead8f7a61293053e.
+
+See also: [developer verification guide](../../../reprise/docs/developers/review-build.md) · [license](../../../LICENSE.txt) · [reader notices](../../../reprise/runtime/modules/finale-reader-pilot/notices/).

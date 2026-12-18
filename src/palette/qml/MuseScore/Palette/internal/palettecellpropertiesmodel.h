@@ -51,7 +51,7 @@ public:
     double scaleFactor() const;
     bool drawStaff() const;
 
-    Q_INVOKABLE void load(const QVariant& properties);
+    Q_INVOKABLE void load(const QVariant& properties, bool detached = false);
     Q_INVOKABLE void reject();
 
 public slots:
@@ -67,6 +67,7 @@ signals:
 private:
     void setConfig(const IPaletteConfiguration::PaletteCellConfig& config);
 
+    bool m_detached = false;
     QString m_cellId;
     IPaletteConfiguration::PaletteCellConfig m_currentConfig;
     IPaletteConfiguration::PaletteCellConfig m_originConfig;

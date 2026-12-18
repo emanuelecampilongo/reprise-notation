@@ -21,6 +21,13 @@
  */
 
 #include <QDir>
+#include <QDialogButtonBox>
+#include <QGuiApplication>
+#include <QPointer>
+#include <QScreen>
+#include <QScrollArea>
+#include <algorithm>
+#include <QWindow>
 #include <QTimer>
 #include <QVBoxLayout>
 #include <limits>
@@ -80,7 +87,7 @@ void TimeEditor::classBegin()
 
     _dirty = false;
 
-    if (configuration()->useFactorySettings() || !sp->readFromFile(configuration()->timeSignaturesDirPath().toQString())) {
+    if (m_capture || configuration()->useFactorySettings() || !sp->readFromFile(configuration()->timeSignaturesDirPath().toQString())) {
         Fraction sig(4, 4);
         groups->setSig(sig, Groups::endings(sig), zText->text(), nText->text());
     }
@@ -120,6 +127,10 @@ void TimeEditor::addClicked()
         || (QString("%1").arg(denominator()) != nText->text())) {
         ts->setNumeratorString(zText->text());
         ts->setDenominatorString(nText->text());
+    }
+    if (m_capture) {
+        m_capture(ts);
+        return;
     }
     // extend palette:
     sp->appendElement(ts, "");
@@ -312,4 +323,64 @@ bool TimeEditorDialog::showTimePalette() const
 void TimeEditorDialog::setShowTimePalette(bool showTimePalette)
 {
     m_timeEditor->setShowTimePalette(showTimePalette);
+}
+
+
+QVariantMap mu::palette::requestTimeSignature(const muse::modularity::ContextPtr& context)
+{
+    if (!context) {
+        return {};
+    }
+    const QPointer<QWindow> parent = QGuiApplication::focusWindow();
+    const auto* screen = parent ? parent->screen() : QGuiApplication::primaryScreen();
+    const QRect available = screen ? screen->availableGeometry() : QRect();
+    QDialog dialog(nullptr, Qt::Dialog | Qt::CustomizeWindowHint | Qt::WindowTitleHint
+                   | Qt::WindowCloseButtonHint | Qt::MSWindowsFixedSizeDialogHint);
+    dialog.setWindowTitle(muse::qtrc("palette", "Time signatures"));
+    dialog.setProperty("ioc_context", context->id);
+    dialog.setWindowModality(Qt::ApplicationModal);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* editor = new TimeEditor(&dialog);
+    QVariantMap result;
+    editor->m_capture = [&](const ElementPtr& item) {
+        const auto* signature = toTimeSig(item.get());
+        QVariantList stops;
+        for (const auto& group : signature->groups().nodes()) {
+            stops.push_back(QVariantMap{{"position", group.pos}, {"action", group.action}});
+        }
+        result = {{"n", signature->sig().numerator()}, {"d", signature->sig().denominator()},
+                  {"top", signature->numeratorString().toQString()}, {"bottom", signature->denominatorString().toQString()},
+                  {"groups", stops}};
+        dialog.accept();
+    };
+    editor->classBegin();
+    editor->setShowTimePalette(false);
+    editor->zNominal->setMaximum(128);
+    editor->nNominal->removeItem(editor->nNominal->count() - 1); // The receiving engraving API is bounded to 1–64.
+    editor->addButton->hide();
+    if (available.isValid() && editor->sizeHint().height() + 100 > available.height()) {
+        auto* scroll = new QScrollArea(&dialog);
+        scroll->setFrameShape(QFrame::NoFrame);
+        scroll->setWidgetResizable(true);
+        scroll->setWidget(editor);
+        scroll->setFixedSize(std::min(available.width() - 48, editor->sizeHint().width() + 24),
+                             available.height() - 112);
+        layout->addWidget(scroll);
+    } else {
+        layout->addWidget(editor);
+    }
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::accepted, editor, &TimeEditor::addClicked);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->setSizeConstraint(QLayout::SetFixedSize);
+    dialog.winId();
+    if (parent) {
+        dialog.windowHandle()->setTransientParent(parent);
+    }
+    if (available.isValid()) {
+        dialog.adjustSize();
+        dialog.move(available.center() - dialog.rect().center());
+    }
+    return dialog.exec() == QDialog::Accepted ? result : QVariantMap();
 }

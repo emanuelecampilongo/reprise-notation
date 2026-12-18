@@ -25,6 +25,7 @@
 
 #include <QObject>
 #include <QVariantMap>
+#include <QUrl>
 
 #include "ui/view/iconcodes.h"
 
@@ -37,7 +38,7 @@ class PreferencePageItem : public QObject
     Q_PROPERTY(QString id READ id NOTIFY idChanged)
     Q_PROPERTY(QString title READ title NOTIFY titleChanged)
     Q_PROPERTY(int icon READ icon NOTIFY iconChanged)
-    Q_PROPERTY(QString iconSource READ iconSource WRITE setIconSource NOTIFY iconSourceChanged)
+    Q_PROPERTY(QUrl iconAsset READ iconAsset NOTIFY iconAssetChanged)
     Q_PROPERTY(QString path READ path NOTIFY pathChanged)
 
 public:
@@ -46,28 +47,35 @@ public:
     QString id() const;
     QString title() const;
     int icon() const;
-    QString iconSource() const;
     QString path() const;
+    QUrl iconAsset() const { return m_iconAsset; }
+    void setIconAsset(const QUrl& asset)
+    {
+        if (m_iconAsset == asset) {
+            return;
+        }
+        m_iconAsset = asset;
+        emit iconAssetChanged();
+    }
 
 public slots:
     void setTitle(QString title);
     void setId(QString id);
     void setIcon(muse::ui::IconCode::Code icon);
-    void setIconSource(const QString& source);
     void setPath(QString path);
 
 signals:
     void idChanged(QString id);
     void titleChanged(QString title);
     void iconChanged(int icon);
-    void iconSourceChanged();
     void pathChanged(QString path);
+    void iconAssetChanged();
 
 private:
     QString m_title;
     QString m_id;
     muse::ui::IconCode::Code m_icon = muse::ui::IconCode::Code::NONE;
-    QString m_iconSource;
     QString m_path;
+    QUrl m_iconAsset;
 };
 }

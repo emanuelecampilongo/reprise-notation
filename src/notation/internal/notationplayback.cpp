@@ -126,6 +126,11 @@ void NotationPlayback::reload()
     m_playbackModel.reload();
 }
 
+bool NotationPlayback::setAuditionStaff(std::optional<muse::ID> staffId)
+{
+    return m_playbackModel.setAuditionStaff(staffId);
+}
+
 void NotationPlayback::setSendEventsOnScoreChange(const InstrumentTrackId& trackId, bool send)
 {
     m_playbackModel.setSendEventsOnScoreChange(trackId, send);

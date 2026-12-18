@@ -24,6 +24,8 @@
 #define MU_ENGRAVING_INPUT_H
 
 #include <set>
+#include <cstdint>
+#include <limits>
 
 #include "accidental.h"
 #include "chord.h"
@@ -64,6 +66,9 @@ class InputState
 {
 public:
     bool isValid() const;
+    // Owner-thread, non-persisted revision of cursor/mode changes only.
+    uint64_t cursorRevision() const { return m_cursorRevision; }
+    void restoreFrom(const InputState& state);
 
     ChordRest* cr() const;
 
@@ -95,11 +100,11 @@ public:
     voice_idx_t voice() const { return m_track == muse::nidx ? 0 : (m_track % VOICES); }
     void setVoice(voice_idx_t v);
     track_idx_t track() const { return m_track; }
-    void setTrack(track_idx_t v) { m_prevTrack = m_track; m_track = v; }
+    void setTrack(track_idx_t v) { m_prevTrack = m_track; if (m_track != v) touchCursor(); m_track = v; }
     track_idx_t prevTrack() const { return m_prevTrack; }
 
     int string() const { return m_string; }
-    void setString(int val) { m_string = val; }
+    void setString(int val) { if (m_string != val) touchCursor(); m_string = val; }
 
     StaffGroup staffGroup() const;
 
@@ -113,10 +118,10 @@ public:
     void setBeamMode(BeamMode m) { m_beamMode = m; }
 
     bool noteEntryMode() const { return m_noteEntryMode; }
-    void setNoteEntryMode(bool v) { m_noteEntryMode = v; }
+    void setNoteEntryMode(bool v) { if (m_noteEntryMode != v) touchCursor(); m_noteEntryMode = v; }
 
     NoteEntryMethod noteEntryMethod() const { return m_noteEntryMethod; }
-    void setNoteEntryMethod(NoteEntryMethod m) { m_noteEntryMethod = m; }
+    void setNoteEntryMethod(NoteEntryMethod m) { if (m_noteEntryMethod != m) touchCursor(); m_noteEntryMethod = m; }
     bool usingNoteEntryMethod(NoteEntryMethod m) const { return m == noteEntryMethod(); }
 
     AccidentalType accidentalType() const { return m_accidentalType; }
@@ -133,7 +138,7 @@ public:
     void moveToNextInputPos();
 
     bool beyondScore() const { return m_beyondScore; }
-    void setBeyondScore(bool val) { m_beyondScore = val; }
+    void setBeyondScore(bool val) { if (m_beyondScore != val) touchCursor(); m_beyondScore = val; }
 
     // TODO: unify with Selection::cr()?
     static Note* note(EngravingItem*);
@@ -142,6 +147,8 @@ public:
 private:
 
     Segment* nextInputPos() const;
+    void touchCursor() { if (m_cursorRevision) m_cursorRevision = m_cursorRevision == std::numeric_limits<uint64_t>::max() ? 0 : m_cursorRevision + 1; }
+    uint64_t m_cursorRevision = 1;
 
     track_idx_t m_track = 0;
     track_idx_t m_prevTrack = 0; // used for navigation

@@ -48,6 +48,7 @@ public:
 
     virtual void init() = 0;
     virtual void reload() = 0;
+    virtual bool setAuditionStaff(std::optional<muse::ID>) { return false; }
 
     virtual void setSendEventsOnScoreChange(const engraving::InstrumentTrackId& trackId, bool send) = 0;
     virtual void sendEventsForChangedTracks() = 0;

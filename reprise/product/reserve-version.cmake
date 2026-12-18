@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: GPL-3.0-only
+
+# One invocation per new candidate build, not per configure/build invocation.
+cmake_minimum_required(VERSION 3.28)
+include("${CMAKE_CURRENT_LIST_DIR}/version-policy.cmake")
+
+if (NOT DEFINED REPRISE_VERSION_LEDGER OR NOT IS_ABSOLUTE "${REPRISE_VERSION_LEDGER}")
+    message(FATAL_ERROR "Set REPRISE_VERSION_LEDGER to the absolute path of the shared Reprise build ledger")
+endif()
+get_filename_component(_ledger_parent "${REPRISE_VERSION_LEDGER}" DIRECTORY)
+get_filename_component(_ledger_name "${REPRISE_VERSION_LEDGER}" NAME)
+if (NOT IS_DIRECTORY "${_ledger_parent}")
+    message(FATAL_ERROR "Create the authorized ledger directory first: '${_ledger_parent}'")
+endif()
+# Resolve aliases of the parent so all callers use the same local lock.
+file(REAL_PATH "${_ledger_parent}" _ledger_parent)
+set(_ledger "${_ledger_parent}/${_ledger_name}")
+file(LOCK "${_ledger}.lock" GUARD PROCESS TIMEOUT 20 RESULT_VARIABLE _locked)
+if (NOT _locked STREQUAL "0")
+    message(FATAL_ERROR "Cannot lock the Reprise version ledger: ${_locked}")
+endif()
+
+set(_version "${REPRISE_PRODUCT_FIRST_VERSION}")
+if (EXISTS "${_ledger}")
+    file(READ "${_ledger}" _previous)
+    string(STRIP "${_previous}" _previous)
+    if (NOT "${_previous}" MATCHES "^((0|[1-9][0-9]*)\\.(0|[1-9][0-9]*))\\.(0|[1-9][0-9]*)$")
+        message(FATAL_ERROR "Invalid existing Reprise version ledger. Refusing to reserve a number.")
+    endif()
+    set(_previous_series "${CMAKE_MATCH_1}")
+    set(_patch "${CMAKE_MATCH_4}")
+    if (_previous_series VERSION_GREATER REPRISE_PRODUCT_SERIES)
+        message(FATAL_ERROR "The ledger is already in a later product series: ${_previous}")
+    elseif (_previous_series STREQUAL REPRISE_PRODUCT_SERIES)
+        if (_patch GREATER_EQUAL 65535)
+            message(FATAL_ERROR "Patch field exhausted for MSIX-compatible numbering. Do not silently change the product series.")
+        endif()
+        math(EXPR _patch "${_patch} + 1")
+        set(_version "${REPRISE_PRODUCT_SERIES}.${_patch}")
+    endif()
+endif()
+
+# Install the reservation atomically while the lock is held. A failed build never reuses it.
+file(WRITE "${_ledger}.next" "${_version}\n")
+file(RENAME "${_ledger}.next" "${_ledger}")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E echo "${_version}" COMMAND_ERROR_IS_FATAL ANY)

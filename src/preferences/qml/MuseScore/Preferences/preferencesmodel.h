@@ -24,18 +24,19 @@
 #include <qqmlintegration.h>
 
 #include <QAbstractListModel>
+#include <QMap>
 
 #include "async/asyncable.h"
 #include "ui/view/iconcodes.h"
 
 #include "modularity/ioc.h"
 #include "appshell/iappshellconfiguration.h"
-#include "preferences/ipreferencespageprovider.h"
 #include "interactive/iinteractive.h"
 #include "shortcuts_v2/icommandshortcutsregister.h"
 #include "midiremote/imidiremote.h"
 
 #include "preferencepageitem.h"
+#include "preferences/ipreferencespageprovider.h"
 
 namespace mu::preferences {
 class PreferencesModel : public QAbstractListModel, public muse::Contextable, public muse::async::Asyncable
@@ -46,9 +47,9 @@ class PreferencesModel : public QAbstractListModel, public muse::Contextable, pu
     Q_PROPERTY(QString currentPageId READ currentPageId WRITE setCurrentPageId NOTIFY currentPageIdChanged)
 
     muse::GlobalInject<appshell::IAppShellConfiguration> configuration;
-    muse::GlobalInject<IPreferencesPageProvider> pageProvider;
     muse::GlobalInject<muse::shortcuts::ICommandShortcutsRegister> commandShortcutsRegister;
     muse::ContextInject<muse::IInteractive> interactive = { this };
+    muse::ContextInject<IPreferencesPageProvider> pageProvider = { this };
     muse::ContextInject<muse::midiremote::IMidiRemote> midiRemote = { this };
 
 public:
@@ -69,6 +70,7 @@ public:
     Q_INVOKABLE void selectRow(int row);
 
     Q_INVOKABLE QVariantList availablePages() const;
+    Q_INVOKABLE QVariantMap contributionProperties(const QString& id);
 
 public slots:
     void setCurrentPageId(QString currentPageId);
@@ -86,6 +88,7 @@ private:
     PreferencePageItem* makeItem(const QString& id, const QString& title, muse::ui::IconCode::Code icon, const QString& path);
 
     QList<PreferencePageItem*> m_items;
+    QMap<QString, QUrl> m_contributions;
     QString m_currentPageId;
 };
 }

@@ -20,6 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "appshellcommandscontroller.h"
+#include "reprisewelcomeprofile.h"
 
 #include <QApplication>
 #include <QCloseEvent>
@@ -76,11 +77,17 @@ void AppshellCommandsController::init()
     cd->onRequest(this, APP_RESTART_COMMAND, [this]() { restart(); return muse::make_ok(); });
     cd->onRequest(this, APP_FULLSCREEN_COMMAND, [this]() { toggleFullScreen(); return muse::make_ok(); });
 
+    cd->onRequest(this, APP_ABOUT_MUSESCORE_COMMAND, [this]() { openAboutDialog(); return muse::make_ok(); });
     cd->onRequest(this, APP_ABOUT_REPRISE_COMMAND, [this]() {
-        interactive()->open("musescore://about/reprise");
+        interactive()->open("reprise://about/product?openedFromHelp=true");
         return muse::make_ok();
     });
-    cd->onRequest(this, APP_ABOUT_MUSESCORE_COMMAND, [this]() { openAboutDialog(); return muse::make_ok(); });
+#ifdef Q_OS_WIN
+    cd->onRequest(this, APP_REPRISE_STORE_COMMAND, [this]() {
+        platformInteractive()->openUrl(QUrl(QStringLiteral("https://apps.microsoft.com/detail/9P6V1L676P93")));
+        return muse::make_ok();
+    });
+#endif
     cd->onRequest(this, APP_ABOUT_QT_COMMAND, [this]() { openAboutQtDialog(); return muse::make_ok(); });
     cd->onRequest(this, APP_ABOUT_MUSICXML_COMMAND, [this]() { openAboutMusicXMLDialog(); return muse::make_ok(); });
     cd->onRequest(this, APP_ONLINE_HANDBOOK_COMMAND, [this]() { openOnlineHandbookPage(); return muse::make_ok(); });
@@ -88,6 +95,7 @@ void AppshellCommandsController::init()
 
     cd->onRequest(this, APP_ACCESSIBILITY_STATEMENT_COMMAND, [this]() { openAccessibilityStatementPage(); return muse::make_ok(); });
     cd->onRequest(this, APP_PREFERENCES_COMMAND, [this]() { openPreferencesDialog(); return muse::make_ok(); });
+    cd->onRequest(this, APP_RESTORE_REPRISE_IDENTITY_COMMAND, [this]() { restoreRepriseIdentityDefaults(); return muse::make_ok(); });
     cd->onRequest(this, APP_REVERT_TO_FACTORY_COMMAND, [this]() { revertToFactorySettings(); return muse::make_ok(); });
     cd->onRequest(this, APP_EXTENSIONS_COMMAND, [this]() { openExtensions(); return muse::make_ok(); });
 
@@ -420,6 +428,31 @@ void AppshellCommandsController::doOpenPreferencesDialog()
     }
 
     interactive()->open("muse://preferences");
+}
+
+void AppshellCommandsController::restoreRepriseIdentityDefaults()
+{
+    const auto title = muse::trc("reprise/factory", "Restore Reprise Notation to factory settings");
+    const bool pending = repriseWelcomeState().restoreScheduled();
+    const auto message = pending
+        ? muse::trc("reprise/factory", "Reprise settings will be restored the next time you start the program. "
+                  "Save your work before closing Reprise, or cancel the scheduled restore here.")
+        : muse::trc("reprise/factory", "On next start, restore the Reprise Welcome screen, notation layout, "
+                  "default appearance and installed Reprise tool settings. The bundled shortcut profile is restored if available. "
+                  "Scores, recent files, native shortcut files and custom palettes stay unchanged.");
+    auto cancel = interactive()->buttonData(IInteractive::Button::Cancel);
+    const int confirm = int(IInteractive::Button::Apply);
+    const auto label = pending ? muse::trc("reprise/factory", "Cancel scheduled restore")
+                               : muse::trc("reprise/factory", "Schedule restore");
+    auto confirmation = interactive()->warning(title, message, { cancel, IInteractive::ButtonData(confirm, label) },
+                                                cancel.btn, { IInteractive::Option::WithIcon });
+    confirmation.onResolve(this, [this, title, pending](const IInteractive::Result& result) {
+        if (!result.isButton(IInteractive::Button::Apply)) return;
+        auto settings = repriseWelcomeState();
+        if (settings.restoreScheduled() != pending || !settings.scheduleRestore(!pending)) {
+            interactive()->error(title, muse::trc("reprise/factory", "Could not save the requested change."));
+        }
+    });
 }
 
 void AppshellCommandsController::revertToFactorySettings()

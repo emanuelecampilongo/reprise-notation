@@ -21,6 +21,7 @@
  */
 
 #pragma once
+#include <limits>
 
 #include <map>
 
@@ -132,6 +133,7 @@ public:
 
     size_t size() const { return m_transactions.size(); }
     size_t currentIndex() const { return m_currentIndex; }
+    uint64_t editRevision() const { return m_editRevision; }
 
     UndoableTransaction* activeTransaction() const { return m_activeTransaction; }
 
@@ -156,6 +158,8 @@ public:
 
 private:
     void remove(size_t idx);
+    void touchRevision() { if (m_editRevision) m_editRevision = m_editRevision == std::numeric_limits<uint64_t>::max() ? 0 : m_editRevision + 1; }
+    uint64_t m_editRevision = 1;
 
     UndoableTransaction* m_activeTransaction = nullptr;
     std::vector<UndoableTransaction*> m_transactions;

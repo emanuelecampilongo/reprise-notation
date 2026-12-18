@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 function main() {
-    const tools = require("MuseApi.RepriseTools");
-    if (tools && tools.toggle("gesture.js")) {
-        api.log.info("Smart Slur on. Drag from one note to a later note.");
+    const tools = require("MuseApi.NotationGestures");
+    if (!tools) return;
+    if (typeof tools.showInlineTool === "function" && tools.showInlineTool("InlineCatalog.qml", "Smart Shape", "gesture.js", "catalog", true)) return;
+    if (tools.openEditor("Catalog.qml", "Smart Shape")) {
+        tools.arm("gesture.js", "catalog");
     }
 }

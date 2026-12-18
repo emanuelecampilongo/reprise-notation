@@ -16,21 +16,49 @@ class INotationConfiguration;
 }
 
 namespace reprise {
+enum class MarkFamilies;
 class NotationAnchors final : public muse::async::Asyncable
 {
 public:
-    class ChordAnchor
+    class RhythmAnchor
     {
     public:
         const muse::PointF& position() const { return m_position; }
+        bool hasExactNote() const { return m_noteIdentity != nullptr; }
 
     private:
         friend class NotationAnchors;
         mu::engraving::Fraction m_tick;
         mu::engraving::track_idx_t m_track = 0;
-        const mu::engraving::Chord* m_identity = nullptr;
+        const mu::engraving::ChordRest* m_identity = nullptr;
+        const mu::engraving::Note* m_noteIdentity = nullptr;
         muse::PointF m_position;
         size_t m_generation = 0;
+    };
+
+    using ChordAnchor = RhythmAnchor;
+    class OnsetAnchor
+    {
+    public:
+        mu::engraving::staff_idx_t staff() const { return m_staff; }
+        const mu::engraving::Fraction& tick() const { return m_tick; }
+
+    private:
+        friend class NotationAnchors;
+        mu::engraving::staff_idx_t m_staff = 0;
+        mu::engraving::Fraction m_tick;
+        const mu::engraving::Segment* m_identity = nullptr;
+        size_t m_generation = 0;
+    };
+    enum class SpanKind {
+        Slur, Crescendo, Diminuendo, CrescendoLine, DiminuendoLine,
+        OctaveAbove, OctaveBelow, FifteenthAbove, FifteenthBelow, TwentySecondAbove, TwentySecondBelow,
+        Trill, UpPrall, DownPrall, PrallPrall, Pedal, GuitarVibrato, Glissando,
+        PedalStar, PedalHooks, PedalEndAngle, PedalAngles, PedalStartAngle, GuitarVibratoWide,
+        SawtoothVibrato, SawtoothVibratoWide, WavyGlissando, LetRing, PalmMute, StaffLine,
+        SystemLine, PlainLine, RightArrow, LeftArrow, BarreLine, Ritardando,
+        Rallentando, Accelerando, Allargando, Calando, Lentando, Morendo,
+        Precipitando, Smorzando, Sostenuto, Stringendo
     };
 
     NotationAnchors(mu::notation::IControlledView& view, const mu::notation::INotationConfiguration& configuration);
@@ -38,13 +66,27 @@ public:
     void clear();
 
     std::optional<ChordAnchor> hitChord(const QPointF& viewPosition) const;
+    std::optional<RhythmAnchor> hitRhythm(const QPointF& viewPosition, qreal radiusInViewPixels, bool includeRests) const;
     bool isValid(const ChordAnchor& anchor) const;
-    mu::engraving::Chord* resolveChord(const ChordAnchor& anchor) const { return resolve(anchor); }
+    mu::engraving::ChordRest* resolveRhythm(const RhythmAnchor& anchor) const { return resolve(anchor); }
+    std::optional<OnsetAnchor> hitOnset(const QPointF& viewPosition) const;
+    std::optional<RhythmAnchor> hitStaffMeasureRhythm(const QPointF& viewPosition) const;
+    const mu::engraving::Segment* resolveOnset(const OnsetAnchor& anchor) const;
+    struct Relation {
+        bool later = false;
+        bool sameTrack = false;
+        bool sameStaff = false;
+        bool sameSystem = false;
+    };
+    std::optional<Relation> relation(const ChordAnchor& from, const ChordAnchor& to) const;
+    size_t copyMarkings(const ChordAnchor& from, const ChordAnchor& to, MarkFamilies families);
     bool addSlur(const ChordAnchor& from, const ChordAnchor& to);
+    bool addSpan(SpanKind kind, const RhythmAnchor& from, const RhythmAnchor& to);
 
 private:
     mu::notation::INotationPtr activeNotation() const;
-    mu::engraving::Chord* resolve(const ChordAnchor& anchor) const;
+    mu::engraving::ChordRest* resolve(const RhythmAnchor& anchor) const;
+    mu::engraving::Note* resolveExactNote(const RhythmAnchor& anchor) const;
 
     mu::notation::IControlledView& m_view;
     const mu::notation::INotationConfiguration& m_configuration;

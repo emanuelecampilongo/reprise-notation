@@ -103,7 +103,11 @@ DockWindow {
         },
 
         NotationPage {
+            id: scorePage
+            toolbarViewportWidth: root.width
+            leadingToolbarWidth: mainToolBar.visible ? mainToolBar.contentWidth : 0
             topToolbarKeyNavSec: topToolbarKeyNavSec
+            pageActive: root.currentPageUri === scorePage.uri
         },
 
         NotationReviewPage {

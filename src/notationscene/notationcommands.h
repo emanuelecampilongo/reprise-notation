@@ -1071,9 +1071,11 @@ inline static const muse::rcommand::Command ENTER_REST_COMMAND("command://notati
 
 // add commands
 inline static const muse::rcommand::Command OPEN_TUPLET_CONFIGURE_COMMAND("command://notation/open-tuplet-configure");
+inline static const muse::rcommand::Command OPEN_TUPLET_CONFIGURE_FOR_ENTRY_COMMAND("command://notation/open-tuplet-configure-for-entry");
 inline static const muse::rcommand::Command ADD_TUPLET_COMMAND("command://notation/add-tuplet"); // with params
 inline static const muse::rcommand::Command ADD_DUPLET_COMMAND("command://notation/add-duplet");
 inline static const muse::rcommand::Command ADD_TRIPLET_COMMAND("command://notation/add-triplet");
+inline static const muse::rcommand::Command ADD_TRIPLET_IN_SELECTED_DURATION_COMMAND("command://notation/add-triplet-in-selected-duration");
 inline static const muse::rcommand::Command ADD_QUADRUPLET_COMMAND("command://notation/add-quadruplet");
 inline static const muse::rcommand::Command ADD_QUINTUPLET_COMMAND("command://notation/add-quintuplet");
 inline static const muse::rcommand::Command ADD_SEXTUPLET_COMMAND("command://notation/add-sextuplet");

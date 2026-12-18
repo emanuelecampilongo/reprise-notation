@@ -26,6 +26,11 @@
 
 #include "appshelltypes.h"
 #include "translation.h"
+#include "reprisewelcomeprofile.h"
+#include "appshell/iinstalledextensiondefaults.h"
+#include "notation/inotationconfiguration.h"
+#include "ui/iuiconfiguration.h"
+#include "ui/iuistate.h"
 
 #include "project/projectcommands.h"
 
@@ -109,6 +114,28 @@ void StartupScenario::runOnSplashScreen()
     if (!multiwindowsProvider()->isFirstWindow()) {
         registerAudioPlugins();
         return;
+    }
+
+    auto reprise = repriseWelcomeState();
+    if (reprise.restoreScheduled()) {
+        const auto defaults = muse::modularity::globalIoc()->resolve<IInstalledExtensionDefaults>("appshell");
+        const auto ui = muse::modularity::globalIoc()->resolve<muse::ui::IUiConfiguration>("appshell");
+        const auto notation = muse::modularity::globalIoc()->resolve<mu::notation::INotationConfiguration>("appshell");
+        const auto state = muse::modularity::ioc(iocContext())->resolve<muse::ui::IUiState>("appshell");
+        if (ui && notation && state && (!defaults || defaults->restoreInstalledDefaults()) && reprise.restoreDefaultsIfConfirmed(true)) {
+            // Only a confirmed restore may overwrite a saved note-input preference.
+            notation->setAddAccidentalDotsArticulationsToNextNoteEntered(false);
+            ui->setFollowSystemTheme(false);
+            ui->setCurrentTheme(muse::ui::DARK_THEME_CODE);
+            state->setPageState(QStringLiteral("Notation"), {});
+            // An empty arrangement makes the native toolbar use its own defaults.
+            state->setToolConfig(QStringLiteral("noteInput"), {});
+            if (!reprise.scheduleRestore(false)) {
+                LOGE() << "Could not finish the scheduled Reprise restore";
+            }
+        } else {
+            LOGE() << "Reprise settings restore remains scheduled";
+        }
     }
 
     if (appUpdateScenario() && appUpdateScenario()->needCheckForUpdate()) {
@@ -230,34 +257,38 @@ void StartupScenario::showStartupDialogsIfNeed(StartupModeType modeType)
         return;
     }
 
-    const bool firstLaunch = !configuration()->hasCompletedFirstLaunchSetup();
-    const bool shouldCheckForMuseSamplerUpdate = modeType == StartupModeType::StartEmpty
-                                                 || modeType == StartupModeType::StartWithNewScore;
+    // Reprise uses one welcome screen on first launch and ordinary startup. Keep the
+    // normal startup ordering with the MuseSounds and MuseSampler update dialogs.
+    const auto showWelcomeDialogAndSamplerUpdateIfNeed = [this, modeType]() {
+        const bool shouldCheckForMuseSamplerUpdate = modeType == StartupModeType::StartEmpty
+                                                     || modeType == StartupModeType::StartWithNewScore;
 
-    if (shouldShowWelcomeDialog(modeType)) {
-        auto welcome = interactive()->open(WELCOME_DIALOG_URI);
-        welcome.onResolve(this, [this, firstLaunch, shouldCheckForMuseSamplerUpdate](const Val&) {
-            if (firstLaunch) {
-                configuration()->setHasCompletedFirstLaunchSetup(true);
-            }
-            if (shouldCheckForMuseSamplerUpdate) {
-                checkAndShowMuseSamplerStatusIfNeed();
-            }
-        });
-    } else if (shouldCheckForMuseSamplerUpdate) {
-        checkAndShowMuseSamplerStatusIfNeed();
-    }
+        if (shouldShowWelcomeDialog(modeType)) {
+            interactive()->open(WELCOME_DIALOG_URI).onResolve(this, [this, shouldCheckForMuseSamplerUpdate](const Val&) {
+                if (shouldCheckForMuseSamplerUpdate) {
+                    checkAndShowMuseSamplerStatusIfNeed();
+                }
+            });
+        } else if (shouldCheckForMuseSamplerUpdate) {
+            checkAndShowMuseSamplerStatusIfNeed();
+        }
+    };
 
+    showWelcomeDialogAndSamplerUpdateIfNeed();
 }
 
 bool StartupScenario::shouldShowWelcomeDialog(StartupModeType modeType) const
 {
-    if (!configuration()->welcomeDialogShowOnStartup()) {
+    if (!repriseWelcomeState().showOnStartup()) {
         return false;
     }
 
     if (!multiwindowsProvider()->isFirstWindow()) {
         return false;
+    }
+
+    if (!configuration()->hasCompletedFirstLaunchSetup()) {
+        return true;
     }
 
     if (museSoundsUpdateScenario() && museSoundsUpdateScenario()->hasUpdate()) {

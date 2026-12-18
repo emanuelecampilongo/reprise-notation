@@ -531,6 +531,13 @@ static const std::vector<CommandInfo> s_commandInfos = {
         Decoration()
     },
     CommandInfo{
+        OPEN_TUPLET_CONFIGURE_FOR_ENTRY_COMMAND,
+        TranslatableString("action", "Custom tuplet in selected duration"),
+        TranslatableString("action", "Configure a tuplet within one selected note or rest"),
+        InputSchema(),
+        Decoration()
+    },
+    CommandInfo{
         ADD_TUPLET_COMMAND,
         TranslatableString("action", "Tuplet"),
         TranslatableString("action", "Enter tuplet"),
@@ -554,6 +561,13 @@ static const std::vector<CommandInfo> s_commandInfos = {
         ADD_TRIPLET_COMMAND,
         TranslatableString("action", "Triplet"),
         TranslatableString("action", "Enter tuplet: triplet"),
+        InputSchema(),
+        Decoration()
+    },
+    CommandInfo{
+        ADD_TRIPLET_IN_SELECTED_DURATION_COMMAND,
+        TranslatableString("action", "Triplet in selected duration"),
+        TranslatableString("action", "Fit a triplet into the selected note or rest duration"),
         InputSchema(),
         Decoration()
     },

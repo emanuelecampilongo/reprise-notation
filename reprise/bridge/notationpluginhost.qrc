@@ -1,0 +1,9 @@
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<RCC>
+    <qresource prefix="/qml/NotationPluginHost">
+        <file>ScopedBundleEditor.qml</file>
+        <file>ScopedPreferencesPage.qml</file>
+        <file>ReprisePreferencesSymbol.svg</file>
+        <file>ScopedInlinePanel.qml</file>
+    </qresource>
+</RCC>

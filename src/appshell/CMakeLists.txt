@@ -19,11 +19,15 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 muse_create_module(appshell)
+target_link_libraries(appshell PRIVATE reprise_product_metadata)
 
 target_sources(appshell PRIVATE
     appshellmodule.cpp
     appshellmodule.h
     iappshellconfiguration.h
+    iinstalledextensiondefaults.h
+    iextensioninlinepanel.h
+    iextensioninputactivity.h
     appshelltypes.h
     appshellcommands.h
 
@@ -70,8 +74,6 @@ if (OS_IS_MAC)
         SKIP_PRECOMPILE_HEADERS ON
     )
 endif(OS_IS_MAC)
-
-add_dependencies(appshell reprise_product_version)
 
 qt_add_resources(appshell appshell_resources
     PREFIX

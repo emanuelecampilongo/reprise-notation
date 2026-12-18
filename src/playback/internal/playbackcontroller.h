@@ -82,6 +82,7 @@ public:
     muse::Ret togglePlay() override;
     muse::Ret play(bool showErrors = true) override;
     muse::Ret playFromSelection(bool showErrors = true) override;
+    bool playFromStaff(const engraving::EngravingItem* start, engraving::staff_idx_t staff) override;
     muse::Ret pause(bool select = false) override;
     muse::Ret stop() override;
     muse::Ret rewind(muse::secs_t secs) override;
@@ -196,6 +197,7 @@ private:
 
     void doRewind(muse::secs_t newPosition);
     void doPlay();
+    void clearStaffAudition();
     void doPause(bool select = false);
     void doStop();
     void doResume();
@@ -294,6 +296,9 @@ private:
     size_t m_loadingTrackCount = 0;
 
     bool m_isExportingAudio = false;
+    bool m_auditionActive = false;
+    bool m_auditionHasPlayed = false;
+    uint64_t m_auditionGeneration = 0;
     bool m_isRangeSelection = false;
 
     DrumsetLoader m_drumsetLoader;

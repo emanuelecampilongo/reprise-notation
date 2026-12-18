@@ -134,14 +134,23 @@ StyledDialogView {
                                 navigationOrderStart: (pageLoader.index + 1) * 100
                             }
 
+                            if (pageLoader.modelData.contributed) {
+                                const owned = preferencesModel.contributionProperties(pageLoader.modelData.id)
+                                if (!Object.keys(owned).length)
+                                    return
+                                for (const key in owned)
+                                    properties[key] = owned[key]
+                                pageLoader.setSource(pageLoader.modelData.path, properties)
+                                return
+                            }
+
                             if (root.currentPageId === pageLoader.modelData.id) {
                                 for (const key in root.params) {
                                     properties[key] = root.params[key]
                                 }
                             }
 
-                            const path = pageLoader.modelData.path
-                            pageLoader.setSource(path.startsWith("qrc:/") || path.startsWith("file:/") ? path : "../" + path, properties)
+                            pageLoader.setSource("../" + pageLoader.modelData.path, properties)
                         }
 
                         onIsCurrentChanged: {
@@ -155,6 +164,12 @@ StyledDialogView {
                         Connections {
                             target: pageLoader.item
                             ignoreUnknownSignals: true
+
+                            function onPageRequested(pageId) {
+                                if (pageLoader.modelData.contributed && pageLoader.isCurrent
+                                    && pageId === "shortcuts" && root.prv.pageIndex(pageId) >= 0)
+                                    preferencesModel.currentPageId = pageId
+                            }
 
                             function onHideRequested() {
                                 root.hide()

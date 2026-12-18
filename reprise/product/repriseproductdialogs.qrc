@@ -1,8 +1,0 @@
-<RCC>
-    <qresource prefix="/qml/Reprise">
-        <file>ClefPickerHost.qml</file>
-        <file>ArticulationDialogHost.qml</file>
-        <file>RepeatDialog.qml</file>
-        <file>PreferencesIcon.svg</file>
-    </qresource>
-</RCC>

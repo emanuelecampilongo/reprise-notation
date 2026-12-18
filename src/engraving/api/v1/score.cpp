@@ -24,6 +24,7 @@
 
 #include "compat/midi/compatmidirender.h"
 #include "dom/factory.h"
+#include "dom/input.h"
 #include "dom/instrtemplate.h"
 #include "dom/measure.h"
 #include "dom/scoreorder.h"
@@ -36,6 +37,7 @@
 #include "dom/text.h"
 #include "editing/editpart.h"
 #include "editing/editsystemlocks.h"
+#include "editing/edittie.h"
 #include "editing/transaction/transaction.h"
 #include "types/typesconv.h"
 
@@ -55,6 +57,16 @@ using namespace mu::engraving::apiv1;
 Cursor* Score::newCursor()
 {
     return new Cursor(score());
+}
+
+EngravingItem* Score::inputEntry()
+{
+    const auto& input = score()->inputState();
+    if (!input.noteEntryMode() || input.track() >= score()->ntracks() || !input.segment()) {
+        return nullptr;
+    }
+    auto* entry = input.cr();
+    return entry && entry->track() == input.track() && entry->tick() == input.tick() ? wrap(entry) : nullptr;
 }
 
 void Score::addText(const QString& type, const QString& txt)
@@ -628,6 +640,13 @@ void Score::endCmd(bool rollback)
     }
 
     notation()->notationChanged().send(muse::RectF());
+}
+
+bool Score::setNoteTie(apiv1::Note* start, apiv1::Note* end, bool tied, bool dryRun)
+{
+    return start && end && start->ownership() == Ownership::SCORE && end->ownership() == Ownership::SCORE
+           && start->note()->score() == score()
+           && EditTie::setExistingNoteTie(start->note(), end->note(), tied, dryRun);
 }
 
 void Score::doLayout(Fraction* startTick, Fraction* endTick)

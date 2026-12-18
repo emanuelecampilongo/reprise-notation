@@ -22,10 +22,10 @@
 
 #include <QCursor>
 #include <QGuiApplication>
+#include <QRegularExpression>
+#include <algorithm>
 
 #include "preferencesmodel.h"
-
-#include <algorithm>
 
 #include "translation.h"
 #include "ui/view/iconcodes.h"
@@ -74,6 +74,8 @@ void PreferencesModel::load(const QString& currentPageId)
     configuration()->startEditSettings();
 
     beginResetModel();
+
+    const QString requested = currentPageId.isEmpty() ? configuration()->preferencesDialogLastOpenedPageId() : currentPageId;
 
     qDeleteAll(m_items);
 
@@ -126,20 +128,26 @@ void PreferencesModel::load(const QString& currentPageId)
                  "Preferences/BraillePreferencesPage.qml")
     };
 
-    if (pageProvider()) {
-        auto pages = pageProvider()->pages();
-        for (auto it = pages.crbegin(); it != pages.crend(); ++it) {
-            auto* item = makeItem(it->id, it->title, it->icon, it->source);
-            item->setIconSource(it->iconSource);
+    m_contributions.clear();
+    if (const auto provider = pageProvider()) {
+        static const QRegularExpression idPattern(QStringLiteral("\\Aextension\\.[a-z0-9][a-z0-9.-]{0,62}\\z"));
+        const auto offered = provider->pages();
+        for (auto it = offered.crbegin(); it != offered.crend(); ++it) {
+            if (!idPattern.match(it->id).hasMatch() || m_contributions.contains(it->id)
+                || it->title.trimmed().isEmpty() || it->title.size() > 80 || it->hostPage.scheme() != QStringLiteral("qrc")) {
+                continue;
+            }
+            m_contributions.insert(it->id, it->hostPage);
+            auto* item = makeItem(it->id, it->title, it->icon, it->hostPage.toString());
+            if (it->iconAsset.scheme() == QStringLiteral("qrc")) {
+                item->setIconAsset(it->iconAsset);
+            }
             m_items.prepend(item);
         }
     }
-
-    const QString requestedPage = currentPageId.isEmpty() ? configuration()->preferencesDialogLastOpenedPageId() : currentPageId;
-    const auto selected = std::find_if(m_items.cbegin(), m_items.cend(), [&requestedPage](const PreferencePageItem* item) {
-        return item->id() == requestedPage;
-    });
-    setCurrentPageId(selected == m_items.cend() ? m_items.first()->id() : requestedPage);
+    const auto selected = std::find_if(m_items.cbegin(), m_items.cend(),
+                                       [&requested](const auto* item) { return item->id() == requested; });
+    setCurrentPageId(selected == m_items.cend() ? QStringLiteral("general") : requested);
     endResetModel();
 }
 
@@ -211,10 +219,18 @@ QVariantList PreferencesModel::availablePages() const
         QVariantMap page;
         page["id"] = item->id();
         page["path"] = item->path();
+        if (m_contributions.contains(item->id())) page["contributed"] = true;
         result << page;
     }
 
     return result;
+}
+
+QVariantMap PreferencesModel::contributionProperties(const QString& id)
+{
+    if (!m_contributions.contains(id) || id != m_currentPageId) return {};
+    const auto provider = pageProvider();
+    return provider ? provider->initialProperties(id) : QVariantMap();
 }
 
 void PreferencesModel::setCurrentPageId(QString currentPageId)

@@ -35,11 +35,6 @@ Item {
 
     property bool viewOnly: false
 
-    Rectangle {
-        anchors.fill: parent
-        color: ui.theme.backgroundPrimaryColor
-    }
-
     NotationStatusBarModel {
         id: model
     }
@@ -58,6 +53,63 @@ Item {
         order: 0
         direction: NavigationPanel.Horizontal
         section: navSec
+    }
+
+    // Keep the exact accent as an edge, and use the smallest shade adjustment
+    // needed for the native toolbar labels to remain readable.
+    function linearChannel(value: real): real {
+        return value <= 0.04045 ? value / 12.92
+                               : Math.pow((value + 0.055) / 1.055, 2.4)
+    }
+
+    function luminance(color: color): real {
+        return 0.2126 * linearChannel(color.r) + 0.7152 * linearChannel(color.g)
+                + 0.0722 * linearChannel(color.b)
+    }
+
+    function contrast(a: real, b: real): real {
+        return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+    }
+
+    function statusSurface(accent: color, ink: color): color {
+        // Small tolerance for rounding to display colors; the target is 4.5:1.
+        const target = 4.55
+        const inkLuminance = luminance(ink)
+        if (contrast(luminance(accent), inkLuminance) >= target) {
+            return accent
+        }
+
+        const towards = contrast(1, inkLuminance) > contrast(0, inkLuminance) ? 1 : 0
+        let minWeight = 0
+        let maxWeight = 1
+        let result = Qt.rgba(towards, towards, towards, 1)
+        for (let step = 0; step < 12; ++step) {
+            const weight = (minWeight + maxWeight) / 2
+            const channel = towards * weight
+            const keep = 1 - weight
+            const candidate = Qt.rgba(accent.r * keep + channel, accent.g * keep + channel,
+                                      accent.b * keep + channel, 1)
+            if (contrast(luminance(candidate), inkLuminance) >= target) {
+                result = candidate
+                maxWeight = weight
+            } else {
+                minWeight = weight
+            }
+        }
+        return result
+    }
+
+    Rectangle {
+        anchors.fill: parent
+        color: root.statusSurface(ui.theme.accentColor, ui.theme.fontPrimaryColor)
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            height: 2
+            color: ui.theme.accentColor
+        }
     }
 
     RowLayout {
@@ -81,7 +133,13 @@ Item {
         PlaybackLoadingInfo {
             id: playbackLoadingInfo
             Layout.fillWidth: false
-            visible: !root.viewOnly && playbackLoadingInfo.loading
+
+            property bool loading: false
+            enabled: !root.viewOnly
+            visible: enabled && loading
+
+            onStarted: loading = true
+            onFinished: loading = false
         }
 
         SeparatorLine { 
@@ -97,7 +155,6 @@ Item {
             Layout.fillWidth: true
 
             text: model.accessibilityInfo
-            font: workspaceControl.textFont
             horizontalAlignment: Text.AlignLeft
 
             enabled: !root.viewOnly

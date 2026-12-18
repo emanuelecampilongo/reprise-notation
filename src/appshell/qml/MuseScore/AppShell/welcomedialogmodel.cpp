@@ -21,6 +21,7 @@
  */
 
 #include "welcomedialogmodel.h"
+#include "internal/reprisewelcomeprofile.h"
 
 #include "translation.h"
 #include "log.h"
@@ -157,4 +158,23 @@ void WelcomeDialogModel::setShowOnStartup(bool show)
 
     configuration()->setWelcomeDialogShowOnStartup(show);
     emit showOnStartupChanged();
+}
+
+bool WelcomeDialogModel::repriseShowOnStartup() const
+{
+    return repriseWelcomeState().showOnStartup();
+}
+
+void WelcomeDialogModel::finishRepriseWelcome()
+{
+    if (!configuration()->hasCompletedFirstLaunchSetup()) {
+        configuration()->setHasCompletedFirstLaunchSetup(true);
+    }
+}
+
+bool WelcomeDialogModel::setRepriseShowOnStartup(bool show)
+{
+    const bool saved = repriseWelcomeState().setShowOnStartup(show);
+    emit repriseShowOnStartupChanged();
+    return saved;
 }

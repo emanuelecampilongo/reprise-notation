@@ -26,7 +26,6 @@
 
 #include "notationcommands.h"
 #include "appshell/appshellcommands.h"
-#include "appshell/appshelltypes.h"
 
 using namespace muse;
 using namespace mu::notation;
@@ -44,9 +43,6 @@ void NotationToolBarModel::load()
         OPEN_PARTS_COMMAND,
         appshell::DOCK_TOGGLE_MIXER_COMMAND
     };
-    if (appshell::repriseDevelopmentUiEnabled()) {
-        commands.push_back(TOGGLE_AUTOMATION_COMMAND);
-    }
 
     ToolBarItemList items;
     for (const rcommand::Command& command : commands) {

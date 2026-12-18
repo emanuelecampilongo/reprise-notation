@@ -21,7 +21,6 @@
  */
 
 #include "appshellmodule.h"
-#include "appshelltypes.h"
 
 #include <QQmlEngine>
 #include <string>
@@ -78,14 +77,13 @@ void AppShellModule::resolveImports()
         ir->registerPageUri(Uri("musescore://notation/review"));
         ir->registerPageUri(Uri("musescore://sequencer"));
         ir->registerPageUri(Uri("musescore://publish"));
-        if (repriseDevelopmentUiEnabled()) {
-            ir->registerPageUri(Uri("musescore://devtools"));
-        }
+        ir->registerPageUri(Uri("musescore://devtools"));
 
-        ir->registerQmlUri(Uri("musescore://about/reprise"), "MuseScore.AppShell", "AboutRepriseDialog");
         ir->registerQmlUri(Uri("musescore://about/musescore"), "MuseScore.AppShell", "AboutDialog");
+        ir->registerQmlUri(Uri("reprise://about/product"), "MuseScore.AppShell", "WelcomeDialog");
         ir->registerQmlUri(Uri("musescore://about/musicxml"), "MuseScore.AppShell", "AboutMusicXMLDialog");
         ir->registerQmlUri(Uri("musescore://welcomedialog"), "MuseScore.AppShell", "WelcomeDialog");
+        ir->registerQmlUri(Uri("musescore://firstLaunchSetup"), "MuseScore.AppShell", "FirstLaunchSetupDialog");
     }
 
     auto cr = globalIoc()->resolve<muse::rcommand::ICommandsRegister>(mname);

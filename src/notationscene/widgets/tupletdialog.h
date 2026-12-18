@@ -29,8 +29,10 @@
 #include "project/iprojectsession.h"
 #include "rcommand/icommanddispatcher.h"
 #include "notation/inotationconfiguration.h"
+#include "engraving/infrastructure/eid.h"
 
 namespace mu::engraving {
+class ChordRest;
 enum class TupletNumberType : unsigned char;
 enum class TupletBracketType : unsigned char;
 enum class TupletSelectedDuration : unsigned char;
@@ -40,6 +42,7 @@ namespace mu::notation {
 class TupletDialog : public muse::ui::WidgetDialog, private Ui::TupletDialog
 {
     Q_OBJECT
+    Q_PROPERTY(bool fitSelectedEntry MEMBER m_fitSelectedEntry)
 
     muse::ContextInject<project::IProjectSession> projectSession = { this };
     muse::ContextInject<muse::rcommand::ICommandDispatcher> dispatcher = { this };
@@ -63,6 +66,19 @@ public:
     INotationPtr notation() const;
 
     void apply();
+
+private:
+    engraving::ChordRest* singleSelectedEntry() const;
+    bool entryStillFits() const;
+    bool applyToCapturedEntry();
+    void updateEntryEligibility();
+
+    bool m_fitSelectedEntry = false;
+    INotationWeakPtr m_targetNotation;
+    engraving::EID m_targetId = engraving::EID::invalid();
+    engraving::Fraction m_targetTick = { 0, 1 };
+    engraving::Fraction m_targetLength = { 0, 1 };
+    engraving::track_idx_t m_targetTrack = muse::nidx;
 
 private slots:
     void bboxClicked(QAbstractButton* button);

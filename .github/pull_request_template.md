@@ -14,6 +14,3 @@ Resolves: #NNNNN <!-- Replace `NNNNN` with a GitHub issue number, or a direct li
 
 Complete only if applicable:
 - [ ] I created a unit test or vtest to verify the changes I made.
-- [ ] This PR was created using AI assistance; I have read, understood and complied following the [guidelines for AI-assisted contributions](https://github.com/musescore/musescore/blob/main/AI_POLICY.md). The AI tool(s) I used are listed below.
-
-<!-- List all AI tools used in the creation of this PR here -->

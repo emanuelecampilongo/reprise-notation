@@ -1,0 +1,45 @@
+[
+  {
+    "option": "hideNativeClefs",
+    "palette": "clef"
+  },
+  {
+    "option": "hideNativeKeys",
+    "palette": "key-signature"
+  },
+  {
+    "option": "hideNativeMeters",
+    "palette": "time-signature"
+  },
+  {
+    "option": "hideDuplicateDynamics",
+    "dynamic": [
+      "ffff",
+      "fff",
+      "ff",
+      "f",
+      "mf",
+      "mp",
+      "p",
+      "pp",
+      "ppp",
+      "pppp",
+      "fp",
+      "sfz",
+      "sffz",
+      "sfp"
+    ]
+  },
+  {
+    "option": "hideDuplicateShapes",
+    "element": ["Slur"]
+  },
+  {
+    "option": "hideDuplicateArticulations",
+    "articulation": ["articAccentAbove", "articTenutoAbove", "articStaccatoAbove", "articTenutoStaccatoAbove", "articAccentStaccatoAbove", "articTenutoAccentAbove", "articMarcatoAbove", "articMarcatoStaccatoAbove"]
+  },
+  {
+    "option": "hideDuplicateRepeats",
+    "barline": ["start-repeat", "end-repeat", "end-start-repeat"]
+  }
+]

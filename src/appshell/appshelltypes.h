@@ -24,17 +24,11 @@
 #define MU_APPSHELL_APPSHELLTYPES_H
 
 #include <QString>
-#include <QtEnvironmentVariables>
 
 #include "global/types/uri.h"
 
 namespace mu::appshell {
 using DockName = QString;
-
-inline bool repriseDevelopmentUiEnabled()
-{
-    return qEnvironmentVariableIntValue("REPRISE_SHOW_DEVELOPMENT_UI") == 1;
-}
 
 inline const muse::Uri HOME_URI("musescore://home");
 inline const muse::Uri NOTATION_URI("musescore://notation");

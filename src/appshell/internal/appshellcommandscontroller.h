@@ -132,6 +132,7 @@ private:
     void doOpenPreferencesDialog();
     void openExtensions();
 
+    void restoreRepriseIdentityDefaults();
     void revertToFactorySettings();
 
     bool m_quiting = false;

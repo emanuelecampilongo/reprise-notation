@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Dictionary ships with the plugin. English source keys are the fallback.
+const italian = {
+    "Configure Metatools": "Configura metatools",
+    "Go to Shortcuts": "Vai a Scorciatoie",
+    "Close the Metatools editor before switching pages.": "Chiudi l’editor dei metatools prima di cambiare pagina.",
+    "Expanded": "Espanso",
+    "Collapsed": "Compresso",
+    "Toolbar and tools": "Barra degli strumenti",
+    "These options change only the toolbar buttons. Assigned keys stay the same.": "Queste opzioni cambiano solo i pulsanti della barra. I tasti assegnati non cambiano.",
+    "Show Articulation Metatools in the toolbar": "Mostra Metatools di articolazione nella barra degli strumenti",
+    "Show Expression Metatools in the toolbar": "Mostra Metatools di espressione nella barra degli strumenti",
+    "The toolbar preferences changed or could not be saved. Try again.": "Le preferenze della barra sono cambiate o non sono state salvate. Riprova.",
+    "Keyboard shortcuts and Metatools": "Scorciatoie da tastiera e metatools",
+    "Manage the application shortcuts in Shortcuts. Configure Metatools to set or pause separate assignments for Articulations and Expressions.": "Gestisci le scorciatoie dell’app nella sezione Scorciatoie. Configura metatools ti permette di impostare o sospendere separatamente le assegnazioni di Articolazioni ed Espressioni.",
+    "Articulations": "Articolazioni",
+    "Expressions": "Espressioni",
+    "Use assigned keys in this tool": "Usa i tasti assegnati per questo strumento",
+    "Only assigned": "Solo assegnati",
+    "Assigned keys work only while this tool is active. Turning them off keeps your assignments and leaves toolbar buttons unchanged. Double-click a row to edit it.": "I tasti assegnati funzionano solo quando questo strumento è attivo. Se li disattivi, le assegnazioni e i pulsanti della barra restano invariati. Fai doppio clic su una riga per modificarla.",
+    "Key": "Tasto",
+    "Assigned marking": "Segno assegnato",
+    "Unassigned": "Non assegnato",
+    "No assigned keys in this tool.": "Nessun tasto assegnato per questo strumento.",
+    "Edit assignment": "Modifica assegnazione",
+    "Assign a key": "Assegna un tasto",
+    "Metatools settings changed elsewhere. Close and reopen the editor before saving.": "Le impostazioni dei metatools sono state modificate altrove. Chiudi e riapri l’editor prima di salvare.",
+    "Restore Metatool defaults": "Ripristina assegnazioni predefinite",
+    "Save or cancel your Metatools changes first.": "Prima salva o annulla le modifiche ai metatools.",
+    "Cancel": "Annulla",
+    "Accent": "Accento",
+    "Tenuto-staccato": "Tenuto–staccato",
+    "Accent-staccato": "Accento–staccato",
+    "Accent-tenuto": "Accento–tenuto",
+    "Marcato-staccato": "Marcato–staccato",
+    "Turn": "Gruppetto",
+    "Mordent": "Mordente",
+    "Trill": "Trillo",
+    "Natural harmonic": "Armonico naturale",
+    "Fermata": "Corona",
+    "Dynamics": "Dinamiche",
+    "Edit the selected tempo.": "Modifica il tempo selezionato.",
+    "This relative or special tempo cannot be edited here.": "Questo tempo relativo o speciale non si può modificare qui.",
+    "Choose an expression for the selected notes, rests or measures.": "Scegli un’espressione per le note, le pause o le battute selezionate.",
+    "Select notes, rests or measures to add an expression, or select a tempo to edit it.": "Seleziona note, pause o battute per aggiungere un’espressione, oppure seleziona un tempo per modificarlo.",
+    "Text indications": "Indicazioni di testo",
+    "Select tempo": "Scegli il tempo",
+    "Playback tempo (BPM)": "Tempo di riproduzione (BPM)",
+    "From %1 to %2": "Da %1 a %2",
+    "Could not apply the expression to the selection.": "Impossibile applicare l’espressione alla selezione.",
+    "Quarter note = 120 BPM": "Semiminima = 120 BPM",
+    "Half note = 80 BPM": "Minima = 80 BPM",
+    "Quarter note = 80 BPM": "Semiminima = 80 BPM",
+    "Eighth note = 80 BPM": "Croma = 80 BPM",
+    "Dotted half note = 80 BPM": "Minima puntata = 80 BPM",
+    "Dotted quarter note = 80 BPM": "Semiminima puntata = 80 BPM",
+    "Dotted eighth note = 80 BPM": "Croma puntata = 80 BPM",
+    "Metric modulation: quarter note = dotted quarter note": "Modulazione metrica: semiminima = semiminima puntata",
+    "Metric modulation: dotted quarter note = quarter note": "Modulazione metrica: semiminima puntata = semiminima",
+    "Metric modulation: half note = quarter note": "Modulazione metrica: minima = semiminima",
+    "Metric modulation: quarter note = half note": "Modulazione metrica: semiminima = minima",
+    "Metric modulation: eighth note = eighth note": "Modulazione metrica: croma = croma",
+    "Metric modulation: quarter note = quarter note": "Modulazione metrica: semiminima = semiminima",
+    "Metric modulation: dotted eighth note = quarter note": "Modulazione metrica: croma puntata = semiminima"
+};
+
+function tr(languageTag, text, overrides) {
+    if (overrides && Object.prototype.hasOwnProperty.call(overrides, text)) return overrides[text];
+    const language = String(languageTag || "").toLowerCase().split(/[-_]/)[0];
+    return language === "it" && Object.prototype.hasOwnProperty.call(italian, text) ? italian[text] : text;
+}
+
+if (typeof exports !== "undefined") Object.assign(exports, { tr });

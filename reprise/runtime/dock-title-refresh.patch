@@ -1,0 +1,14 @@
+diff --git a/framework/dockwindow_v2/internal/dockbase.cpp b/framework/dockwindow_v2/internal/dockbase.cpp
+index ed0187d..388b198 100644
+--- a/framework/dockwindow_v2/internal/dockbase.cpp
++++ b/framework/dockwindow_v2/internal/dockbase.cpp
+@@ -264,6 +264,9 @@ void DockBase::setTitle(const QString& title)
+     }
+ 
+     m_title = title;
++    if (m_dockWidget) {
++        m_dockWidget->setTitle(m_title);
++    }
+     emit titleChanged();
+ }
+ 

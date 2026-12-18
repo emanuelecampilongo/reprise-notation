@@ -20,7 +20,6 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "appmenumodel.h"
-#include "appshell/appshelltypes.h"
 
 #include "log.h"
 #include "rcommand/commandtypes.h"
@@ -100,12 +99,10 @@ void AppMenuModel::load()
         makeExtensionsMenu()
     };
 
-    const bool showDevelopmentUi = repriseDevelopmentUiEnabled();
-    if (showDevelopmentUi && globalConfiguration()->devModeEnabled()) {
-        items << makeHelpMenu(false);
+    const bool developerMode = globalConfiguration()->devModeEnabled();
+    items << makeHelpMenu(!developerMode);
+    if (developerMode) {
         items << makeDiagnosticsMenu();
-    } else {
-        items << makeHelpMenu(showDevelopmentUi);
     }
 
     setItems(items);
@@ -275,6 +272,8 @@ void AppMenuModel::updateUndoRedoItems()
 
 MenuItem* AppMenuModel::makeViewMenu()
 {
+    auto* mixer = makeMenuItem(DOCK_TOGGLE_MIXER_COMMAND);
+    mixer->setIconColor(QString()); // The menu delegate uses the theme foreground when no override is provided.
     MenuItemList viewItems {
 #ifndef Q_OS_MAC
         makeMenuItem(APP_FULLSCREEN_COMMAND),
@@ -288,7 +287,7 @@ MenuItem* AppMenuModel::makeViewMenu()
         makeMenuItem(DOCK_TOGGLE_NAVIGATOR_COMMAND),
         makeMenuItem(DOCK_TOGGLE_BRAILLE_COMMAND),
         makeMenuItem(DOCK_TOGGLE_TIMELINE_COMMAND),
-        makeMenuItem(DOCK_TOGGLE_MIXER_COMMAND),
+        mixer,
         makeMenuItem(DOCK_TOGGLE_PIANO_KEYBOARD_COMMAND),
         makeMenuItem(DOCK_TOGGLE_PERCUSSION_COMMAND),
         makeMenuItem(OPEN_PLAYBACK_SETUP_COMMAND),
@@ -314,6 +313,9 @@ MenuItem* AppMenuModel::makeViewMenu()
         makeMenuItem(DOCK_RESTORE_DEFAULT_LAYOUT_COMMAND),
     };
 
+    if (globalConfiguration()->devModeEnabled()) {
+        viewItems.insert(viewItems.indexOf(mixer) + 1, makeMenuItem(TOGGLE_AUTOMATION_COMMAND));
+    }
     return makeMenu(TranslatableString("appshell/menu/view", "&View"), viewItems, "menu-view");
 }
 
@@ -424,7 +426,7 @@ MenuItem* AppMenuModel::makeExtensionsMenu()
     return makeMenu(TranslatableString("appshell/menu/plugins", "E&xtensions"), makeExtensionsSubitems(), "menu-extensions");
 }
 
-MenuItem* AppMenuModel::makeHelpMenu(bool addDiagnosticsSubMenu)
+MenuItem* AppMenuModel::makeHelpMenu(bool includeSupportLogAction)
 {
     MenuItemList helpItems;
 
@@ -437,8 +439,8 @@ MenuItem* AppMenuModel::makeHelpMenu(bool addDiagnosticsSubMenu)
     helpItems << makeMenuItem(APP_ASK_HELP_COMMAND);
     helpItems << makeSeparator();
 
-    if (addDiagnosticsSubMenu) {
-        helpItems << makeDiagnosticsMenu();
+    if (includeSupportLogAction) {
+        helpItems << makeMenuItem(DIAGNOSTICS_SAVE_FILES_COMMAND);
         helpItems << makeSeparator();
     }
 
@@ -459,6 +461,10 @@ MenuItem* AppMenuModel::makeHelpMenu(bool addDiagnosticsSubMenu)
 
     return makeMenu(TranslatableString("appshell/menu/help", "&Help"), {
         makeMenuItem(APP_ABOUT_REPRISE_COMMAND),
+#ifdef Q_OS_WIN
+        makeMenuItem(APP_REPRISE_STORE_COMMAND),
+#endif
+        makeMenuItem(APP_RESTORE_REPRISE_IDENTITY_COMMAND),
         makeMenu(TranslatableString("appshell/menu/help", "MuseScore"), helpItems, "menu-help-musescore"),
     }, "menu-help");
 }

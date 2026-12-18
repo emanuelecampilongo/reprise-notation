@@ -593,14 +593,7 @@ bool UserPaletteController::applyPaletteElement(const QModelIndex& index, Qt::Ke
         return false;
     }
 
-    const bool applied = notation->interaction()->applyPaletteElement(cell->element.get(), modifiers);
-    if (applied) {
-        const auto filter = muse::modularity::ioc(iocContext())->resolve<IPaletteVisibilityFilter>("palette");
-        if (filter) {
-            filter->nativeElementApplied();
-        }
-    }
-    return applied;
+    return notation->interaction()->applyPaletteElement(cell->element.get(), modifiers);
 }
 
 // ========================================================
@@ -608,46 +601,39 @@ bool UserPaletteController::applyPaletteElement(const QModelIndex& index, Qt::Ke
 // ========================================================
 
 namespace {
-template<typename Proxy>
-class PaletteVisibilityProxy final : public Proxy
+template<typename Base>
+class NativePaletteVisibilityProxy final : public Base
 {
 public:
-    PaletteVisibilityProxy(std::shared_ptr<IPaletteVisibilityFilter> filter, QObject* parent)
-        : Proxy(parent), m_filter(std::move(filter)) {}
+    NativePaletteVisibilityProxy(const std::shared_ptr<IPaletteViewFilter>& filter, QObject* parent)
+        : Base(parent), m_filter(filter) {}
 
-protected:
     bool filterAcceptsRow(int row, const QModelIndex& parent) const override
     {
-        if (m_filter) {
-            const auto idx = this->sourceModel()->index(row, 0, parent);
-            const auto* cell = idx.data(PaletteTreeModel::PaletteCellRole).template value<const PaletteCell*>();
-            if (parent.isValid() ? (cell && cell->element && m_filter->hides(*cell->element))
-                : m_filter->hides(idx.data(PaletteTreeModel::PaletteTypeRole).template value<Palette::Type>())) {
-                return false;
+        if (m_filter && this->sourceModel()) {
+            const QModelIndex idx = this->sourceModel()->index(row, 0, parent);
+            if (!idx.data(PaletteTreeModel::CustomRole).toBool()
+                && (!parent.isValid() || !parent.data(PaletteTreeModel::CustomRole).toBool())) {
+                if (parent.isValid()) {
+                    const auto* cell = idx.data(PaletteTreeModel::PaletteCellRole).value<const PaletteCell*>();
+                    if (m_filter->hides(parent.data(PaletteTreeModel::PaletteTypeRole).value<Palette::Type>())
+                        || (cell && cell->element && m_filter->hides(*cell->element))) return false;
+                } else if (m_filter->hides(idx.data(PaletteTreeModel::PaletteTypeRole).value<Palette::Type>())) {
+                    // A built-in palette containing the user's added cells must
+                    // remain reachable; filter its regular cells individually.
+                    for (int child = 0; child < this->sourceModel()->rowCount(idx); ++child) {
+                        if (this->sourceModel()->index(child, 0, idx).data(PaletteTreeModel::CustomRole).toBool())
+                            return Base::filterAcceptsRow(row, parent);
+                    }
+                    return false;
+                }
             }
         }
-        return Proxy::filterAcceptsRow(row, parent);
+        return Base::filterAcceptsRow(row, parent);
     }
 
 private:
-    std::shared_ptr<IPaletteVisibilityFilter> m_filter;
-};
-
-class ElementVisibilityFilter final : public PaletteCellFilter, public muse::async::Asyncable
-{
-public:
-    explicit ElementVisibilityFilter(std::shared_ptr<IPaletteVisibilityFilter> filter) : m_filter(std::move(filter))
-    {
-        m_filter->changed().onNotify(this, [this]() { emit filterChanged(); });
-    }
-
-    bool acceptCell(const PaletteCell& cell) const override
-    {
-        return !cell.element || !m_filter->hides(*cell.element);
-    }
-
-private:
-    std::shared_ptr<IPaletteVisibilityFilter> m_filter;
+    std::shared_ptr<IPaletteViewFilter> m_filter;
 };
 }
 
@@ -658,15 +644,15 @@ void PaletteProvider::init()
 
     m_masterPaletteModel = new PaletteTreeModel(PaletteCreator(iocContext()).newMasterPaletteTree(), iocContext(), this);
 
-    m_searchFilterModel = new PaletteVisibilityProxy<PaletteCellFilterProxyModel>(visibilityFilter(), this);
+    m_searchFilterModel = new NativePaletteVisibilityProxy<PaletteCellFilterProxyModel>(paletteViewFilter(), this);
     m_searchFilterModel->setFilterCaseSensitivity(Qt::CaseInsensitive);
 
-    m_visibilityFilterModel = new PaletteVisibilityProxy<QSortFilterProxyModel>(visibilityFilter(), this);
+    m_visibilityFilterModel = new NativePaletteVisibilityProxy<QSortFilterProxyModel>(paletteViewFilter(), this);
     m_visibilityFilterModel->setFilterRole(PaletteTreeModel::VisibleRole);
     m_visibilityFilterModel->setFilterFixedString("true");
     m_visibilityFilterModel->setSourceModel(m_userPaletteModel);
-    if (visibilityFilter()) {
-        visibilityFilter()->changed().onNotify(this, [this]() {
+    if (const auto filter = paletteViewFilter()) {
+        filter->changed().onNotify(this, [this]() {
             m_visibilityFilterModel->invalidate();
             m_searchFilterModel->invalidate();
         });
@@ -762,9 +748,6 @@ FilterPaletteTreeModel* PaletteProvider::customElementsPaletteModel()
     if (!m_customPoolPalette) {
         PaletteCellFilter* filter = new VisibilityCellFilter(/* acceptedValue */ false);
         filter->addChainedFilter(new CustomizedCellFilter(/* acceptedValue */ true));
-        if (visibilityFilter()) {
-            filter->addChainedFilter(new ElementVisibilityFilter(visibilityFilter()));
-        }
         m_customPoolPalette = new FilterPaletteTreeModel(filter, m_userPaletteModel, this);
     }
     return m_customPoolPalette;
@@ -796,9 +779,6 @@ FilterPaletteTreeModel* PaletteProvider::poolPaletteModel(const QModelIndex& ind
     PaletteCellFilter* filter = m_userPaletteModel->getFilter(filterIndex);
     if (!filter) {
         return nullptr;
-    }
-    if (visibilityFilter()) {
-        filter->addChainedFilter(new ElementVisibilityFilter(visibilityFilter()));
     }
 
     FilterPaletteTreeModel* m = new FilterPaletteTreeModel(filter, m_masterPaletteModel);
@@ -835,9 +815,6 @@ QAbstractItemModel* PaletteProvider::availableExtraPalettesModel() const
     const int masterRows = m_masterPaletteModel->rowCount();
     for (int row = 0; row < masterRows; ++row) {
         const QModelIndex idx = m_masterPaletteModel->index(row, 0);
-        if (visibilityFilter() && visibilityFilter()->hides(idx.data(PaletteTreeModel::PaletteTypeRole).value<Palette::Type>())) {
-            continue;
-        }
         // add everything that cannot be found in user palette
         if (!convertIndex(idx, m_userPaletteModel).isValid()) {
             const QString name = m_masterPaletteModel->data(idx, Qt::DisplayRole).toString();
@@ -851,9 +828,6 @@ QAbstractItemModel* PaletteProvider::availableExtraPalettesModel() const
     const int userRows = m_userPaletteModel->rowCount();
     for (int row = 0; row < userRows; ++row) {
         const QModelIndex idx = m_userPaletteModel->index(row, 0);
-        if (visibilityFilter() && visibilityFilter()->hides(idx.data(PaletteTreeModel::PaletteTypeRole).value<Palette::Type>())) {
-            continue;
-        }
         // add invisible custom palettes
         const bool visible = m_userPaletteModel->data(idx, PaletteTreeModel::VisibleRole).toBool();
         const bool custom = m_userPaletteModel->data(idx, PaletteTreeModel::CustomRole).toBool();

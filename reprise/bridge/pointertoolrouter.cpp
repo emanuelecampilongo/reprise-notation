@@ -8,6 +8,9 @@ namespace reprise {
 void PointerToolRouter::setTool(std::shared_ptr<PointerTool> tool)
 {
     if (m_tool != tool) {
+        if (m_tool) {
+            m_tool->resetInputState();
+        }
         m_tool = std::move(tool);
         cancelGesture();
     }
@@ -28,7 +31,8 @@ bool PointerToolRouter::handleEvent(QEvent& event, bool canStartGesture)
             m_ownsPointerSequence = true;
             return true;
         }
-        return m_ownsPointerSequence;
+        // A tool may opt into the second press while leaving the first click native.
+        return press(static_cast<const QMouseEvent&>(event), canStartGesture);
     case QEvent::MouseMove:
         if (!m_ownsPointerSequence) {
             return false;
@@ -51,7 +55,9 @@ bool PointerToolRouter::handleEvent(QEvent& event, bool canStartGesture)
             }
             return true;
         }
-        return false;
+        return canStartGesture && m_tool && m_tool->key(static_cast<const QKeyEvent&>(event));
+    case QEvent::KeyRelease:
+        return canStartGesture && m_tool && m_tool->key(static_cast<const QKeyEvent&>(event));
     case QEvent::FocusOut:
     case QEvent::WindowDeactivate:
         cancelGesture();
@@ -111,13 +117,30 @@ bool PointerToolRouter::release(const QMouseEvent& event)
 
 void PointerToolRouter::cancelGesture()
 {
+    if (m_tool) {
+        m_tool->resetInputState();
+    }
     if (auto tool = std::move(m_activeTool)) {
         tool->cancel();
     }
 }
 
+void PointerToolRouter::suspend()
+{
+    m_ownsPointerSequence = false;
+    m_previousLeftPressConsumed = false;
+    m_suppressMouseContextMenu = false;
+    cancelGesture();
+}
+
 void PointerToolRouter::mouseUngrabbed()
 {
+    // Qt Quick can end the grab after delivering a complete release.
+    // Do not revoke a deferred action from an already completed sequence.
+    // Loss of a still-owned grab, focus loss and tool changes cancel as before.
+    if (!m_ownsPointerSequence) {
+        return;
+    }
     m_ownsPointerSequence = false;
     cancelGesture();
 }

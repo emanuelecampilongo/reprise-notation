@@ -29,6 +29,9 @@
 #include "../dom/note.h"
 #include "../dom/partialtie.h"
 #include "../dom/score.h"
+#include "../dom/segment.h"
+#include "../dom/staff.h"
+#include "../dom/stafftype.h"
 #include "../dom/select.h"
 #include "../dom/tie.h"
 #include "../dom/tiejumppointlist.h"
@@ -37,6 +40,7 @@
 #include "editchord.h"
 #include "noteinput.h"
 #include "transaction/transaction.h"
+#include "transaction/undostack.h"
 
 #include "log.h"
 
@@ -99,6 +103,54 @@ static Tie* createAndAddTie(Note* startNote, Note* endNote)
     }
 
     return tie;
+}
+
+bool EditTie::setExistingNoteTie(Note* start, Note* end, bool tied, bool dryRun)
+{
+    if (!start || !end || start == end || start->score() != end->score()) {
+        return false;
+    }
+
+    Score* score = start->score();
+    const Chord* a = start->chord();
+    const Chord* b = end->chord();
+    const Staff* staff = start->staff();
+    if (!score || score->readOnly() || (!dryRun && !score->undoStack()->hasActiveTransaction())
+        || !score->isMaster() || !a || !b || !staff || a == b || a->isGrace() || b->isGrace()
+        || start->links() || end->links() || staff->staffList().size() != 1
+        || start->track() != end->track() || a->vStaffIdx() != b->vStaffIdx()
+        || start->pitch() != end->pitch() || start->tpc1() != end->tpc1() || start->tpc2() != end->tpc2()
+        || staff->staffType(start->tick())->group() != StaffGroup::STANDARD
+        || staff->staffType(end->tick())->group() != StaffGroup::STANDARD
+        || !a->segment() || !b->segment() || a->tick() >= b->tick() || a->endTick() != b->tick()
+        || a->segment()->element(start->track()) != a || b->segment()->element(end->track()) != b) {
+        return false;
+    }
+
+    // Only the next chord/rest in this voice is allowed. Other voices may have
+    // extra onsets between the endpoints; a rest in this voice never qualifies.
+    const Segment* next = a->segment()->next1(SegmentType::ChordRest);
+    while (next && next->tick() <= b->tick() && !next->element(start->track())) {
+        next = next->next1(SegmentType::ChordRest);
+    }
+    if (next != b->segment() || a->hasFollowingJumpItem()
+        || !segmentsAreAdjacent(a->segment(), b->segment())
+        || (a->measure() != b->measure() && segmentsAreInDifferentRepeatSegments(a->segment(), b->segment()))) {
+        return false;
+    }
+
+    Tie* existing = start->tieFor();
+    if (existing || end->tieBack()) {
+        if (tied || !existing || existing != end->tieBack() || existing->isPartialTie()
+            || existing->startNote() != start || existing->endNote() != end
+            || (existing->tieJumpPoints() && !existing->tieJumpPoints()->empty())) {
+            return false;
+        }
+        if (!dryRun) score->undoRemoveElement(existing);
+        return true;
+    }
+
+    return tied && (dryRun || createAndAddTie(start, end) != nullptr);
 }
 
 void EditTie::cmdAddTie(Score* score, bool addToChord)

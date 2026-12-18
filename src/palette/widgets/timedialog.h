@@ -25,6 +25,8 @@
 #include "ui/view/widgetdialog.h"
 
 #include "ui_timedialog.h"
+#include <functional>
+#include "scopedtimeeditor.h"
 
 #include "modularity/ioc.h"
 #include "ipaletteconfiguration.h"
@@ -68,6 +70,8 @@ private slots:
     void setDirty();
 
 private:
+    friend QVariantMap requestTimeSignature(const muse::modularity::ContextPtr& context);
+    std::function<void(const engraving::ElementPtr&)> m_capture;
     int denominator() const;
     int denominator2Idx(int) const;
 

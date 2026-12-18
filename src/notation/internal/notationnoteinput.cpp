@@ -26,6 +26,8 @@
 #include "engraving/dom/drumset.h"
 #include "engraving/dom/input.h"
 #include "engraving/dom/masterscore.h"
+#include "engraving/dom/measure.h"
+#include "engraving/dom/rest.h"
 #include "engraving/dom/mscore.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/part.h"
@@ -127,6 +129,11 @@ void NotationNoteInput::startNoteInput(NoteInputMethod method, bool focusNotatio
 
     InputState& is = score()->inputState();
 
+    if (m_preparedDuration && method == NoteInputMethod::BY_NOTE_NAME) {
+        is.setDuration(*m_preparedDuration);
+        is.setDots(0);
+    }
+    m_preparedDuration.reset();
     Duration d(is.duration());
     if (!d.isValid() || d.isZero() || d.type() == DurationType::V_MEASURE) {
         is.setDuration(Duration(DurationType::V_QUARTER));
@@ -398,6 +405,8 @@ void NotationNoteInput::endNoteInput(bool resetState)
 
     InputState& is = score()->inputState();
     is.setNoteEntryMode(false);
+    m_pointerTupletOptions.reset();
+    m_pendingGrace.reset();
 
     if (is.slur()) {
         const std::vector<SpannerSegment*>& el = is.slur()->spannerSegments();
@@ -447,6 +456,8 @@ void NotationNoteInput::setNoteInputMethod(NoteInputMethod method)
         return;
     }
 
+    m_pointerTupletOptions.reset();
+    m_pendingGrace.reset();
     is.setNoteEntryMethod(method);
     if (shouldSetupInputNote()) {
         setupInputNote();
@@ -463,6 +474,23 @@ void NotationNoteInput::addNote(const NoteInputParams& params, NoteAddingMode ad
 
     bool addToUpOnCurrentChord = addingMode == NoteAddingMode::CurrentChord;
     bool insertNewChord = addingMode == NoteAddingMode::InsertChord;
+    const auto position = m_pendingGrace.engaged() && !addToUpOnCurrentChord && !insertNewChord
+        ? PendingGraceEntry::keyboardPosition(*score(), params) : std::nullopt;
+    if (m_pendingGrace.enabled()) {
+        const auto candidate = position ? m_pendingGrace.prepare(*score(), *position) : std::nullopt;
+        if (!candidate) return;
+        const auto stage = m_pendingGrace.stage(*score(), *candidate);
+        if (stage == PendingGraceEntry::Stage::Rejected) return;
+        if (stage == PendingGraceEntry::Stage::Attach) {
+            startEdit(TranslatableString("undoableAction", "Enter grace note"));
+            m_pendingGrace.attachSingle(*score(), *candidate);
+            apply();
+        }
+        score()->inputState().setAccidentalType(AccidentalType::NONE);
+        notifyAboutStateChanged();
+        return;
+    }
+    const auto graceRun = m_pendingGrace.pendingFor(*score(), position);
 
     if (addToUpOnCurrentChord) {
         startEdit(TranslatableString("undoableAction", "Add note to chord"));
@@ -473,6 +501,7 @@ void NotationNoteInput::addNote(const NoteInputParams& params, NoteAddingMode ad
     }
     NoteInput::addPitch(score()->transactionManager()->currentOrDummyTransaction(), score(), params, addToUpOnCurrentChord,
                         insertNewChord);
+    if (graceRun) m_pendingGrace.attachQueued(*score(), *graceRun);
 
     apply();
 
@@ -503,8 +532,49 @@ void NotationNoteInput::applyNoteValueChange(const muse::TranslatableString& act
     m_interaction->checkAndShowError();
 }
 
+bool NotationNoteInput::prepareDuration(DurationType duration)
+{
+    const Duration pending(duration);
+    if (!pending.isValid() || pending.isZero() || pending.isMeasure()) return false;
+    if (isNoteInputMode() && !usingNoteInputMethod(NoteInputMethod::BY_NOTE_NAME)) return false;
+    if (!isNoteInputMode()) m_preparedDuration = duration;
+    auto& input = score()->inputState();
+    input.setDuration(pending);
+    input.setDots(0);
+    if (isNoteInputMode()) input.setRest(false);
+    notifyAboutStateChanged();
+    return true;
+}
+
+bool NotationNoteInput::setTabInputString(int visualLine)
+{
+    auto& input = score()->inputState();
+    if (!input.noteEntryMode() || !input.isValid() || input.beyondScore() || input.staffGroup() != StaffGroup::TAB) {
+        return false;
+    }
+    const auto* staff = input.staff();
+    if (!staff || !staff->part()) {
+        return false;
+    }
+    const auto* type = staff->staffType(input.tick());
+    const auto* strings = staff->part()->stringData(input.tick(), staff->idx());
+    if (!type || !strings || visualLine < 0 || visualLine >= type->lines()) {
+        return false;
+    }
+    const int physicalString = type->visualStringToPhys(visualLine);
+    if (physicalString < 0 || size_t(physicalString) >= strings->strings()) {
+        return false;
+    }
+    if (input.string() != physicalString) {
+        input.setString(physicalString);
+        notifyAboutStateChanged();
+    }
+    return true;
+}
+
 void NotationNoteInput::setDuration(DurationType duration)
 {
+    m_preparedDuration.reset();
     applyNoteValueChange(muse::TranslatableString("undoableAction", "Set duration"), [this, duration](mu::engraving::Transaction& tx) {
         NoteInput::setDuration(tx, score(), duration);
     });
@@ -524,12 +594,116 @@ void NotationNoteInput::toggleDots(int dots)
     });
 }
 
+bool NotationNoteInput::setPointerTupletOptions(const std::shared_ptr<const TupletOptions>& options)
+{
+    if (!options || !isNoteInputMode() || !usingNoteInputMethod(NoteInputMethod::BY_NOTE_NAME)
+        || options->selectedDurationAs != TupletSelectedDuration::SUBDIVISION
+        || options->ratio.numerator() < 2 || options->ratio.numerator() > 99
+        || options->ratio.denominator() < 1 || options->ratio.denominator() > 64
+        || m_pointerTupletOptions.lock()) {
+        return false;
+    }
+    m_pointerTupletOptions = options;
+    return true;
+}
+
+bool NotationNoteInput::hasPointerTupletOptions(const std::shared_ptr<const TupletOptions>& options) const
+{
+    return options && m_pointerTupletOptions.lock() == options;
+}
+
+bool NotationNoteInput::setGraceEntryOptions(const std::shared_ptr<const GraceEntryOptions>& options)
+{
+    return isNoteInputMode() && usingNoteInputMethod(NoteInputMethod::BY_NOTE_NAME) && m_pendingGrace.setOptions(options);
+}
+
+bool NotationNoteInput::hasGraceEntryOptions(const std::shared_ptr<const GraceEntryOptions>& options) const
+{
+    return m_pendingGrace.owns(options);
+}
+
+// Only claim a space occupied by ordinary rests. If we cannot safely fit a
+// new tuplet, the already-available native note entry retains its behavior.
+static bool canStartPointerTuplet(Score* score, const Position& position, const TupletOptions& options,
+                                 track_idx_t track, const TDuration& duration)
+{
+    if (!position.segment || position.beyondScore || !duration.isValid() || duration.isZero()
+        || duration.isMeasure() || !score->canAddTuplet(position.segment, track, options.ratio, duration)) {
+        return false;
+    }
+    const auto* staff = score->staff(position.staffIdx);
+    if (!staff || !staff->isPitchedStaff(position.segment->tick()) || staff->links() || staff->timeStretch(position.segment->tick()) != Fraction(1, 1)) {
+        return false;
+    }
+    const auto* measure = position.segment->measure();
+    if (!measure || measure->isMeasureRepeatGroup(position.staffIdx)) {
+        return false;
+    }
+    const auto start = position.segment->tick();
+    const auto end = start + duration.fraction() * options.ratio.denominator();
+    if (!score->spannerMap().findOverlapping(start.ticks(), end.ticks()).empty()) return false;
+    auto covered = start;
+    for (auto* segment = measure->first(SegmentType::ChordRest); segment && segment->measure() == measure && segment->tick() < end;
+         segment = segment->next(SegmentType::ChordRest)) {
+        if (segment->tick() >= start && !segment->annotations().empty()) return false;
+        const auto* entry = segment->cr(track);
+        if (!entry || entry->tick() + entry->actualTicks() <= start) continue;
+        if (entry->tick() > covered || !entry->isRest() || entry->tuplet() || entry->links()
+            || !toRest(entry)->el().empty() || !entry->lyrics().empty()
+            || !entry->visible() || toRest(entry)->isGap() || toRest(entry)->isSmall() || entry->beam()) return false;
+        covered = entry->tick() + entry->actualTicks();
+    }
+    return covered >= end;
+}
+
 Ret NotationNoteInput::putNote(const PointF& pos, bool replace, bool insert)
 {
     TRACEFUNC;
 
+    auto* activeScore = score();
+    const auto graceTarget = m_pendingGrace.engaged() && !insert
+        ? PendingGraceEntry::pointerPosition(*activeScore, pos) : std::nullopt;
+    if (m_pendingGrace.enabled()) {
+        const auto candidate = graceTarget ? m_pendingGrace.prepare(*activeScore, *graceTarget) : std::nullopt;
+        if (!candidate) return make_ret(Ret::Code::NotSupported);
+        const auto stage = m_pendingGrace.stage(*activeScore, *candidate);
+        if (stage == PendingGraceEntry::Stage::Rejected) return make_ret(Ret::Code::NotSupported);
+        if (stage == PendingGraceEntry::Stage::Attach) {
+            startEdit(TranslatableString("undoableAction", "Enter grace note"));
+            m_pendingGrace.attachSingle(*activeScore, *candidate);
+            apply();
+        }
+        activeScore->inputState().setAccidentalType(AccidentalType::NONE);
+        notifyAboutStateChanged();
+        // A queued note does not change selection or trigger the principal's audition.
+        return stage == PendingGraceEntry::Stage::Queued ? make_ret(Ret::Code::Cancel) : make_ok();
+    }
+    const auto graceRun = m_pendingGrace.pendingFor(*activeScore, graceTarget);
+    const auto options = m_pointerTupletOptions.lock();
+    const auto& cursor = activeScore->inputState();
+    const auto duration = cursor.duration();
+    Position target;
+    const bool targetFound = options && !insert && !cursor.rest() && cursor.noteEntryMode()
+        && cursor.usingNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME)
+        && activeScore->getPosition(&target, pos, cursor.voice()) && target.staffIdx < activeScore->nstaves();
+    const auto track = targetFound ? target.staffIdx * VOICES + cursor.voice() : muse::nidx;
+    auto* measure = targetFound && canStartPointerTuplet(activeScore, target, *options, track, duration)
+        ? target.segment->measure() : nullptr;
+    const auto start = measure ? target.segment->tick() : Fraction(0, 1);
+
     startEdit(TranslatableString("undoableAction", "Enter note"));
-    Ret ret = NoteInput::putNote(score()->transactionManager()->currentOrDummyTransaction(), score(), pos, replace, insert);
+    Ret ret = NoteInput::putNote(activeScore->transactionManager()->currentOrDummyTransaction(), activeScore, pos, replace, insert);
+    if (ret && graceRun) m_pendingGrace.attachQueued(*activeScore, *graceRun);
+    if (ret && measure && hasPointerTupletOptions(options)) {
+        auto* segment = measure->tick2segment(start);
+        auto* entry = segment ? segment->cr(track) : nullptr;
+        if (entry && entry->isChord() && !entry->tuplet() && entry->durationType() == duration
+            && activeScore->canAddTuplet(entry, options->ratio, duration)) {
+            if (auto* tuplet = activeScore->addTuplet(entry, options->ratio, duration, options->numberType, options->bracketType)) {
+                activeScore->selectNewTuplet(tuplet);
+            }
+        }
+    }
     apply();
 
     if (ret) {

@@ -38,6 +38,7 @@
 #include "excerpt.h"
 
 Q_MOC_INCLUDE("engraving/api/v1/selection.h")
+Q_MOC_INCLUDE("engraving/api/v1/elements.h")
 
 namespace mu::engraving {
 class InstrumentTemplate;
@@ -50,12 +51,14 @@ class Segment;
 class Measure;
 class Page;
 class MeasureBase;
+class EngravingItem;
 class System;
 class Selection;
 class Score;
 class Staff;
 class Drumset;
 class Lyrics;
+class Note;
 class Spanner;
 
 extern Selection* selectionWrap(mu::engraving::Selection* select);
@@ -748,6 +751,16 @@ public:
     Q_INVOKABLE apiv1::Cursor* newCursor();
 
     /** APIDOC
+     * Returns the existing chord or rest at the active note-entry cursor,
+     * or null outside note entry or when that exact track has no entry.
+     * This does not move the cursor or change the selection.
+     * @method
+     * @returns {Engraving.EngravingItem|null}
+     */
+    Q_INVOKABLE apiv1::EngravingItem* inputEntry();
+
+
+    /** APIDOC
      * For MuseScore 4 and for "dock" type plugins: to be used before score
      * modifications to make them undoable, and to avoid corruptions or crashes.
      * Starts an undoable command. Must be accompanied by a corresponding `endCmd()` call.
@@ -764,6 +777,21 @@ public:
      * @param {Boolean} rollback If true, reverts all the changes made since the last `startCmd()` invocation.
     */
     Q_INVOKABLE void endCmd(bool rollback = false);
+
+    /** APIDOC
+     * Creates or removes the ordinary tie between two explicit existing notes.
+     * Requires an active edit command. The endpoints must be consecutive
+     * regular notes of the same pitch and spelling in one voice of an
+     * unlinked standard staff in the main score. Does not select, insert
+     * or replace notes, or alter unrelated ties. Repeat jumps are excluded.
+     * @method
+     * @param {Engraving.Note} start Earlier endpoint.
+     * @param {Engraving.Note} end Later endpoint.
+     * @param {Boolean} tied True to create, false to remove.
+     * @param {Boolean} dryRun Validate without an edit command and without changing the score.
+     * @returns {Boolean} True only if a tie was changed (or would change in a dry run).
+     */
+    Q_INVOKABLE bool setNoteTie(apiv1::Note* start, apiv1::Note* end, bool tied, bool dryRun = false);
 
     apiv1::Selection* selection() { return selectionWrap(&score()->selection()); }
 

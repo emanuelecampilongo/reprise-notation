@@ -116,19 +116,16 @@ Item {
             iconComponent: Item {
                 width: 24
                 height: width
-
                 Image {
-                    id: pageIcon
                     anchors.fill: parent
                     anchors.margins: 2
-                    source: pageButton.item ? pageButton.item.iconSource : ""
-                    visible: status === Image.Ready
+                    visible: source.toString().length > 0
+                    source: pageButton.item ? pageButton.item.iconAsset : ""
                     fillMode: Image.PreserveAspectFit
                 }
-
                 StyledIconLabel {
                     anchors.fill: parent
-                    visible: !pageIcon.visible
+                    visible: !pageButton.item || pageButton.item.iconAsset.toString().length === 0
                     iconCode: pageButton.item ? pageButton.item.icon : IconCode.NONE
                 }
             }

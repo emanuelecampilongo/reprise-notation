@@ -243,11 +243,6 @@ qt_add_executable(MuseScoreStudio
 ###########################################
 
 set_target_properties(MuseScoreStudio PROPERTIES OUTPUT_NAME ${EXECUTABLE_NAME})
-add_dependencies(MuseScoreStudio reprise_product_version)
-add_custom_command(TARGET MuseScoreStudio POST_BUILD
-    COMMAND ${CMAKE_COMMAND} "-DVERSION_HEADER=${REPRISE_VERSION_HEADER}" -DRECORD_BUILD=ON -P "${REPRISE_VERSION_SCRIPT}"
-    VERBATIM
-)
 
 if (MUSE_ENABLE_UNIT_TESTS_CODE_COVERAGE)
     set(COVERAGE_FLAGS -fprofile-arcs -ftest-coverage --coverage)
@@ -294,6 +289,8 @@ endif(CC_IS_MSVC)
 # Includes
 ###########################################
 
+target_link_libraries(MuseScoreStudio PRIVATE reprise_product_metadata)
+
 target_include_directories(MuseScoreStudio PRIVATE
     ${PROJECT_BINARY_DIR}
     ${CMAKE_CURRENT_BINARY_DIR}
@@ -317,26 +314,19 @@ target_include_directories(MuseScoreStudio PRIVATE
 
 target_link_libraries(MuseScoreStudio PRIVATE ${LINK_LIB} ${COVERAGE_LINK_FLAGS})
 
-add_subdirectory(${PROJECT_SOURCE_DIR}/reprise/product ${PROJECT_BINARY_DIR}/reprise/product)
-target_link_libraries(MuseScoreStudio PRIVATE reprise_product)
-
-install(FILES
-    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/manifest.json
-    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/About.qml
-    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/Preferences.qml
-    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/ToolPanel.qml
-    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/ClefPicker.qml
-    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/change_clef.svg
-    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/key_signature.svg
-    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/time_signature.svg
-    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/SmartShapePanel.qml
-    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/smart_shape.svg
-    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/ArticulationDialog.qml
-    ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product/articulation.svg
-    DESTINATION ${MUSE_APP_INSTALL_RESOURCES_LOCATION}/extensions/reprise-product
-)
-
 option(MUE_BUILD_REPRISE_BRIDGE "Build the experimental Reprise bridge" OFF)
+option(MUE_INSTALL_REPRISE_SMART_SLUR_PILOT "Install the trusted Smart Slur pilot bundle (disabled by default in Extensions)" OFF)
+option(MUE_INSTALL_REPRISE_METATOOLS_PILOT "Install the trusted Metatools pilot bundle (disabled by default in Extensions)" OFF)
+include("${PROJECT_SOURCE_DIR}/reprise/runtime/modules/product-info/Install.cmake")
+option(MUE_INSTALL_REPRISE_VOLTA_PILOT "Install the trusted repeat ending picker pilot (disabled by default)" OFF)
+option(MUE_INSTALL_REPRISE_KEY_PILOT "Install the trusted key signature picker pilot (disabled by default)" OFF)
+option(MUE_INSTALL_REPRISE_METER_PILOT "Install the trusted time signature picker pilot (disabled by default)" OFF)
+option(MUE_INSTALL_REPRISE_CLEF_PILOT "Install the trusted clef picker pilot bundle (disabled by default in Extensions)" OFF)
+option(MUE_INSTALL_REPRISE_SPEED_ENTRY_PILOT "Install the trusted keyboard entry pilot bundle (disabled by default in Extensions)" OFF)
+if ((MUE_INSTALL_REPRISE_SPEED_ENTRY_PILOT OR MUE_INSTALL_REPRISE_SMART_SLUR_PILOT OR MUE_INSTALL_REPRISE_METATOOLS_PILOT OR MUE_INSTALL_REPRISE_CLEF_PILOT OR MUE_INSTALL_REPRISE_METER_PILOT OR MUE_INSTALL_REPRISE_KEY_PILOT OR MUE_INSTALL_REPRISE_VOLTA_PILOT) AND (NOT MUE_BUILD_REPRISE_BRIDGE OR MUE_CONFIGURATION_IS_APPWEB
+                                              OR NOT MUE_BUILD_NOTATIONSCENE_QML OR NOT MUSE_MODULE_EXTENSIONS))
+    message(FATAL_ERROR "The installed notation plugin pilots require the desktop Reprise bridge and Extensions.")
+endif()
 if (MUE_BUILD_REPRISE_BRIDGE AND NOT MUE_CONFIGURATION_IS_APPWEB AND MUE_BUILD_NOTATIONSCENE_QML)
     add_subdirectory("${PROJECT_SOURCE_DIR}/reprise/bridge" "${PROJECT_BINARY_DIR}/reprise/bridge")
     target_link_libraries(MuseScoreStudio PRIVATE reprise_bridge)

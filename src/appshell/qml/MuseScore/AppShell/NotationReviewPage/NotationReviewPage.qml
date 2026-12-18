@@ -102,7 +102,8 @@ DockPage {
         DockToolBar {
             id: extDockToolBar
 
-            objectName: root.pageModel.extensionsToolBarName()
+            // Dock widgets on the Score and Review pages share one registry.
+            objectName: root.objectName + "_" + root.pageModel.extensionsToolBarName()
             title: qsTrc("appshell", "Extensions toolbar")
 
             floatable: false

@@ -21,6 +21,7 @@
  */
 
 #include "aboutmodel.h"
+#include "reprise_product_version.h"
 
 #include <QClipboard>
 #include <QGuiApplication>
@@ -36,6 +37,11 @@ static const QString GITHUB_REVISION_URL("https://github.com/musescore/MuseScore
 AboutModel::AboutModel(QObject* parent)
     : QObject(parent), muse::Contextable(muse::iocCtxForQmlObject(this))
 {
+}
+
+QString AboutModel::repriseProductVersion() const
+{
+    return QStringLiteral(REPRISE_PRODUCT_VERSION);
 }
 
 QString AboutModel::museScoreVersion() const

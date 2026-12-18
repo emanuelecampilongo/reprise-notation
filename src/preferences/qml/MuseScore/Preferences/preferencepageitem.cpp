@@ -45,11 +45,6 @@ int PreferencePageItem::icon() const
     return static_cast<int>(m_icon);
 }
 
-QString PreferencePageItem::iconSource() const
-{
-    return m_iconSource;
-}
-
 QString PreferencePageItem::path() const
 {
     return m_path;
@@ -83,16 +78,6 @@ void PreferencePageItem::setIcon(muse::ui::IconCode::Code icon)
 
     m_icon = icon;
     emit iconChanged(this->icon());
-}
-
-void PreferencePageItem::setIconSource(const QString& source)
-{
-    if (m_iconSource == source) {
-        return;
-    }
-
-    m_iconSource = source;
-    emit iconSourceChanged();
 }
 
 void PreferencePageItem::setPath(QString path)

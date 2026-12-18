@@ -23,6 +23,8 @@
 #define MU_NOTATION_NOTEINPUTCURSOR_H
 
 #include <QColor>
+#include <optional>
+#include "inotationviewinputhook.h"
 
 #include "modularity/ioc.h"
 #include "project/iprojectsession.h"
@@ -38,6 +40,8 @@ public:
     NoteInputCursor(const muse::modularity::ContextPtr& iocCtx, bool isThinLine = false);
 
     void paint(muse::draw::Painter* painter);
+    static std::optional<NoteInputOverlayGeometry> overlayGeometry(const INotationNoteInput& input);
+    bool paintOverlay(muse::draw::Painter* painter, const QColor& accent, INotationViewInputHook& hook);
 
 private:
     INotationNoteInputPtr currentNoteInput() const;

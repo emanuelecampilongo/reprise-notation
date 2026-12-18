@@ -1,0 +1,149 @@
+[
+  {
+    "scope": "NOTATION",
+    "shortcuts": [
+      {
+        "command": "command://notation/set-duration/longa",
+        "sequences": []
+      },
+      {
+        "command": "command://notation/toggle-tie",
+        "sequences": [
+          "Alt++",
+          "T",
+          "Num+/"
+        ]
+      },
+      {
+        "command": "command://notation/open-tuplet-configure-for-entry",
+        "sequences": [
+          "Alt+9",
+          "Alt+Num+9"
+        ]
+      },
+      {
+        "command": "command://notation/redo",
+        "sequences": [
+          "Ctrl+Y"
+        ]
+      },
+      {
+        "command": "command://notation/enharmonic-spell-current",
+        "sequences": [
+          "Ctrl+J",
+          "Alt+E"
+        ]
+      },
+      {
+        "command": "command://notation/toggle-mmrest",
+        "sequences": [
+          "Alt+Shift+M"
+        ]
+      },
+      {
+        "command": "command://notation/add-note/next-chord/b",
+        "sequences": [
+          "B"
+        ]
+      },
+      {
+        "command": "command://notation/toggle-visible",
+        "sequences": [
+          "V",
+          "H",
+          "O",
+          "Ctrl+H"
+        ]
+      },
+      {
+        "command": "command://notation/reset-shapes-and-positions",
+        "sequences": []
+      },
+      {
+        "command": "command://notation/toggle-note-input/repitch",
+        "sequences": [
+          "Ctrl+Shift+I",
+          "Ctrl+R"
+        ]
+      },
+      {
+        "command": "command://notation/apply-system-lock",
+        "sequences": [
+          "Alt+Return",
+          "Alt+Enter",
+          "Ctrl+L"
+        ]
+      },
+      {
+        "command": "command://notation/view/zoom-to-page-width",
+        "sequences": [
+          "Ctrl+]"
+        ]
+      },
+      {
+        "command": "command://notation/view/zoom-to-whole-page",
+        "sequences": [
+          "Ctrl+["
+        ]
+      }
+    ]
+  },
+  {
+    "scope": "NOTATION_SELECTION",
+    "shortcuts": [
+      {
+        "command": "command://notation/add-acciaccatura",
+        "sequences": []
+      },
+      {
+        "command": "command://notation/add-triplet-in-selected-duration",
+        "sequences": [
+          "Num+9"
+        ]
+      },
+      {
+        "command": "command://notation/add-interval-plus9",
+        "sequences": [
+          "Ctrl+Shift+9"
+        ]
+      },
+      {
+        "command": "command://notation/add-lyrics",
+        "sequences": []
+      }
+    ]
+  },
+  {
+    "scope": "NOTATION_PAGE",
+    "shortcuts": [
+      {
+        "command": "command://app/dock/toggle-undo-history",
+        "sequences": [
+          "Ctrl+Shift+Z"
+        ]
+      },
+      {
+        "command": "command://app/dock/toggle-mixer",
+        "sequences": [
+          "F10",
+          "Ctrl+Shift+M"
+        ]
+      },
+      {
+        "command": "command://app/dock/toggle-percussion",
+        "sequences": []
+      }
+    ]
+  },
+  {
+    "scope": "NOTATION_TAB",
+    "shortcuts": [
+      {
+        "command": "command://notation/enter-fret-7",
+        "sequences": [
+          "7"
+        ]
+      }
+    ]
+  }
+]

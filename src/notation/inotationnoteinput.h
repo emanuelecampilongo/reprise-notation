@@ -22,12 +22,16 @@
 
 #pragma once
 
+#include <memory>
+
 #include "async/notification.h"
 #include "types/ret.h"
 
 #include "types/noteinputtypes.h"
 
 namespace mu::notation {
+struct GraceEntryOptions;
+
 class INotationNoteInput
 {
 public:
@@ -48,12 +52,23 @@ public:
 
     virtual void addNote(const NoteInputParams& params, NoteAddingMode addingMode) = 0;
     virtual void setDuration(engraving::DurationType duration) = 0;
+    // Set the value for the next entry session without altering the score.
+    virtual bool prepareDuration(engraving::DurationType) { return false; }
+    // Move the active TAB caret to a zero-based visible line, without editing the score.
+    virtual bool setTabInputString(int) { return false; }
     virtual void toggleRest() = 0;
     virtual void toggleDots(int dots) = 0;
     virtual muse::Ret putNote(const muse::PointF& pos, bool replace, bool insert) = 0;
     virtual void removeNote(const muse::PointF& pos) = 0;
 
     virtual void addTuplet(const TupletOptions& options) = 0;
+
+    // Optional, view-owned options for inserting a new tuplet on a pointer entry.
+    // Releasing the owner must not change the score or the native shortcut profile.
+    virtual bool setPointerTupletOptions(const std::shared_ptr<const TupletOptions>&) { return false; }
+    virtual bool hasPointerTupletOptions(const std::shared_ptr<const TupletOptions>&) const { return false; }
+    virtual bool setGraceEntryOptions(const std::shared_ptr<const GraceEntryOptions>&) { return false; }
+    virtual bool hasGraceEntryOptions(const std::shared_ptr<const GraceEntryOptions>&) const { return false; }
 
     virtual void doubleNoteInputDuration() = 0;
     virtual void halveNoteInputDuration() = 0;

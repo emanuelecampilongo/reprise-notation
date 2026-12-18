@@ -30,6 +30,7 @@
 #include "notation/inotationinteraction.h"
 #include "notation/inotationautomation.h"
 #include "notation/inotationconfiguration.h"
+#include "notationscene/imeasurecontextmenucontributions.h"
 
 namespace mu::notation {
 class NotationContextMenuModel : public muse::uicomponents::AbstractMenuModel
@@ -39,6 +40,7 @@ class NotationContextMenuModel : public muse::uicomponents::AbstractMenuModel
 
     muse::ContextInject<project::IProjectSession> projectSession = { this };
     muse::GlobalInject<INotationConfiguration> notationConfiguration;
+    muse::ContextInject<IMeasureContextMenuContributions> measureContributions = { this };
 
 public:
     Q_INVOKABLE void loadItems(int elementType);

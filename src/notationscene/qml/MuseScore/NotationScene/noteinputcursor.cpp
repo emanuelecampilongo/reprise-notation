@@ -25,6 +25,9 @@
 #include "draw/painter.h"
 
 #include "engraving/dom/staff.h"
+#include "engraving/dom/measure.h"
+#include "engraving/dom/segment.h"
+#include "engraving/dom/utils.h"
 
 #include "notation/inotation.h"
 #include "notation/inotationinteraction.h" // IWYU pragma: keep
@@ -38,6 +41,40 @@ static void drawInputStringMarks(const StaffType& staffType, muse::draw::Painter
 NoteInputCursor::NoteInputCursor(const muse::modularity::ContextPtr& iocCtx, bool isThinLine)
     : muse::Contextable(iocCtx), m_isThinLine(isThinLine)
 {
+}
+
+std::optional<NoteInputOverlayGeometry> NoteInputCursor::overlayGeometry(const INotationNoteInput& input)
+{
+    const auto& state = input.state();
+    const auto* segment = state.segment();
+    const auto* staff = state.staff();
+    const auto* measure = segment ? segment->measure() : nullptr;
+    if (!input.isNoteInputMode() || !staff || !measure || state.staffGroup() != StaffGroup::STANDARD
+        || measure->width() <= 0) {
+        return {};
+    }
+    const auto cursor = input.cursorRect();
+    const auto* staffType = staff->staffType(state.tick());
+    const double spatium = staffType->spatium();
+    const double halfLine = staffType->lineDistance().val() * spatium * 0.5;
+    const double left = measure->canvasPos().x();
+    if (cursor.height() <= 0 || halfLine <= 0 || cursor.center().x() < left || cursor.center().x() > left + measure->width()) {
+        return {};
+    }
+    const double staffTop = cursor.top() + 0.75 * spatium; // Mirrors the native cursor skyline margin.
+    const int cLine = relStep(absStep(60), staff->clef(state.tick()));
+    return NoteInputOverlayGeometry{cursor, left, measure->width(), spatium, staffTop + cLine * halfLine, halfLine};
+}
+
+bool NoteInputCursor::paintOverlay(muse::draw::Painter* painter, const QColor& accent, INotationViewInputHook& hook)
+{
+    const auto input = currentNoteInput();
+    const auto geometry = input && accent.isValid() ? overlayGeometry(*input) : std::nullopt;
+    if (!geometry) return false;
+    const auto marks = hook.noteInputOverlay(*geometry);
+    const Color ink = Color::fromQColor(accent);
+    for (const auto& mark : marks) painter->fillRect(mark, ink);
+    return !marks.empty();
 }
 
 void NoteInputCursor::paint(muse::draw::Painter* painter)

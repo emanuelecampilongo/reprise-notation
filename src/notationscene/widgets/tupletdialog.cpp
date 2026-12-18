@@ -22,8 +22,18 @@
 
 #include "tupletdialog.h"
 
+#include <QPushButton>
+
 #include "notation/inotation.h"
 #include "notation/inotationstyle.h"
+#include "notation/inotationelements.h"
+#include "notation/inotationinteraction.h"
+#include "notation/inotationundostack.h"
+#include "engraving/dom/chordrest.h"
+#include "engraving/dom/measure.h"
+#include "engraving/dom/score.h"
+#include "engraving/dom/segment.h"
+#include "engraving/dom/staff.h"
 #include "notationcommands.h"
 
 #include "ui/view/widgetstatestore.h"
@@ -55,6 +65,26 @@ void TupletDialog::componentComplete()
     const TupletSelectedDuration selectedDurationAsPreference = configuration()->tupletCommandsSelectedDurationAs();
     subdivision->setChecked(selectedDurationAsPreference == TupletSelectedDuration::SUBDIVISION);
     tupletLength->setChecked(selectedDurationAsPreference == TupletSelectedDuration::TUPLET_LENGTH);
+
+    if (m_fitSelectedEntry) {
+        // This mode edits an explicit selected entry, not the live input caret.
+        if (const auto* entry = singleSelectedEntry()) {
+            m_targetNotation = notation();
+            m_targetId = entry->eid();
+            // Newly entered notes and rests may not have an ID until they are saved.
+            if (!m_targetId.isValid()) {
+                m_targetId = entry->assignNewEID();
+            }
+            m_targetTick = entry->tick();
+            m_targetLength = entry->ticks();
+            m_targetTrack = entry->track();
+        }
+        subdivision->setEnabled(false);
+        tupletLength->setChecked(true);
+        connect(actualNotes, &QSpinBox::valueChanged, this, &TupletDialog::updateEntryEligibility);
+        connect(normalNotes, &QSpinBox::valueChanged, this, &TupletDialog::updateEntryEligibility);
+        updateEntryEligibility();
+    }
 
     numberGroupBox->setAccessibleName(formatGroupBox->title() + " " + numberGroupBox->title());
     bracketGroupBox->setAccessibleName(formatGroupBox->title() + " " + bracketGroupBox->title());
@@ -140,6 +170,82 @@ INotationPtr TupletDialog::notation() const
     return projectSession()->currentNotation();
 }
 
+ChordRest* TupletDialog::singleSelectedEntry() const
+{
+    const auto current = notation();
+    auto* score = current ? current->elements()->msScore() : nullptr;
+    if (!score || score->readOnly() || score->selection().isRange() || score->selection().isLocked()) {
+        return nullptr;
+    }
+    const auto entries = score->getSelectedChordRests();
+    if (entries.size() != 1) {
+        return nullptr;
+    }
+    auto* entry = *entries.begin();
+    const auto* staff = entry->staff();
+    const auto* measure = entry->measure();
+    if (!(entry->isChord() || entry->isRest()) || entry->isGrace() || entry->isFullMeasureRest()
+        || entry->tuplet() || entry->links() || entry->staffMove() || !staff || staff->staffList().size() != 1
+        || (staff->staffType(entry->tick())->group() != StaffGroup::STANDARD
+            && staff->staffType(entry->tick())->group() != StaffGroup::TAB)
+        || staff->timeStretch(entry->tick()) != Fraction(1, 1)
+        || !measure || measure->isMMRest() || measure->isMeasureRepeatGroup(staff->idx())
+        || !entry->segment() || entry->segment()->cr(entry->track()) != entry) {
+        return nullptr;
+    }
+    return entry;
+}
+
+bool TupletDialog::entryStillFits() const
+{
+    const auto current = notation();
+    const auto captured = m_targetNotation.lock();
+    if (!current || captured != current || !m_targetId.isValid()) {
+        return false;
+    }
+    const auto* entry = singleSelectedEntry();
+    if (!entry || !current->undoStack() || current->undoStack()->isLocked()
+        || entry->durationType() < TDuration(DurationType::V_512TH)
+        || entry->eid() != m_targetId || entry->tick() != m_targetTick
+        || entry->ticks() != m_targetLength || entry->track() != m_targetTrack) {
+        return false;
+    }
+    const Fraction ratio(actualNotes->value(), normalNotes->value());
+    if (ratio.numerator() < 2 || ratio.denominator() < 1) {
+        return false;
+    }
+    const auto base = entry->ticks() * Fraction(1, ratio.denominator());
+    return TDuration::isValid(base) && entry->score()->canAddTuplet(entry, ratio, TDuration(base));
+}
+
+void TupletDialog::updateEntryEligibility()
+{
+    const bool fits = entryStillFits();
+    buttonBox->button(QDialogButtonBox::Ok)->setEnabled(fits);
+    useSelectedDurationAsLabel->setText(fits
+        ? tr("Use selected duration as:")
+        : (m_targetId.isValid() ? tr("This ratio must fit the selected entry.") : tr("Select one timed note or rest first.")));
+}
+
+bool TupletDialog::applyToCapturedEntry()
+{
+    if (!entryStillFits()) {
+        updateEntryEligibility();
+        return false;
+    }
+    const auto interaction = notation()->interaction();
+    if (!interaction) {
+        return false;
+    }
+    TupletOptions options;
+    options.ratio = Fraction(actualNotes->value(), normalNotes->value());
+    options.numberType = numberType();
+    options.bracketType = bracketType();
+    options.selectedDurationAs = TupletSelectedDuration::TUPLET_LENGTH;
+    interaction->addTupletToSelectedChordRests(options);
+    return true;
+}
+
 void TupletDialog::apply()
 {
     rcommand::Params params = {
@@ -157,9 +263,17 @@ void TupletDialog::bboxClicked(QAbstractButton* button)
     QDialogButtonBox::ButtonRole br = buttonBox->buttonRole(button);
     switch (br) {
     case QDialogButtonBox::ApplyRole:
-        apply();
+        if (!m_fitSelectedEntry) {
+            apply();
+        }
         break;
     case QDialogButtonBox::AcceptRole:
+        if (m_fitSelectedEntry) {
+            if (applyToCapturedEntry()) {
+                done(1);
+            }
+            break;
+        }
         apply();
         done(1);
         break;

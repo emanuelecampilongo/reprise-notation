@@ -40,18 +40,11 @@ StyledGridView {
     property var paletteRootIndex
     property PaletteController paletteController
     property var selectionModel: null
-    property var activeCell: null
-    property var mapDragData: null
-
-    function dragData(data) {
-        return mapDragData ? mapDragData(data) : data;
-    }
 
     property int ncells: paletteCellDelegateModel.count
     property bool empty: !ncells
 
     property bool externalDropBlocked: false
-    property bool allowCellRemoval: true
 
     property bool enableAnimations: true
 
@@ -321,15 +314,11 @@ StyledGridView {
     }
 
     function removeCell(row) {
-        if (allowCellRemoval) {
-            return paletteController.remove(model.modelIndex(row));
-        }
+        return paletteController.remove(model.modelIndex(row));
     }
 
     function removeSelectedCells() {
-        if (allowCellRemoval) {
-            PaletteUtils.removeSelectedItems(paletteController, selectionModel, paletteRootIndex);
-        }
+        PaletteUtils.removeSelectedItems(paletteController, selectionModel, paletteRootIndex);
     }
 
     function focusFirstItem() {
@@ -431,15 +420,10 @@ StyledGridView {
             property var modelIndex: null
             property bool canEdit: true
 
-            items: {
-                const menu = [];
-                if (paletteView.allowCellRemoval) {
-                    menu.push({ id: "delete", title: qsTrc("palette", "Delete"), icon: IconCode.DELETE_TANK,
-                                enabled: contextMenuLoader.canEdit });
-                }
-                menu.push({ id: "properties", title: qsTrc("palette", "Properties…"), enabled: contextMenuLoader.canEdit });
-                return menu;
-            }
+            items: [
+                { id: "delete", title: qsTrc("palette", "Delete"), icon: IconCode.DELETE_TANK, enabled: contextMenuLoader.canEdit },
+                { id: "properties", title: qsTrc("palette", "Properties…"), enabled: contextMenuLoader.canEdit }
+            ]
 
             onHandleMenuItem: function(itemId) {
                 switch(itemId) {
@@ -479,8 +463,7 @@ StyledGridView {
             property bool internalDrag: false
             property bool dragCopy: false
 
-            isSelected: paletteView.activeCell === modelIndex
-                        || ((paletteView.selectionModel && paletteView.selectionModel.hasSelection) ? paletteView.isSelected(modelIndex) : false)
+            isSelected: (paletteView.selectionModel && paletteView.selectionModel.hasSelection) ? paletteView.isSelected(modelIndex) : false // hasSelection is to trigger property bindings if selection changes, see https://doc.qt.io/qt-5/qml-qtqml-models-itemselectionmodel.html#hasSelection-prop
 
             width: paletteView.cellWidth
             height: paletteView.cellHeight
@@ -522,7 +505,7 @@ StyledGridView {
             property bool dragActive: mouseArea.drag.active
             onDragActiveChanged: {
                 if (!ui.isSystemDragSupported) {
-                    draggedIcon.Drag.mimeData = paletteView.dragData(model.mimeData)
+                    draggedIcon.Drag.mimeData = model.mimeData
                     draggedIcon.Drag.active = dragActive
                 } else {
                     Qt.callLater(paletteCell.updateDragActive)
@@ -556,8 +539,8 @@ StyledGridView {
             }
 
             Drag.dragType: ui.isSystemDragSupported ? Drag.Automatic : Drag.Internal
-            Drag.supportedActions: paletteView.mapDragData ? Qt.MoveAction : Qt.CopyAction | (model.editable ? Qt.MoveAction : 0)
-            Drag.mimeData: Drag.active ? paletteView.dragData(model.mimeData) : {}
+            Drag.supportedActions: Qt.CopyAction | (model.editable ? Qt.MoveAction : 0)
+            Drag.mimeData: Drag.active ? model.mimeData : {}
             CppDrag.active: Drag.active
             CppDrag.mimeData: Drag.mimeData
 

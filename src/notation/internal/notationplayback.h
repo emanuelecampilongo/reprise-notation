@@ -44,6 +44,7 @@ public:
 
     void init() override;
     void reload() override;
+    bool setAuditionStaff(std::optional<muse::ID> staffId) override;
 
     void setSendEventsOnScoreChange(const engraving::InstrumentTrackId& trackId, bool send) override;
     void sendEventsForChangedTracks() override;

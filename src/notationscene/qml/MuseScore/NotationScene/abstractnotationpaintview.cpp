@@ -543,6 +543,13 @@ void AbstractNotationPaintView::updateLoopMarkers()
     }
 }
 
+bool AbstractNotationPaintView::cursorOnlyNoteInputPointer()
+{
+    return m_inputHook && isInited() && isMainView() && !readonly() && !publishMode() && !automationMode()
+           && isNoteEnterMode()
+           && m_inputHook->noteInputPointerPolicy() == NoteInputPointerPolicy::CursorOnly;
+}
+
 void AbstractNotationPaintView::updateShadowNoteVisibility()
 {
     INotationInteractionPtr interaction = notationInteraction();
@@ -553,7 +560,7 @@ void AbstractNotationPaintView::updateShadowNoteVisibility()
         return;
     }
 
-    if (isNoteEnterMode()) {
+    if (isNoteEnterMode() && !cursorOnlyNoteInputPointer()) {
         //! NOTE: The following may actually hide the shadow note
         //! if cursorPos is no longer valid...
         const QPointF cursorPos = mapFromGlobal(QCursor::pos());
@@ -620,7 +627,11 @@ void AbstractNotationPaintView::onNoteInputStateChanged()
 {
     TRACEFUNC;
 
-    setAcceptHoverEvents(isNoteEnterMode());
+    const bool noteEntry = isNoteEnterMode();
+    if (m_inputHook) {
+        m_inputHook->noteEntryModeChanged(isMainView() && !readonly() && !publishMode() && !automationMode() && noteEntry);
+    }
+    setAcceptHoverEvents(noteEntry);
     updateLoopMarkers();
     updateShadowNoteVisibility();
     scheduleRedraw();
@@ -766,8 +777,11 @@ void AbstractNotationPaintView::paint(QPainter* qp)
 
     const INotationNoteInputPtr noteInput = notationNoteInput();
     if (noteInput->isNoteInputMode() && !publishMode()) {
-        if (noteInput->usingNoteInputMethod(NoteInputMethod::BY_DURATION)
-            && !notationConfiguration()->useNoteInputCursorInInputByDuration()) {
+        const bool byDuration = noteInput->usingNoteInputMethod(NoteInputMethod::BY_DURATION);
+        if (!isPrinting && m_inputHook && m_noteInputCursor->paintOverlay(
+                painter, QColor(uiConfiguration()->currentTheme().values[muse::ui::ACCENT_COLOR].toString()), *m_inputHook)) {
+            // The lease chose an alternate presentation; do not paint both.
+        } else if (byDuration && !notationConfiguration()->useNoteInputCursorInInputByDuration()) {
             m_ruler->paint(painter, noteInput->state());
         } else {
             m_noteInputCursor->paint(painter);
@@ -1372,6 +1386,10 @@ void AbstractNotationPaintView::mouseUngrabEvent()
 void AbstractNotationPaintView::hoverMoveEvent(QHoverEvent* event)
 {
     if (isInited()) {
+        if (cursorOnlyNoteInputPointer()) {
+            updateShadowNoteVisibility();
+            return;
+        }
         m_inputController->hoverMoveEvent(event);
     }
 }
@@ -1416,10 +1434,31 @@ void AbstractNotationPaintView::keyReleaseEvent(QKeyEvent* event)
 bool AbstractNotationPaintView::event(QEvent* event)
 {
     if (m_inputHook) {
-        const bool canStartGesture = isInited() && isMainView() && !readonly() && !publishMode() && !automationMode()
-                                     && !isNoteEnterMode();
-        if (m_inputHook->handleEvent(*event, canStartGesture)) {
-            if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonDblClick) {
+        const bool editable = isInited() && isMainView() && !readonly() && !publishMode() && !automationMode();
+        const auto type = event->type();
+        const bool noteEntryContext = editable && isNoteEnterMode() && !playbackState()->isPlaying();
+        m_inputHook->setNoteEntryContext(noteEntryContext);
+        if (noteEntryContext
+            && (type == QEvent::ShortcutOverride || type == QEvent::KeyPress)
+            && m_inputHook->handleNoteEntryKey(*static_cast<QKeyEvent*>(event))) {
+            if (type == QEvent::KeyPress) {
+                onNoteInputStateChanged();
+            }
+            event->accept();
+            return true;
+        }
+        const bool canStartGesture = editable && !isNoteEnterMode();
+        // Take the capability snapshot before dispatch: evaluating a tool's
+        // script also makes its optional note-input pointer route available.
+        const bool pointerStart = type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick;
+        const auto pointerPolicy = editable && isNoteEnterMode() && pointerStart
+                                   ? m_inputHook->noteInputPointerPolicy() : NoteInputPointerPolicy::Native;
+        // Middle-button panning is not a native note edit and stays native.
+        const bool blockNativePointer = pointerStart
+                                        && blocksNativeNoteInputStart(pointerPolicy, type,
+                                                                     static_cast<QMouseEvent*>(event)->button());
+        if (m_inputHook->handleEvent(*event, canStartGesture) || blockNativePointer) {
+            if (pointerStart) {
                 forceFocusIn();
             }
             event->accept();

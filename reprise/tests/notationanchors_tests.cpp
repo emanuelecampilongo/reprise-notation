@@ -1,19 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <gmock/gmock.h>
 
+#include <QFile>
+#include <QJSEngine>
+#include <QMouseEvent>
+#include <QPointer>
+#include <QTemporaryDir>
+
+#include "engraving/dom/articulation.h"
+#include "engraving/editing/editdata.h"
+#include "engraving/editing/transaction/transaction.h"
+#include "pointertoolrouter.h"
+#include "scopedbundlesettings.h"
+#include "scopedkeyevent.h"
+#include "scriptedpointertool.h"
+
 #include "engraving/dom/chord.h"
+#include "engraving/dom/articulation.h"
+#include "engraving/dom/dynamic.h"
+#include "engraving/dom/factory.h"
+#include "chordmarkings.h"
+#include "engraving/dom/hairpin.h"
+#include "engraving/dom/ottava.h"
+#include "engraving/dom/trill.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/segment.h"
+#include "engraving/dom/staff.h"
+#include "engraving/dom/system.h"
 #include "engraving/tests/utils/scorerw.h"
 #include "notation/internal/notationundostack.h"
 #include "notation/tests/mocks/notationconfigurationmock.h"
 #include "notation/tests/mocks/notationelementsmock.h"
 #include "notation/tests/mocks/notationinteractionmock.h"
 #include "notation/tests/mocks/notationmock.h"
+#include "notation/tests/mocks/notationselectionmock.h"
+#include "notation/tests/mocks/notationselectionrangemock.h"
 #include "notationscene/qml/MuseScore/NotationScene/tests/mocks/controlledviewmock.h"
 #include "notationanchors.h"
+#include "project/tests/mocks/projectsessionmock.h"
+#include "staffnotationedits.h"
 
 using namespace mu::engraving;
 using namespace mu::notation;
@@ -79,6 +106,345 @@ protected:
     NotationAnchors anchors { view, config };
 };
 
+TEST_F(NotationAnchorsTests, CapturedMeasureEditPortIsReleaseScopedAndUsesNativeUndo)
+{
+    auto project = std::make_shared<NiceMock<mu::project::ProjectSessionMock>>();
+    auto selection = std::make_shared<NiceMock<NotationSelectionMock>>();
+    ON_CALL(*project, currentNotation()).WillByDefault(Return(notation));
+    ON_CALL(*interaction, selection()).WillByDefault(Return(selection));
+    ON_CALL(*selection, element()).WillByDefault(Return(start));
+    auto* first = score->firstMeasure();
+    ASSERT_TRUE(first && first->system() && first->system()->staff(0) && score->staff(0));
+    const auto staffBox = first->system()->staff(0)->bbox().translated(first->system()->canvasPos());
+    const auto* at = first->first(SegmentType::ChordRest);
+    ASSERT_TRUE(at);
+
+    GestureHost host(view, config, project);
+    host.open(notation);
+    EXPECT_EQ(host.capturedMeasureEdits(false), nullptr);
+    ASSERT_TRUE(host.captureStaffMeasureRhythm(at->canvasPos().x() * 2.0, staffBox.center().y() * 2.0));
+    EXPECT_EQ(host.capturedMeasureEdits(false), nullptr);
+    host.setReleasePhase();
+    EXPECT_CALL(*interaction, select(std::vector<EngravingItem*>{start}, SelectType::REPLACE, 0))
+    .WillOnce(Return(muse::make_ret(muse::Ret::Code::Ok)));
+    QPointer<StaffNotationEdits> edit = qobject_cast<StaffNotationEdits*>(host.capturedMeasureEdits(false));
+    ASSERT_TRUE(edit);
+    EXPECT_EQ(host.capturedMeasureEdits(false), nullptr);
+    const auto before = score->staff(0)->clef(first->tick());
+    const auto replacement = before == ClefType::F ? ClefType::G : ClefType::F;
+    const auto code = replacement == ClefType::F ? QStringLiteral("F") : QStringLiteral("G");
+    EXPECT_EQ(edit->changeSelectedClef(code), QStringLiteral("applied"));
+    EXPECT_EQ(score->staff(0)->clef(first->tick()), replacement);
+    EXPECT_EQ(undo->currentStateIndex(), 1u);
+    host.clear();
+    EXPECT_TRUE(edit.isNull());
+    EXPECT_EQ(host.capturedMeasureEdits(false), nullptr);
+    undo->undo(nullptr);
+    EXPECT_EQ(score->staff(0)->clef(first->tick()), before);
+}
+TEST_F(NotationAnchorsTests, RememberedMeasureExtentSurvivesFirstNativeClickAndRestoresOnSecondRelease)
+{
+    auto* a = score->firstMeasure();
+    auto* second = a ? a->nextMeasure() : nullptr;
+    auto* b = second ? second->nextMeasure() : nullptr;
+    ASSERT_TRUE(a && b && a->system());
+    const auto* system = a->system();
+    ASSERT_TRUE(system->staff(0));
+    const auto staff = system->staff(0)->bbox().translated(system->canvasPos());
+    const auto* at = a->first(SegmentType::ChordRest);
+    const auto* partialEnd = b->first(SegmentType::ChordRest);
+    ASSERT_TRUE(at && partialEnd);
+    auto* inner = partialEnd->next(SegmentType::ChordRest);
+    ASSERT_TRUE(inner);
+    auto range = std::make_shared<NiceMock<NotationSelectionRangeMock>>();
+    auto selection = std::make_shared<NiceMock<NotationSelectionMock>>();
+    ON_CALL(*interaction, selection()).WillByDefault(Return(selection));
+    ON_CALL(*selection, range()).WillByDefault(Return(range));
+    ON_CALL(*selection, isRange()).WillByDefault([&]() { return score->selection().isRange(); });
+    ON_CALL(*range, measureBaseRange()).WillByDefault([&]() {
+        INotationSelectionRange::MeasureBaseRange result;
+        score->selection().measureBaseRange(&result.startMeasureBase, &result.endMeasureBase);
+        return result;
+    });
+    ON_CALL(*range, startTick()).WillByDefault([&]() { return score->selection().tickStart(); });
+    ON_CALL(*range, endTick()).WillByDefault([&]() { return score->selection().tickEnd(); });
+    ON_CALL(*range, startStaffIndex()).WillByDefault([&]() { return score->selection().staffStart(); });
+    ON_CALL(*range, endStaffIndex()).WillByDefault([&]() { return score->selection().staffEnd(); });
+    auto* startSegment = a->first(SegmentType::ChordRest);
+    ASSERT_TRUE(startSegment && inner->tick() < b->endTick());
+    score->selection().setRange(startSegment, inner, 0, 1);
+    score->selection().updateSelectedElements();
+
+    GestureHost host(view, config);
+    host.open(notation);
+    host.prepareMeasureIntervalPress(false);
+    ASSERT_TRUE(host.rememberSelectedMeasureInterval());
+    host.clear(); // The first click is not captured.
+    score->select(start, SelectType::SINGLE, 0);
+    ASSERT_FALSE(score->selection().isRange());
+
+    // Qt Quick also sends an ordinary press immediately before the double event.
+    host.open(notation);
+    host.prepareMeasureIntervalPress(true);
+    ASSERT_TRUE(host.rememberSelectedMeasureInterval());
+    host.clear();
+
+    host.open(notation);
+    ASSERT_TRUE(host.captureStaffMeasureRhythm(at->canvasPos().x() * 2.0, staff.center().y() * 2.0));
+    host.setReleasePhase();
+    EXPECT_CALL(*interaction, select(std::vector<EngravingItem*>{a}, SelectType::SINGLE, 0))
+    .WillOnce([&]() { score->select(a, SelectType::SINGLE, 0); return muse::make_ret(muse::Ret::Code::Ok); });
+    EXPECT_CALL(*interaction, select(std::vector<EngravingItem*>{b}, SelectType::RANGE, 0))
+    .WillOnce([&]() { score->select(b, SelectType::RANGE, 0); return muse::make_ret(muse::Ret::Code::Ok); });
+    EXPECT_TRUE(host.selectRememberedMeasureInterval());
+    EXPECT_FALSE(host.selectRememberedMeasureInterval()); // Single use.
+    EXPECT_EQ(score->selection().tickStart(), a->tick());
+    EXPECT_EQ(score->selection().tickEnd(), b->endTick());
+    EXPECT_EQ(undo->currentStateIndex(), 0u);
+
+    // A chain of more than two ordinary presses cannot revive an old range.
+    host.open(notation);
+    host.prepareMeasureIntervalPress(false);
+    ASSERT_TRUE(host.rememberSelectedMeasureInterval());
+    score->select(start, SelectType::SINGLE, 0);
+    host.open(notation);
+    host.prepareMeasureIntervalPress(true);
+    ASSERT_TRUE(host.rememberSelectedMeasureInterval());
+    host.open(notation);
+    host.prepareMeasureIntervalPress(true);
+    EXPECT_FALSE(host.rememberSelectedMeasureInterval());
+
+    score->selection().setRange(startSegment, inner, 0, 1);
+    score->selection().updateSelectedElements();
+    host.open(notation);
+    host.prepareMeasureIntervalPress(false);
+    ASSERT_TRUE(host.rememberSelectedMeasureInterval());
+    score->select(start, SelectType::SINGLE, 0);
+    host.open(notation);
+    host.prepareMeasureIntervalPress(false);
+    EXPECT_FALSE(host.rememberSelectedMeasureInterval()); // Too far/slow.
+}
+
+TEST_F(NotationAnchorsTests, ScrubUsesNativeOnsetHitAndRevokesItWhenTheViewChanges)
+{
+    const auto* first = score->firstMeasure();
+    ASSERT_TRUE(first && first->system());
+    const auto* system = first->system();
+    const auto* systemStaff = system->staff(0);
+    ASSERT_TRUE(systemStaff);
+    const auto rect = systemStaff->bbox().translated(system->canvasPos());
+    const auto* s1 = first->first(SegmentType::ChordRest);
+    const auto* s2 = s1 ? s1->next(SegmentType::ChordRest) : nullptr;
+    ASSERT_TRUE(s1 && s2);
+    const auto at = [&](const Segment& segment) {
+        return QPointF(segment.canvasPos().x() * 2.0, rect.center().y() * 2.0);
+    };
+    const auto anchor1 = anchors.hitOnset(at(*s1));
+    const auto anchor2 = anchors.hitOnset(at(*s2));
+    ASSERT_TRUE(anchor1 && anchor2);
+    EXPECT_EQ(anchor1->staff(), staff_idx_t(0));
+    EXPECT_EQ(anchor1->tick(), s1->tick());
+    EXPECT_EQ(anchors.resolveOnset(*anchor1), s1);
+    EXPECT_EQ(anchors.resolveOnset(*anchor2), s2);
+    EXPECT_FALSE(anchors.hitOnset(QPointF(-100000, -100000)));
+    EXPECT_TRUE(score->selection().isNone());
+
+    ON_CALL(view, notationInteraction()).WillByDefault(Return(nullptr));
+    EXPECT_FALSE(anchors.resolveOnset(*anchor1));
+    ON_CALL(view, notationInteraction()).WillByDefault(Return(interaction));
+    anchors.clear();
+    anchors.begin(notation);
+    EXPECT_FALSE(anchors.resolveOnset(*anchor1));
+    EXPECT_EQ(undo->currentStateIndex(), 0u);
+}
+
+class QtScopedToolFixture final : public PointerTool
+{
+public:
+    QtScopedToolFixture(QJSEngine& engine, QJSValue callbacks, GestureHost& host, const INotationPtr& notation)
+        : m_callbacks(std::move(callbacks)), m_host(host), m_notation(notation)
+    {
+        QJSEngine::setObjectOwnership(&host, QJSEngine::CppOwnership);
+        m_api = engine.newQObject(&host);
+    }
+
+    bool begin(const QMouseEvent& event) override
+    {
+        m_host.open(m_notation);
+        auto fn = m_callbacks.property(QStringLiteral("begin"));
+        return fn.call({ m_api, event.position().x(), event.position().y(), false, QString() }).toBool();
+    }
+
+    void move(const QMouseEvent&) override {}
+    void finish(const QMouseEvent&) override { m_host.clear(); }
+    void cancel() override { m_host.clear(); }
+    void resetInputState() override { m_callbacks.property(QStringLiteral("inputReset")).call(); }
+
+    bool key(const QKeyEvent& event) override
+    {
+        const auto key = normalizeScopedKeyEvent(event);
+        return key && m_callbacks.property(QStringLiteral("key")).call(
+            { key->phase, key->key, key->plain, key->keypad, key->repeat, m_api }).toBool();
+    }
+
+private:
+    QJSValue m_callbacks;
+    QJSValue m_api;
+    GestureHost& m_host;
+    INotationPtr m_notation;
+};
+
+TEST_F(NotationAnchorsTests, ScopedMetaToolsQtHoldAndClickUsesConfiguredArticulationAndNativeUndo)
+{
+    QJSEngine engine;
+    auto registry = engine.newObject();
+    engine.globalObject().setProperty(QStringLiteral("modules"), registry);
+    ASSERT_FALSE(engine.evaluate(QStringLiteral("function require(key) { return modules[key]; }")).isError());
+    const auto load = [&](const QString& name) -> QJSValue {
+        QFile file(QStringLiteral(reprise_bridge_tests_DATA_ROOT "/../metatools/") + name);
+        if (!file.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+        const auto body = QString::fromUtf8(file.readAll());
+        return engine.evaluate(QStringLiteral("(function(){let exports = {};\n") + body
+                               + QStringLiteral("\nreturn exports;})()"), file.fileName());
+    };
+    for (const auto& module : { QStringLiteral("./policy.js"), QStringLiteral("./gesture.js") }) {
+        const auto exports = load(module.mid(2));
+        ASSERT_TRUE(exports.isObject() && !exports.isError()) << exports.toString().toStdString();
+        registry.setProperty(module, exports);
+    }
+    const auto articulations = load(QStringLiteral("articulations.js"));
+    const auto expressions = load(QStringLiteral("expressions.js"));
+    ASSERT_TRUE(articulations.property(QStringLiteral("key")).isCallable());
+    ASSERT_TRUE(expressions.property(QStringLiteral("key")).isCallable());
+
+    QTemporaryDir settings;
+    ASSERT_TRUE(settings.isValid());
+    const auto path = settings.filePath(QStringLiteral("metatools.ini"));
+    ScopedBundleSettings store(path);
+    ASSERT_TRUE(store.compareAndSet(store.read().value(QStringLiteral("revision")).toString(),
+                                    { { QStringLiteral("A:U"), QStringLiteral("S") } }));
+    GestureHost host(view, config);
+    host.configureStorage(path);
+
+    PointerToolRouter router;
+    const auto key = [&](QEvent::Type phase) {
+        QKeyEvent event(phase, Qt::Key_U, Qt::NoModifier, QStringLiteral("u"));
+        return router.handleEvent(event, true);
+    };
+    const auto click = [&](QEvent::Type phase, Qt::MouseButtons buttons) {
+        QMouseEvent event(phase, QPointF(100, 80), QPointF(100, 80), Qt::LeftButton, buttons, Qt::NoModifier);
+        return router.handleEvent(event, true);
+    };
+    const auto toolFor = [&](const QJSValue& callbacks) {
+        return std::make_shared<QtScopedToolFixture>(engine, callbacks, host, notation);
+    };
+
+    // Native routing when the assigned key is outside the active context.
+    router.setTool(toolFor(expressions));
+    EXPECT_FALSE(key(QEvent::ShortcutOverride));
+    EXPECT_FALSE(key(QEvent::KeyPress));
+    EXPECT_FALSE(click(QEvent::MouseButtonPress, Qt::LeftButton));
+    EXPECT_FALSE(click(QEvent::MouseButtonRelease, Qt::NoButton));
+    EXPECT_FALSE(key(QEvent::KeyRelease));
+
+    Note* destination = nullptr;
+    EXPECT_CALL(*interaction, hitElement(muse::PointF(50, 40), 2.0f)).WillOnce(Return(start));
+    EXPECT_CALL(*interaction, select(std::vector<EngravingItem*> { start }, SelectType::REPLACE, start->staffIdx()))
+    .WillOnce([&](const std::vector<EngravingItem*>& targets, SelectType, staff_idx_t) {
+        destination = toNote(targets.front());
+        return muse::make_ok();
+    });
+    // Geometry and selection are mocked; the score mutation still travels
+    // through the engraving Note's own palette/drop and native Undo path.
+    EXPECT_CALL(*interaction, applyPaletteElement(::testing::_, Qt::KeyboardModifiers(Qt::NoModifier)))
+    .WillOnce([&](EngravingItem* marking, Qt::KeyboardModifiers) {
+        if (!destination || !marking->isArticulation()) {
+            return false;
+        }
+        EXPECT_EQ(toArticulation(marking)->symId(), SymId::articStaccatoAbove);
+        EditData drop;
+        drop.dropElement = marking;
+        drop.track = destination->track();
+        if (!destination->acceptDrop(drop)) {
+            return false;
+        }
+        drop.dropElement = marking->clone();
+        undo->transaction(muse::TranslatableString("undoableAction", "Fixture palette drop"), [&](Transaction& tx) {
+            destination->drop(tx, drop);
+        });
+        return true;
+    });
+
+    const auto marks = start->chord()->articulations().size();
+    router.setTool(toolFor(articulations));
+    ASSERT_TRUE(key(QEvent::ShortcutOverride));
+    ASSERT_TRUE(key(QEvent::KeyPress));
+    ASSERT_TRUE(click(QEvent::MouseButtonPress, Qt::LeftButton));
+    ASSERT_TRUE(click(QEvent::MouseButtonRelease, Qt::NoButton));
+    ASSERT_TRUE(key(QEvent::KeyRelease));
+    ASSERT_EQ(start->chord()->articulations().size(), marks + 1);
+    EXPECT_EQ(undo->currentStateIndex(), 1u);
+    EXPECT_FALSE(click(QEvent::MouseButtonPress, Qt::LeftButton));
+    undo->undo(nullptr);
+    EXPECT_EQ(start->chord()->articulations().size(), marks);
+
+    ASSERT_TRUE(key(QEvent::KeyPress));
+    router.setTool(nullptr);
+    EXPECT_FALSE(click(QEvent::MouseButtonPress, Qt::LeftButton));
+    EXPECT_FALSE(key(QEvent::KeyRelease));
+    EXPECT_EQ(start->chord()->articulations().size(), marks);
+}
+
+TEST_F(NotationAnchorsTests, FilteredCopyPreservesChordRhythmAndRestoresMarksInOneUndo)
+{
+    auto* from = start->chord();
+    auto* to = end->chord();
+    const auto ticks = to->ticks();
+    const auto onset = to->tick();
+    const auto pitch = end->pitch();
+    const auto marks = to->articulations().size();
+    auto addDynamic = [&](Chord* at, DynamicType kind) {
+        auto* dynamic = Factory::createDynamic(score->dummy());
+        dynamic->setOwnershipParent(at->segment());
+        dynamic->setTrack(at->track());
+        dynamic->setDynamicType(kind);
+        score->undoAddElement(dynamic);
+        return dynamic;
+    };
+    undo->prepareChanges(muse::TranslatableString("undoableAction", "Fixture markings"));
+    auto* mark = Factory::createArticulation(score->dummy());
+    mark->setSymId(SymId::articStaccatoAbove);
+    mark->setOwnershipParent(from);
+    mark->setTrack(from->track());
+    score->undoAddElement(mark);
+    addDynamic(from, DynamicType::F);
+    auto* previous = addDynamic(to, DynamicType::P);
+    undo->commitChanges();
+    const auto revision = undo->currentStateIndex();
+
+    EXPECT_EQ(copyChordMarkings(*from, *from, *undo, MarkFamilies::Both), 0u);
+    EXPECT_EQ(copyChordMarkings(*from, *to, *undo, MarkFamilies::Articulations), 1u);
+    EXPECT_EQ(to->articulations().size(), marks + 1);
+    EXPECT_EQ(previous->dynamicType(), DynamicType::P);
+    EXPECT_EQ(copyChordMarkings(*from, *to, *undo, MarkFamilies::Articulations), 0u);
+    undo->undo(nullptr);
+    EXPECT_EQ(to->articulations().size(), marks);
+
+    ASSERT_EQ(copyChordMarkings(*from, *to, *undo, MarkFamilies::Both), 2u);
+    EXPECT_EQ(undo->currentStateIndex(), revision + 1);
+    EXPECT_EQ(to->articulations().size(), marks + 1);
+    const auto* dynamic = to->segment()->findAnnotation(ElementType::DYNAMIC, to->track(), to->track());
+    ASSERT_TRUE(dynamic);
+    EXPECT_EQ(toDynamic(dynamic)->dynamicType(), DynamicType::F);
+    EXPECT_EQ(to->ticks(), ticks);
+    EXPECT_EQ(to->tick(), onset);
+    EXPECT_EQ(end->pitch(), pitch);
+    undo->undo(nullptr);
+    EXPECT_EQ(to->articulations().size(), marks);
+    EXPECT_EQ(to->segment()->findAnnotation(ElementType::DYNAMIC, to->track(), to->track()), previous);
+}
 TEST_F(NotationAnchorsTests, NativeSlurProducesOneUndoStepAndInvalidatesAnchors)
 {
     const auto from = hit(start, 100);
@@ -99,6 +465,151 @@ TEST_F(NotationAnchorsTests, NativeSlurProducesOneUndoStepAndInvalidatesAnchors)
     EXPECT_FALSE(anchors.isValid(*from));
 }
 
+TEST_F(NotationAnchorsTests, NativeCrescendoOnRhythmicAnchorsProducesOneUndoStep)
+{
+    EXPECT_CALL(*interaction, hitElements(muse::PointF(50, 40), 4.5f))
+        .WillOnce(Return(std::vector<EngravingItem*> { start }));
+    EXPECT_CALL(*interaction, hitElements(muse::PointF(100, 40), 7.0f))
+        .WillOnce(Return(std::vector<EngravingItem*> { end }));
+    const auto from = anchors.hitRhythm(QPointF(100, 80), 9, true);
+    const auto to = anchors.hitRhythm(QPointF(200, 80), 14, true);
+    ASSERT_TRUE(from && to);
+    ASSERT_TRUE(anchors.addSpan(NotationAnchors::SpanKind::Crescendo, *from, *to));
+    EXPECT_EQ(undo->currentStateIndex(), 1u);
+    ASSERT_EQ(score->spanner().size(), 1u);
+    const auto* span = score->spanner().cbegin()->second;
+    ASSERT_TRUE(span->isHairpin());
+    EXPECT_EQ(toHairpin(span)->hairpinType(), HairpinType::CRESC_HAIRPIN);
+    EXPECT_EQ(span->tick(), start->tick());
+    EXPECT_EQ(span->tick2(), end->tick());
+    undo->undo(nullptr);
+    EXPECT_EQ(score->spanner().size(), 0u);
+}
+
+TEST_F(NotationAnchorsTests, NativeDiminuendoOnRhythmicAnchorsProducesOneUndoStep)
+{
+    EXPECT_CALL(*interaction, hitElements(muse::PointF(50, 40), 4.5f))
+        .WillOnce(Return(std::vector<EngravingItem*> { start }));
+    EXPECT_CALL(*interaction, hitElements(muse::PointF(100, 40), 7.0f))
+        .WillOnce(Return(std::vector<EngravingItem*> { end }));
+    const auto from = anchors.hitRhythm(QPointF(100, 80), 9, true);
+    const auto to = anchors.hitRhythm(QPointF(200, 80), 14, true);
+    ASSERT_TRUE(from && to);
+    ASSERT_TRUE(anchors.addSpan(NotationAnchors::SpanKind::Diminuendo, *from, *to));
+    EXPECT_EQ(undo->currentStateIndex(), 1u);
+    ASSERT_EQ(score->spanner().size(), 1u);
+    const auto* span = score->spanner().cbegin()->second;
+    ASSERT_TRUE(span->isHairpin());
+    EXPECT_EQ(toHairpin(span)->hairpinType(), HairpinType::DIM_HAIRPIN);
+    EXPECT_EQ(span->tick(), start->tick());
+    EXPECT_EQ(span->tick2(), end->tick());
+    undo->undo(nullptr);
+    EXPECT_EQ(score->spanner().size(), 0u);
+}
+TEST_F(NotationAnchorsTests, NativeOctaveAboveOnRhythmicAnchorsProducesOneUndoStep)
+{
+    EXPECT_CALL(*interaction, hitElements(muse::PointF(50, 40), 4.5f))
+        .WillOnce(Return(std::vector<EngravingItem*> { start }));
+    EXPECT_CALL(*interaction, hitElements(muse::PointF(100, 40), 7.0f))
+        .WillOnce(Return(std::vector<EngravingItem*> { end }));
+    const auto from = anchors.hitRhythm(QPointF(100, 80), 9, true);
+    const auto to = anchors.hitRhythm(QPointF(200, 80), 14, true);
+    ASSERT_TRUE(from && to);
+    ASSERT_TRUE(anchors.addSpan(NotationAnchors::SpanKind::OctaveAbove, *from, *to));
+    EXPECT_EQ(undo->currentStateIndex(), 1u);
+    ASSERT_EQ(score->spanner().size(), 1u);
+    const auto* span = score->spanner().cbegin()->second;
+    ASSERT_TRUE(span->type() == ElementType::OTTAVA);
+    EXPECT_EQ(toOttava(span)->ottavaType(), OttavaType::OTTAVA_8VA);
+    EXPECT_EQ(span->tick(), start->tick());
+    EXPECT_EQ(span->tick2(), end->tick());
+    undo->undo(nullptr);
+    EXPECT_EQ(score->spanner().size(), 0u);
+}
+TEST_F(NotationAnchorsTests, TypedHistoricalLineVariantsKeepNativeSubtypeEndpointsAndSingleUndo)
+{
+    using Kind = NotationAnchors::SpanKind;
+    const auto checkSpan = [&](Kind kind, auto checkSubtype) {
+        const auto initial = undo->currentStateIndex();
+        // The real pointer gesture starts a new anchor lease for each drag.
+        // An edit and Undo invalidate the old generation even at the same tick.
+        anchors.begin(notation);
+        const auto from = hit(start, 100);
+        const auto to = hit(end, 200);
+        ASSERT_TRUE(from && to);
+        EXPECT_FALSE(anchors.addSpan(kind, *to, *from));
+        EXPECT_EQ(initial, undo->currentStateIndex());
+        ASSERT_TRUE(anchors.addSpan(kind, *from, *to));
+        EXPECT_EQ(initial + 1, undo->currentStateIndex());
+        const auto inspectSpan = [&]() {
+            ASSERT_EQ(1u, score->spanner().size());
+            const auto* span = score->spanner().cbegin()->second;
+            EXPECT_EQ(start->tick(), span->tick());
+            EXPECT_EQ(end->tick(), span->tick2());
+            checkSubtype(span);
+        };
+        inspectSpan();
+        EXPECT_FALSE(anchors.isValid(*from));
+        undo->undo(nullptr);
+        EXPECT_EQ(initial, undo->currentStateIndex());
+        EXPECT_TRUE(score->spanner().empty());
+        EXPECT_FALSE(anchors.isValid(*from));
+        undo->redo(nullptr);
+        EXPECT_EQ(initial + 1, undo->currentStateIndex());
+        inspectSpan();
+        undo->undo(nullptr);
+        EXPECT_EQ(initial, undo->currentStateIndex());
+        EXPECT_TRUE(score->spanner().empty());
+    };
+    for (const auto& value : { std::pair{Kind::OctaveBelow, OttavaType::OTTAVA_8VB},
+                              std::pair{Kind::FifteenthAbove, OttavaType::OTTAVA_15MA},
+                              std::pair{Kind::FifteenthBelow, OttavaType::OTTAVA_15MB},
+                              std::pair{Kind::TwentySecondAbove, OttavaType::OTTAVA_22MA},
+                              std::pair{Kind::TwentySecondBelow, OttavaType::OTTAVA_22MB} }) {
+        SCOPED_TRACE(::testing::Message() << "Ottava subtype " << static_cast<int>(value.second));
+        checkSpan(value.first, [&](const Spanner* span) {
+            ASSERT_EQ(ElementType::OTTAVA, span->type());
+            EXPECT_EQ(value.second, toOttava(span)->ottavaType());
+        });
+    }
+    for (const auto& value : { std::pair{Kind::Trill, TrillType::TRILL_LINE},
+                              std::pair{Kind::UpPrall, TrillType::UPPRALL_LINE},
+                              std::pair{Kind::DownPrall, TrillType::DOWNPRALL_LINE},
+                              std::pair{Kind::PrallPrall, TrillType::PRALLPRALL_LINE} }) {
+        SCOPED_TRACE(::testing::Message() << "Trill subtype " << static_cast<int>(value.second));
+        checkSpan(value.first, [&](const Spanner* span) {
+            ASSERT_EQ(ElementType::TRILL, span->type());
+            EXPECT_EQ(value.second, toTrill(span)->trillType());
+        });
+    }
+    for (const auto& value : { std::pair{Kind::CrescendoLine, HairpinType::CRESC_LINE},
+                              std::pair{Kind::DiminuendoLine, HairpinType::DIM_LINE} }) {
+        SCOPED_TRACE(::testing::Message() << "Hairpin subtype " << static_cast<int>(value.second));
+        checkSpan(value.first, [&](const Spanner* span) {
+            ASSERT_EQ(ElementType::HAIRPIN, span->type());
+            EXPECT_EQ(value.second, toHairpin(span)->hairpinType());
+        });
+    }
+}
+TEST_F(NotationAnchorsTests, OrdinaryRestIsOnlyReturnedWhenRequested)
+{
+    EngravingItem* rest = nullptr;
+    for (auto* segment = score->firstMeasure()->first(SegmentType::ChordRest); segment; segment = segment->next1(SegmentType::ChordRest)) {
+        auto* item = segment->element(0);
+        if (item && item->isRest() && !item->isMMRest()) {
+            rest = item;
+            break;
+        }
+    }
+    ASSERT_TRUE(rest);
+    EXPECT_CALL(*interaction, hitElements(muse::PointF(50, 40), 4.5f))
+        .Times(2).WillRepeatedly(Return(std::vector<EngravingItem*> { rest }));
+    EXPECT_FALSE(anchors.hitRhythm(QPointF(100, 80), 9, false));
+    const auto anchor = anchors.hitRhythm(QPointF(100, 80), 9, true);
+    ASSERT_TRUE(anchor);
+    EXPECT_TRUE(anchors.isValid(*anchor));
+    EXPECT_EQ(anchor->position(), rest->canvasPos());
+}
 TEST_F(NotationAnchorsTests, ClearingOrChangingViewContextRejectsOldAnchors)
 {
     const auto from = hit(start, 100);

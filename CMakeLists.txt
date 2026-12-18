@@ -242,14 +242,9 @@ if (MUSE_ENABLE_UNIT_TESTS)
 endif()
 
 add_subdirectory(share)
-add_subdirectory(${MUSE_FRAMEWORK_SRC_PATH})
-set(REPRISE_VERSION_HEADER "${PROJECT_BINARY_DIR}/reprise_product_version.h")
-set(REPRISE_VERSION_SCRIPT "${PROJECT_SOURCE_DIR}/reprise/product/buildversion.cmake")
-add_custom_target(reprise_product_version
-    COMMAND ${CMAKE_COMMAND} "-DVERSION_HEADER=${REPRISE_VERSION_HEADER}" -P "${REPRISE_VERSION_SCRIPT}"
-    BYPRODUCTS "${REPRISE_VERSION_HEADER}"
-    VERBATIM
-)
+# Explicit output directory also supports an isolated framework review checkout.
+add_subdirectory("${MUSE_FRAMEWORK_SRC_PATH}" "${CMAKE_CURRENT_BINARY_DIR}/muse/framework")
+include("${CMAKE_CURRENT_LIST_DIR}/reprise/product/configure-version.cmake")
 add_subdirectory(src)
 
 

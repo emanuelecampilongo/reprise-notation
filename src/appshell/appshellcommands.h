@@ -28,8 +28,12 @@ namespace mu::appshell {
 inline static const muse::rcommand::Command APP_QUIT_COMMAND("command://app/quit");
 inline static const muse::rcommand::Command APP_RESTART_COMMAND("command://app/restart");
 inline static const muse::rcommand::Command APP_FULLSCREEN_COMMAND("command://app/fullscreen");
-inline static const muse::rcommand::Command APP_ABOUT_REPRISE_COMMAND("command://app/about-reprise");
 inline static const muse::rcommand::Command APP_ABOUT_MUSESCORE_COMMAND("command://app/about-musescore");
+inline static const muse::rcommand::Command APP_RESTORE_REPRISE_IDENTITY_COMMAND("command://app/restore-reprise-identity");
+inline static const muse::rcommand::Command APP_ABOUT_REPRISE_COMMAND("command://app/about-reprise");
+#ifdef Q_OS_WIN
+inline static const muse::rcommand::Command APP_REPRISE_STORE_COMMAND("command://app/reprise-store");
+#endif
 inline static const muse::rcommand::Command APP_ABOUT_QT_COMMAND("command://app/about-qt");
 inline static const muse::rcommand::Command APP_ABOUT_MUSICXML_COMMAND("command://app/about-musicxml");
 inline static const muse::rcommand::Command APP_ONLINE_HANDBOOK_COMMAND("command://app/online-handbook");

@@ -22,7 +22,6 @@
 
 #include "notationstatusbarmodel.h"
 
-#include "appshell/appshelltypes.h"
 #include "defer.h"
 #include "log.h"
 #include "thirdparty/kors_logger/src/log_base.h"
@@ -200,7 +199,7 @@ void NotationStatusBarModel::initAvailableViewModeList()
     ViewMode currentViewMode = m_notation->viewMode();
 
     for (const auto& pair: ALL_VIEW_MODE_MAP) {
-        if (pair.first == ViewMode::FLOAT && !(repriseDevelopmentUiEnabled() && globalConfiguration()->devModeEnabled())) {
+        if (pair.first == ViewMode::FLOAT && !globalConfiguration()->devModeEnabled()) {
             continue;
         }
 

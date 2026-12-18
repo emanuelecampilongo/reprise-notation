@@ -188,9 +188,11 @@ void NotationActionController::init()
     registerCommand(ENTER_REST_COMMAND, &Interaction::putRestToSelection);
 
     registerCommand(OPEN_TUPLET_CONFIGURE_COMMAND, [this]() { openTupletOtherDialog(); });
+    registerCommand(OPEN_TUPLET_CONFIGURE_FOR_ENTRY_COMMAND, [this]() { openTupletOtherDialog(true); });
     registerCommandWithParams(ADD_TUPLET_COMMAND, &Controller::putTuplet);
     registerCommand(ADD_DUPLET_COMMAND, [this]() { putTuplet(2); });
     registerCommand(ADD_TRIPLET_COMMAND, [this]() { putTuplet(3); });
+    registerCommand(ADD_TRIPLET_IN_SELECTED_DURATION_COMMAND, [this]() { putTuplet(3, true); });
     registerCommand(ADD_QUADRUPLET_COMMAND, [this]() { putTuplet(4); });
     registerCommand(ADD_QUINTUPLET_COMMAND, [this]() { putTuplet(5); });
     registerCommand(ADD_SEXTUPLET_COMMAND, [this]() { putTuplet(6); });
@@ -1530,7 +1532,7 @@ void NotationActionController::putTuplet(const TupletOptions& options)
     }
 }
 
-void NotationActionController::putTuplet(int tupletCount)
+void NotationActionController::putTuplet(int tupletCount, bool keepSelectedDuration)
 {
     TRACEFUNC;
 
@@ -1538,7 +1540,8 @@ void NotationActionController::putTuplet(int tupletCount)
     options.ratio.setNumerator(tupletCount);
     options.ratio.setDenominator(2);
     options.autoBaseLen = true;
-    options.selectedDurationAs = configuration()->tupletCommandsSelectedDurationAs();
+    options.selectedDurationAs = keepSelectedDuration ? TupletSelectedDuration::TUPLET_LENGTH
+                                                     : configuration()->tupletCommandsSelectedDurationAs();
     if (options.selectedDurationAs == TupletSelectedDuration::SUBDIVISION) {
         // e.g. a triplet of the selected duration
         options.ratio.setDenominator(engraving::Tuplet::conventionalTupletDenominator(tupletCount));
@@ -1551,6 +1554,14 @@ void NotationActionController::putTuplet(int tupletCount)
         options.numberType = static_cast<engraving::TupletNumberType>(numberType);
     }
 
+    if (keepSelectedDuration) {
+        // Unlike the live input-cursor path, this operation derives its total
+        // length from the selected score entry, not the current input duration.
+        if (auto interaction = currentNotationInteraction()) {
+            interaction->addTupletToSelectedChordRests(options);
+        }
+        return;
+    }
     putTuplet(options);
 }
 
@@ -2590,9 +2601,15 @@ bool NotationActionController::isEditingText() const
     return interaction->isTextEditingStarted();
 }
 
-void NotationActionController::openTupletOtherDialog()
+void NotationActionController::openTupletOtherDialog(bool fitSelectedEntry)
 {
-    interactive()->open("musescore://notation/othertupletdialog");
+    if (!fitSelectedEntry) {
+        interactive()->open("musescore://notation/othertupletdialog");
+        return;
+    }
+    UriQuery query("musescore://notation/othertupletdialog");
+    query.addParam("fitSelectedEntry", Val(true));
+    interactive()->open(query);
 }
 
 void NotationActionController::openStaffTextPropertiesDialog()

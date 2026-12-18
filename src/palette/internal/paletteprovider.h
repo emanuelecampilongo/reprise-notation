@@ -32,7 +32,7 @@
 #include "project/iprojectsession.h"
 
 #include "ipaletteprovider.h"
-#include "ipalettevisibilityfilter.h"
+#include "../ipaletteviewfilter.h"
 #include "palettemodel.h"
 
 namespace mu::palette {
@@ -222,7 +222,7 @@ class PaletteProvider : public QObject, public IPaletteProvider, public muse::as
 
     muse::GlobalInject<IPaletteConfiguration> configuration;
     muse::ContextInject<muse::IInteractive> interactive = { this };
-    muse::ContextInject<IPaletteVisibilityFilter> visibilityFilter = { this };
+    muse::ContextInject<IPaletteViewFilter> paletteViewFilter = { this };
 public:
 
     PaletteProvider(const muse::modularity::ContextPtr& ctx, QObject* parent = nullptr)

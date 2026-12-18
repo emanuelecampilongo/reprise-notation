@@ -923,6 +923,20 @@ async::Promise<io::path_t> OpenProjectScenario::selectScoreOpeningFile() const
                                       muse::trc("project", "MuseScore developer files") + " (*.mscs)",
                                       muse::trc("project", "MuseScore backup files") + " (*.mscz~)" };
 
+    // Keep the existing native filters intact. The same live registry also routes typed names and file drops.
+    for (const auto& format : readers()->activeExtensionFormats()) {
+        std::string patterns;
+        for (const auto& suffix : format.suffixes) {
+            if (!patterns.empty()) {
+                patterns += ' ';
+            }
+            patterns += "*." + suffix;
+        }
+        allExt += " " + patterns;
+        filter.push_back(format.label + " (" + patterns + ")");
+    }
+    filter.front() = muse::trc("project", "All supported files") + " (" + allExt + ")";
+
     muse::io::path_t defaultDir = configuration()->lastOpenedProjectsPath();
 
     if (defaultDir.empty()) {

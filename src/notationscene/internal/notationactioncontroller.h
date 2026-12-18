@@ -176,7 +176,7 @@ private:
 
     muse::Ret putTuplet(const muse::rcommand::Params& params);
     void putTuplet(const TupletOptions& options);
-    void putTuplet(int tupletCount);
+    void putTuplet(int tupletCount, bool keepSelectedDuration = false);
 
     muse::Ret moveWithRet(MoveDirection direction, bool quickly = false);
     void move(MoveDirection direction, bool quickly = false);
@@ -228,7 +228,7 @@ private:
     void openBreaksDialog();
     void openTransposeDialog();
     void openPartsDialog();
-    void openTupletOtherDialog();
+    void openTupletOtherDialog(bool fitSelectedEntry = false);
     void openStaffTextPropertiesDialog();
     void openMeasurePropertiesDialog();
     void openEditGridSizeDialog();

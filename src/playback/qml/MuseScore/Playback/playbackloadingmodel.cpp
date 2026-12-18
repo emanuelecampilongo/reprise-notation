@@ -36,20 +36,13 @@ void PlaybackLoadingModel::load()
     Progress progress = playbackController()->loadingProgress();
 
     progress.started().onNotify(this, [this]() {
-        setLoading(false);
+        emit started();
     });
-    progress.progressChanged().onReceive(this, [this](int64_t current, int64_t total, const std::string& title) {
-        // A project may open before the audio engine can start loading tracks.
-        // Show only real, unfinished work, and ignore late updates after completion.
-        if (!playbackController()->loadingProgress().isStarted() || title.empty() || total <= 0 || current >= total) {
-            setLoading(false);
-            return;
-        }
 
-        setTotalProgress(total);
+    progress.progressChanged().onReceive(this, [this](int64_t current, int64_t total, const std::string& title) {
         setCurrentProgress(current);
+        setTotalProgress(total);
         setProgressTitle(QString::fromStdString(title));
-        setLoading(true);
     });
 
     progress.finished().onReceive(this, [this](const ProgressResult& res) {
@@ -59,7 +52,7 @@ void PlaybackLoadingModel::load()
             LOGE() << ret.toString();
         }
 
-        setLoading(false);
+        emit finished();
     });
 }
 
@@ -76,21 +69,6 @@ int PlaybackLoadingModel::totalProgress() const
 QString PlaybackLoadingModel::progressTitle() const
 {
     return m_progressTitle;
-}
-
-bool PlaybackLoadingModel::loading() const
-{
-    return m_loading;
-}
-
-void PlaybackLoadingModel::setLoading(bool loading)
-{
-    if (m_loading == loading) {
-        return;
-    }
-
-    m_loading = loading;
-    emit loadingChanged();
 }
 
 void PlaybackLoadingModel::setCurrentProgress(int progress)

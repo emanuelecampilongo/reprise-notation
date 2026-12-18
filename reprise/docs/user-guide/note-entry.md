@@ -1,0 +1,61 @@
+# Note entry and shortcuts
+
+[User guide contents](README.md) · [Previous: Notation tools](notation-tools.md) · [Next: Metatools](metatools.md)
+
+## Enter notes with Simple Entry or Speed Entry
+
+The **Finale 27** shortcut profile adds contextual controls. It does not replace the ordinary MuseScore workflow or reproduce every Finale command. Open **Preferences > Shortcuts** to check the active profile. Keep the score focused when trying the examples; a text field, another tool or a dialog can have a different key map.
+
+### Simple Entry: select an entry or prepare the next one
+
+Use the ordinary MuseScore note-input controls for Simple Entry. A key can prepare the duration for what you enter next without changing a note already on the page. Outside note input, the Simple navigation commands move the score selection without entering a note. Keep the number row and the numeric keypad separate.
+
+| Physical key | Standard Finale 27 Simple Entry | Optional laptop layer |
+| --- | --- | --- |
+| Numeric keypad **1–8** with Num Lock on | Prepare 64th, 32nd, 16th, eighth, quarter, half, whole and double whole, respectively. | Use the number row for duration entry in the laptop workflow. |
+| Top row **0–8** | Plain digits are not the standard duration row. In note input, **Ctrl+Alt+Shift+0–8** is the dedicated duration chord, from 128th to double whole. | Plain **0–8** prepare durations, from 128th to double whole. |
+| **Num+9** | Fit a triplet into the selected note or rest's existing duration. Distinct from native **Ctrl+3**. | Check the active binding in **Shortcuts**; do not assume top-row and keypad behavior are identical. |
+| Top-row **7** / **Shift+7** on an Italian keyboard | With a note selected, add an octave above/below respectively. | Top-row digits are used by the laptop duration layer instead. |
+
+Turn on **Laptop keys for Finale 27 Simple Entry** in Reprise preferences if you want the laptop layer. This option does not change Speed Entry or assign a new MIDI device. If a number types a fret, you are in a tablature context, not the pitched-staff example above.
+
+**Try it:** On a disposable treble staff, enter a quarter note. Leave note input, select that note and try **Num+9**. The triplet fits within the quarter-note span: the first subdivision retains the note, and the remaining space is filled with rests. Undo before trying it on the score you intend to keep.
+
+
+
+### Speed Entry: use the cursor to choose where to write
+
+Activate **Speed Entry** on the Reprise toolbar and click the entry position on a pitched staff. The click positions the cursor; it does not enter a note. In the computer-keyboard workflow, **A S D F G H J** select C through B in the diatonic pitch rows, with neighboring rows supplying adjacent registers. Use the keyboard's Caps Lock state as indicated by the tool. Then choose a duration. Check the first written pitch before continuing on a transposing staff.
+
+| Speed Entry control | Result |
+| --- | --- |
+| **1–8** on the number row or keypad | 64th, 32nd, 16th, eighth, quarter, half, whole and double whole. |
+| **Ctrl+Shift+1–7** on the number row | Enter an explicit rest of the corresponding duration in Speed Entry. |
+| **Shift+Num+0** | Switch Speed Entry insert mode on or off. |
+| **[** and **]** | Move to the adjacent measure. This is not a command to move just beyond the final entry while remaining in the same measure. |
+
+An edit that would displace existing material or pass a barline may be refused or require a confirmation. Read the indicated outcome before accepting; cancel if it is not what you intend. Use **Esc** to leave the tool and **Ctrl+Z** to undo.
+
+![The Speed Entry cursor in a score.](images/02-speed-entry.png)
+
+### Use held MIDI with Speed Entry
+
+1. In native MuseScore preferences, choose the MIDI input device and check that ordinary MIDI input receives notes.
+2. In Reprise preferences, enable **Use held MIDI notes to enter pitches** for Speed Entry.
+3. Activate **Speed Entry**, position the cursor, hold a note or chord on the controller, and press the duration. Inspect the result in a short scratch score. Turn off the held-MIDI option when you want to practice the computer-keyboard workflow instead.
+
+The device selection belongs to the normal app preferences; the Reprise setting controls how Speed Entry interprets held pitches. Do not rely on a software-only setup to verify physical MIDI hardware. If a key does not respond, check the device, the tool mode and score focus separately.
+
+## Choose the right control before pressing a key
+
+| Zone | What to identify | Typical failure |
+| --- | --- | --- |
+| Main number row | Standard or laptop Simple layer; context-sensitive modifiers | A 7 can add an octave on the verified Italian standard layout, not select a duration. |
+| Numeric keypad | Num Lock, active tool and whether tablature keypad input is enabled | The same digit may mean a duration, fret number, triplet command, or another native shortcut. |
+| Modifier keys | Physical left Alt vs AltGr; score focus | AltGr is not the multiple-copy or Italian sharp modifier. |
+| Existing score selection | Note, rest, chord, staff range, or no selection | A selected-entry command is not interchangeable with changing a pending value. |
+| Playback and pointer | Transport stopped, valid score position and compatible sound | The absence of audio is not evidence that a score marking failed to insert. |
+
+**Diagnostic flow:** No result? Close an editor or cancel the dialog → confirm the score has focus → select an eligible target → check which tool remains active → distinguish number row from keypad → compare against the native shortcut page and then the Reprise-specific table.
+
+**Warning about defaults:** If you only need one tool or shortcut restored, use that specific preference. The program-wide Reprise factory reset is broader and takes effect at the next startup. Save and close scores first; ordinary layout and application controls not documented here follow the MuseScore handbook.

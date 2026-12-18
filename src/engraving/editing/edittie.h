@@ -41,6 +41,8 @@ class EditTie
 public:
     static void cmdAddTie(Score* score, bool addToChord = false);
     static Tie* cmdToggleTie(Score* score);
+    // Modify only the explicit endpoints in the caller's active transaction.
+    static bool setExistingNoteTie(Note* start, Note* end, bool tied, bool dryRun = false);
     static void cmdToggleLaissezVib(Score* score);
     static std::vector<Note*> cmdTieNoteList(const Selection& selection, bool noteEntryMode);
 };

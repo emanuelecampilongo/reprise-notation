@@ -1,16 +1,24 @@
 {
     "uri": "extension://reprise/smart-slur",
     "type": "macros",
-    "title": "Reprise Smart Slur",
-    "description": "Drag between two notes to create a phrasing slur.",
+    "title": "Reprise Smart Shape",
+    "description": "Choose a shape and hold the second click while dragging between notation anchors.",
     "apiversion": 2,
     "actions": [
         {
             "code": "toggle",
-            "title": "Smart Slur",
+            "title": "Smart Shape",
             "icon": "SLUR",
+            "ui_context": "ProjectOpened",
             "show_on_toolbar": true,
             "path": "toolbar.js"
+        },
+        {
+            "code": "exit",
+            "title": "Exit Smart Shape",
+            "ui_context": "ProjectOpened",
+            "show_on_toolbar": false,
+            "path": "exit.js"
         }
     ]
 }

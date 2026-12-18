@@ -34,7 +34,6 @@
 
 #include "muse_framework_config.h"
 #include "app_config.h"
-#include "reprise_product_version.h"
 
 #include "log.h"
 
@@ -127,9 +126,9 @@ int main(int argc, char** argv)
 #else
     QCoreApplication::setApplicationName(MUSE_APP_NAME_MACHINE_READABLE MUSE_APP_VERSION_MAJOR);
 #endif
-    QGuiApplication::setApplicationDisplayName(MUSE_APP_NAME_HUMAN_READABLE);
     QCoreApplication::setOrganizationName("Reprise Notation");
-    QCoreApplication::setApplicationVersion(QStringLiteral(REPRISE_PRODUCT_VERSION));
+    QCoreApplication::setOrganizationDomain("reprise-notation");
+    QCoreApplication::setApplicationVersion(MUSE_APP_VERSION);
 
 #if !defined(Q_OS_WIN) && !defined(Q_OS_DARWIN) && !defined(Q_OS_WASM)
     // Any OS that uses Freedesktop.org Desktop Entry Specification (e.g. Linux, BSD)
@@ -182,11 +181,12 @@ int main(int argc, char** argv)
     opt->runMode = IApplication::RunMode::GuiApp;
 #endif
 
+    // ====================================================
     if (qobject_cast<QApplication*>(qapp)) {
+        QGuiApplication::setApplicationDisplayName(MUSE_APP_NAME_HUMAN_READABLE);
         QApplication::setWindowIcon(QIcon(QStringLiteral(":/resources/appIcon.png")));
     }
 
-    // ====================================================
     // Setup application
     // ====================================================
 

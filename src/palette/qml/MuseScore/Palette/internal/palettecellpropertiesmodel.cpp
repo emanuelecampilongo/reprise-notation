@@ -26,11 +26,12 @@
 
 using namespace mu::palette;
 
-void PaletteCellPropertiesModel::load(const QVariant& properties)
+void PaletteCellPropertiesModel::load(const QVariant& properties, bool detached)
 {
     QJsonDocument document = QJsonDocument::fromJson(properties.toByteArray());
     QVariantMap map = document.toVariant().toMap();
 
+    m_detached = detached;
     m_cellId = map["cellId"].toString();
     m_originConfig.name = map["name"].toString();
     m_originConfig.xOffset = map["xOffset"].toDouble();
@@ -49,7 +50,9 @@ void PaletteCellPropertiesModel::reject()
 
 void PaletteCellPropertiesModel::setConfig(const IPaletteConfiguration::PaletteCellConfig& config)
 {
-    configuration()->setPaletteCellConfig(m_cellId, config);
+    if (!m_detached) {
+        configuration()->setPaletteCellConfig(m_cellId, config);
+    }
 
     emit propertiesChanged();
 }

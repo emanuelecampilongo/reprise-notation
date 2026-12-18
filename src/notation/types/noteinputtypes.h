@@ -44,6 +44,13 @@ enum class NoteAddingMode : unsigned char
     InsertChord
 };
 
+// View-owned grace-entry options, with no keyboard or product policy.
+// A live disabled lease can release buffered graces at its next principal.
+struct GraceEntryOptions {
+    bool enabled = false;
+    engraving::NoteType noteType = engraving::NoteType::INVALID;
+};
+
 struct TupletOptions
 {
     engraving::Fraction ratio = { -1, -1 };

@@ -37,13 +37,16 @@ StyledDialogView {
     margins: 12
 
     property var properties
+    // A caller can edit a private draft without changing the user palette.
+    property bool detached: false
+    signal draftAccepted(var values)
 
     PaletteCellPropertiesModel {
         id: propertiesModel
     }
 
     Component.onCompleted: {
-        propertiesModel.load(root.properties)
+        propertiesModel.load(root.properties, root.detached)
     }
 
     NavigationPanel {
@@ -171,6 +174,11 @@ StyledDialogView {
                     propertiesModel.reject()
                     root.hide()
                 } else if (buttonId === ButtonBoxModel.Ok) {
+                    if (root.detached) {
+                        root.draftAccepted({name: propertiesModel.name, scale: propertiesModel.scaleFactor,
+                                            xOffset: propertiesModel.xOffset, yOffset: -propertiesModel.yOffset,
+                                            drawStaff: propertiesModel.drawStaff})
+                    }
                     root.hide()
                 }
             }

@@ -272,6 +272,7 @@
         {"command": "command://notation/add-figured-bass",  "sequences": ["Ctrl+G"]},
         {"command": "command://notation/add-duplet",  "sequences": ["Ctrl+2"]},
         {"command": "command://notation/add-triplet",  "sequences": ["Ctrl+3"]},
+        {"command": "command://notation/add-triplet-in-selected-duration", "sequences": [], "autorepeat": false},
         {"command": "command://notation/add-quadruplet",  "sequences": ["Ctrl+4"]},
         {"command": "command://notation/add-quintuplet",  "sequences": ["Ctrl+5"]},
         {"command": "command://notation/add-sextuplet",  "sequences": ["Ctrl+6"]},

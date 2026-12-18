@@ -40,6 +40,7 @@ class WelcomeDialogModel : public QObject, public muse::Contextable
 
     Q_PROPERTY(bool showOnStartup READ showOnStartup WRITE setShowOnStartup NOTIFY showOnStartupChanged)
 
+    Q_PROPERTY(bool repriseShowOnStartup READ repriseShowOnStartup NOTIFY repriseShowOnStartupChanged)
     QML_ELEMENT
 
     muse::GlobalInject<IAppShellConfiguration> configuration;
@@ -60,7 +61,12 @@ public:
     bool showOnStartup() const;
     void setShowOnStartup(bool show);
 
+    bool repriseShowOnStartup() const;
+    Q_INVOKABLE bool setRepriseShowOnStartup(bool show);
+    Q_INVOKABLE void finishRepriseWelcome();
+
 signals:
+    void repriseShowOnStartupChanged();
     void itemsChanged();
     void currentItemChanged();
     void showOnStartupChanged();

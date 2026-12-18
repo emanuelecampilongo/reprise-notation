@@ -30,11 +30,27 @@ namespace mu::project {
 class NotationReadersRegister : public INotationReadersRegister
 {
 public:
+    ~NotationReadersRegister() override;
+
     void reg(const std::vector<std::string>& suffixes, INotationReaderPtr reader) override;
     INotationReaderPtr reader(const std::string& suffix) override;
+    INotationReaderPtr nativeReader(const std::string& suffix) const override;
+    ExtensionRegistration registerExtensionReader(ExtensionFormat format, INotationReaderPtr reader,
+                                                  ExtensionEnabled isEnabled) override;
+    void withdrawExtensionReader(ExtensionRegistration registration) override;
+    std::vector<ExtensionFormat> activeExtensionFormats() const override;
 
 private:
+    class GuardedReader;
+    struct ExtensionEntry {
+        ExtensionFormat format;
+        std::shared_ptr<GuardedReader> reader;
+    };
+
+    static std::string normalizedExtensionSuffix(const std::string& suffix);
     std::map<std::string, INotationReaderPtr> m_readers;
+    std::map<ExtensionRegistration, ExtensionEntry> m_extensionReaders;
+    ExtensionRegistration m_nextExtensionRegistration = 1;
 };
 }
 

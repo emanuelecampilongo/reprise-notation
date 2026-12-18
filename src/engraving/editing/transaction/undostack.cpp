@@ -128,6 +128,7 @@ void UndoStack::beginTransaction(Score* score, const TranslatableString& actionN
         return;
     }
 
+    touchRevision();
     m_activeTransaction = new UndoableTransaction(score, actionName);
 }
 
@@ -205,6 +206,7 @@ void UndoStack::reopen()
     LOG_UNDO() << "curIdx: " << m_currentIndex << ", size: " << m_transactions.size();
     assert(m_activeTransaction == nullptr);
     assert(m_currentIndex > 0);
+    touchRevision();
     --m_currentIndex;
     m_activeTransaction = muse::takeAt(m_transactions, m_currentIndex);
     m_states.erase(m_states.begin() + m_currentIndex + 1);
@@ -225,6 +227,7 @@ void UndoStack::undo(EditData* ed)
         }
     }
     if (m_currentIndex) {
+        touchRevision();
         --m_currentIndex;
         assert(m_currentIndex < m_transactions.size());
         m_transactions[m_currentIndex]->undo();
@@ -235,6 +238,7 @@ void UndoStack::redo()
 {
     LOG_UNDO() << "called";
     if (canRedo()) {
+        touchRevision();
         m_transactions[m_currentIndex++]->redo();
     }
 }

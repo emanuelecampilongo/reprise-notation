@@ -22,6 +22,8 @@
 
 #include <gtest/gtest.h>
 
+#include <memory>
+
 #include "engraving/compat/scoreaccess.h"
 #include "engraving/dom/accidental.h"
 #include "engraving/dom/articulation.h"
@@ -38,6 +40,7 @@
 #include "engraving/dom/segment.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/stafftype.h"
+#include "engraving/dom/tie.h"
 #include "engraving/dom/tremolosinglechord.h"
 
 #include "engraving/editing/editnote.h"
@@ -728,6 +731,62 @@ TEST_F(Engraving_NoteTests, LongNoteAfterShort_183746)
     }
     Fraction breveTicks = TDuration(DurationType::V_BREVE).ticks();
     EXPECT_TRUE(totalTicks == breveTicks);   // total duration same as a breve
+}
+
+TEST_F(Engraving_NoteTests, SetExplicitExistingNoteTie)
+{
+    std::unique_ptr<MasterScore> score(ScoreRW::readScore(NOTE_DATA_DIR + u"empty.mscx"));
+    ASSERT_TRUE(score);
+    const Fraction quarter(1, 4);
+    for (int i = 0; i < 4; ++i) {
+        ChordRest* entry = chordRestAtTick(score.get(), Fraction(i, 4), 0);
+        ASSERT_TRUE(entry);
+        score->setNoteRest(entry->segment(), 0, NoteVal(i == 2 ? 62 : 60), quarter, DirectionV::AUTO);
+    }
+
+    auto getNote = [&](int i) -> Note* {
+        ChordRest* entry = chordRestAtTick(score.get(), Fraction(i, 4), 0);
+        return entry && entry->isChord() ? toChord(entry)->upNote() : nullptr;
+    };
+    Note* a = getNote(0);
+    Note* b = getNote(1);
+    Note* different = getNote(2);
+    Note* later = getNote(3);
+    ASSERT_TRUE(a && b && different && later);
+    score->select(b);
+    EXPECT_FALSE(EditTie::setExistingNoteTie(a, b, true)); // No active transaction.
+    EXPECT_TRUE(EditTie::setExistingNoteTie(a, b, true, true));
+    EXPECT_FALSE(a->tieFor());
+
+    score->startCmd(TranslatableString::untranslatable("Create explicit tie"));
+    EXPECT_FALSE(EditTie::setExistingNoteTie(b, a, true));
+    EXPECT_FALSE(EditTie::setExistingNoteTie(b, different, true));
+    EXPECT_FALSE(EditTie::setExistingNoteTie(b, later, true));
+    EXPECT_TRUE(EditTie::setExistingNoteTie(a, b, true));
+    EXPECT_FALSE(EditTie::setExistingNoteTie(a, b, true));
+    score->endCmd();
+    ASSERT_NE(a->tieFor(), nullptr);
+    EXPECT_EQ(a->tieFor(), b->tieBack());
+    EXPECT_EQ(a->tieFor()->endNote(), b);
+    EXPECT_EQ(score->selection().element(), b);
+
+    score->undoRedo(true, nullptr);
+    EXPECT_FALSE(a->tieFor());
+    EXPECT_FALSE(b->tieBack());
+    score->undoRedo(false, nullptr);
+    ASSERT_TRUE(a->tieFor());
+    EXPECT_EQ(a->tieFor(), b->tieBack());
+
+    EXPECT_TRUE(EditTie::setExistingNoteTie(a, b, false, true));
+    EXPECT_TRUE(a->tieFor());
+    score->startCmd(TranslatableString::untranslatable("Remove explicit tie"));
+    EXPECT_TRUE(EditTie::setExistingNoteTie(a, b, false));
+    score->endCmd();
+    EXPECT_FALSE(a->tieFor());
+    EXPECT_FALSE(b->tieBack());
+    score->undoRedo(true, nullptr);
+    ASSERT_TRUE(a->tieFor());
+    EXPECT_EQ(a->tieFor(), b->tieBack());
 }
 
 TEST_F(Engraving_NoteTests, PreserveLyricsOnRepitch)

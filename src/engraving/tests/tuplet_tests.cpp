@@ -21,6 +21,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <memory>
 
 #include "engraving/dom/chord.h"
 #include "engraving/dom/excerpt.h"
@@ -1028,6 +1029,73 @@ static std::vector<Tuplet*> addTupletsWithSelectedDurations(Score* score, const 
                                          /*autoBaseLen*/ true, TupletSelectedDuration::SUBDIVISION);
     });
     return tuplets;
+}
+
+TEST_F(Engraving_TupletTests, TripletFitsExistingNoteOrRestDuration)
+{
+    struct Case {
+        const char16_t* file;
+        size_t entryIndex;
+        Fraction duration;
+        bool rest;
+        int actual;
+    };
+    const Case cases[] = {
+        { u"tuplet1.mscx", 0, Fraction(1, 4), false, 3 },
+        { u"addTuplet.mscx", 1, Fraction(1, 2), true, 3 },
+        { u"tuplet1.mscx", 0, Fraction(1, 4), false, 5 },
+        { u"addTuplet.mscx", 1, Fraction(1, 2), true, 5 },
+    };
+    for (const Case& test : cases) {
+        const std::unique_ptr<MasterScore> score(ScoreRW::readScore(TUPLET_DATA_DIR + test.file));
+        ASSERT_TRUE(score);
+        auto* measure = measureAt(score.get(), 1);
+        ASSERT_TRUE(measure);
+        auto* source = chordRestAt(measure, test.entryIndex);
+        ASSERT_TRUE(source);
+        ASSERT_EQ(source->isRest(), test.rest);
+        ASSERT_EQ(source->ticks(), test.duration);
+        const auto start = source->tick();
+        const auto track = source->track();
+        const int pitch = test.rest ? -1 : toChord(source)->upNote()->pitch();
+        const auto originalRhythm = rhythm(measure);
+        const auto* neighbor = score->findCR(start + test.duration, track);
+        const auto neighborId = neighbor ? neighbor->eid() : EID::invalid();
+        score->select(source, SelectType::SINGLE);
+        std::vector<Tuplet*> tuplets;
+        score->transactionManager()->transaction(TranslatableString::untranslatable("Fit tuplet"), [&](Transaction& tx) {
+            tuplets = EditTuplet::addTuplets(tx, score.get(), Fraction(test.actual, 2), TupletNumberType::SHOW_NUMBER,
+                TupletBracketType::AUTO_BRACKET, test.actual == 3, TupletSelectedDuration::TUPLET_LENGTH);
+        });
+        ASSERT_EQ(tuplets.size(), 1);
+        auto* triplet = tuplets.front();
+        EXPECT_EQ(triplet->tick(), start);
+        EXPECT_EQ(triplet->endTick(), start + test.duration);
+        EXPECT_EQ(triplet->baseLen().fraction(), test.duration / Fraction(2, 1));
+        const auto& elements = triplet->elements();
+        ASSERT_EQ(elements.size(), static_cast<size_t>(test.actual));
+        EXPECT_EQ(triplet->ratio(), Fraction(test.actual, 2));
+        if (neighborId.isValid()) {
+            const auto* retained = score->findCR(start + test.duration, track);
+            ASSERT_TRUE(retained);
+            EXPECT_EQ(retained->eid(), neighborId);
+        }
+        EXPECT_EQ(elements.front()->isRest(), test.rest);
+        if (!test.rest) {
+            ASSERT_TRUE(elements.front()->isChord());
+            EXPECT_EQ(toChord(elements.front())->upNote()->pitch(), pitch);
+        }
+        EXPECT_TRUE(elements[1]->isRest());
+        EXPECT_TRUE(elements[2]->isRest());
+        for (const auto* element : elements) {
+            EXPECT_EQ(element->ticks(), test.duration / Fraction(2, 1));
+        }
+        score->undoRedo(true, nullptr);
+        const auto* restored = score->findCR(start, track);
+        ASSERT_TRUE(restored);
+        EXPECT_EQ(restored->ticks(), test.duration);
+        EXPECT_EQ(rhythm(measure), originalRhythm);
+    }
 }
 
 TEST_F(Engraving_TupletTests, addTupletsWithSelectedDurations)

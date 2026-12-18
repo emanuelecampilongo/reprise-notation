@@ -2,13 +2,39 @@
 #pragma once
 
 #include <memory>
+#include <vector>
+
+#include <QEvent>
+
+#include "draw/types/geometry.h"
 
 #include "modularity/imoduleinterface.h"
 
-class QEvent;
+class QKeyEvent;
 
 namespace mu::notation {
 class IControlledView;
+
+// Read-only logical coordinates for a view-owned note-input overlay.
+struct NoteInputOverlayGeometry {
+    muse::RectF entry;
+    double measureLeft = 0;
+    double measureWidth = 0;
+    double staffSpace = 0;
+    double referencePitchY = 0; // Displayed middle C.
+    double diatonicStepHeight = 0;
+};
+
+// An active editor may reserve clicks for positioning instead of using the
+// stock mouse-insert/remove handlers. The separate hover gate then leaves
+// native shadow-note previews hidden; ordinary note input keeps its defaults.
+enum class NoteInputPointerPolicy { Native, CursorOnly };
+
+constexpr bool blocksNativeNoteInputStart(NoteInputPointerPolicy policy, QEvent::Type type, Qt::MouseButton button)
+{
+    return policy == NoteInputPointerPolicy::CursorOnly && button != Qt::MiddleButton
+           && (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick);
+}
 
 class INotationViewInputHook
 {
@@ -17,6 +43,12 @@ public:
 
     // The hook owns every event it consumes, including the end of a captured gesture.
     virtual bool handleEvent(QEvent& event, bool canStartGesture) = 0;
+    // Separate opt-in invariant: normal pointer tools are never eligible in note input.
+    virtual void setNoteEntryContext(bool) { }
+    virtual void noteEntryModeChanged(bool) { }
+    virtual bool handleNoteEntryKey(const QKeyEvent&) { return false; }
+    virtual NoteInputPointerPolicy noteInputPointerPolicy() { return NoteInputPointerPolicy::Native; }
+    virtual std::vector<muse::RectF> noteInputOverlay(const NoteInputOverlayGeometry&) { return {}; }
     virtual void cancelGesture() = 0;
     virtual void mouseUngrabbed() = 0;
 };

@@ -22,6 +22,8 @@
 
 #include "notationcontextmenumodel.h"
 
+
+
 #include "types/translatablestring.h"
 
 #include "ui/view/iconcodes.h"
@@ -128,6 +130,24 @@ MenuItemList NotationContextMenuModel::makeDefaultCopyPasteItems()
 
 MenuItemList NotationContextMenuModel::makeMeasureItems()
 {
+    const auto contributed = measureContributions();
+    const auto contribution = contributed ? contributed->menu() : IMeasureContextMenuContributions::Menu{};
+    MenuItemList localItems;
+    if (!contribution.actions.empty() && !contribution.heading.empty()) {
+        auto* heading = new MenuItem(this);
+        heading->setId(QStringLiteral("measure-context-heading"));
+        heading->setTitle(TranslatableString::untranslatable(contribution.heading));
+        heading->setEnabled(false);
+        localItems << heading << makeSeparator();
+    }
+    for (const auto& action : contribution.actions) {
+        if (action.separatorBefore && !localItems.empty()) localItems << makeSeparator();
+        auto* item = makeMenuItem(action.command, TranslatableString::untranslatable(action.title));
+        if (!action.enabled) item->setEnabled(false);
+        localItems << item;
+    }
+    if (contribution.replacesDefault && !localItems.empty()) return localItems;
+
     MenuItemList items = {
         makeMenuItem(CUT_COMMAND),
         makeMenuItem(COPY_COMMAND),
@@ -160,6 +180,10 @@ MenuItemList NotationContextMenuModel::makeMeasureItems()
     items << makeSeparator();
     items << makeMenuItem(OPEN_MEASURE_PROPERTIES_COMMAND);
 
+    if (!localItems.empty()) {
+        items << makeSeparator();
+        items << localItems;
+    }
     return items;
 }
 

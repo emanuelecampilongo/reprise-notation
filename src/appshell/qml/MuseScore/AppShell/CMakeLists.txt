@@ -50,8 +50,6 @@ qt_add_qml_module(appshell_qml
         welcomedialogmodel.h
     QML_FILES
         AboutDialog.qml
-        AboutRepriseDialog.qml
-        RepriseIntroduction.qml
         AboutMusicXMLDialog.qml
         AppWindow.qml
         DevTools/CorruptScore/CorruptScoreDevTools.qml
@@ -77,6 +75,7 @@ qt_add_qml_module(appshell_qml
         HomePage/PluginsPage.qml
         MainToolBar.qml
         NotationPage/NotationPage.qml
+        NotationPage/OverflowToolBarRow.qml
         NotationPage/NotationStatusBar.qml
         NotationReviewPage/NotationReviewPage.qml
         NotationReviewPage/ReviewNotationView.qml
@@ -149,7 +148,7 @@ endif(NOT OS_IS_MAC)
 
 fixup_qml_module_dependencies(appshell_qml)
 
-target_link_libraries(appshell_qml PRIVATE muse::uicomponents_qml)
+target_link_libraries(appshell_qml PRIVATE muse::uicomponents_qml reprise_product_metadata)
 
 # Not adding this to the QML module because it isn't really part of the QML code
 qt_add_resources(appshell_qml appshell_qml_resources

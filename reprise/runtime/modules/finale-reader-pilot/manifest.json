@@ -1,0 +1,21 @@
+{
+  "uri": "extension://reprise/finale-reader-pilot",
+  "type": "macros",
+  "title": "Reprise Finale Reader (Pilot)",
+  "description": "Optional read-only structural import in concert pitch. Intended for testing; layout, custom symbols and linked parts are not preserved.",
+  "apiversion": 2,
+  "contributes": {
+    "reprise.reader.v1": [
+      {
+        "labels": {
+          "en": "Finale scores",
+          "it": "Partiture Finale"
+        },
+        "suffixes": ["musx"],
+        "preference": { "key": "finaleImportEnabled", "defaultEnabled": true },
+        "helper": "reprise-finale-reader.exe"
+      }
+    ]
+  },
+  "actions": []
+}

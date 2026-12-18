@@ -76,6 +76,7 @@ public:
     virtual muse::Ret togglePlay() = 0;
     virtual muse::Ret play(bool showErrors = true) = 0;
     virtual muse::Ret playFromSelection(bool showErrors = true) = 0;
+    virtual bool playFromStaff(const engraving::EngravingItem*, engraving::staff_idx_t) { return false; }
     virtual muse::Ret pause(bool select = false) = 0;
     virtual muse::Ret stop() = 0;
     virtual muse::Ret rewind(muse::secs_t secs) = 0;

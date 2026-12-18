@@ -432,6 +432,18 @@ void EditEnharmonicSpelling::changeEnharmonicSpelling(Score* score, bool both)
         return;
     }
 
+    std::vector<Note*> notes = score->selection().uniqueNotes();
+    for (Note* note : notes) {
+        changeNoteEnharmonicSpelling(note, both);
+    }
+}
+
+void EditEnharmonicSpelling::changeNoteEnharmonicSpelling(Note* note, bool both)
+{
+    if (!note || !note->staff()) {
+        return;
+    }
+
     static constexpr int tpcTable[36] = {
         26, 14,  2,        // 60  B#   C   Dbb
         21, 21,  9,        // 61  C#   C#  Db
@@ -447,45 +459,45 @@ void EditEnharmonicSpelling::changeEnharmonicSpelling(Score* score, bool both)
         31, 19,  7,        // 71  A##  B   Cb
     };
 
-    std::vector<Note*> notes = score->selection().uniqueNotes();
-    for (Note* note : notes) {
-        Staff* staff = note->staff();
-        if (note->originPart()->instrument(note->tick())->useDrumset()) {
+    Staff* staff = note->staff();
+    const Part* origin = note->originPart();
+    const auto* instrument = origin ? origin->instrument(note->tick()) : nullptr;
+    if (!instrument || instrument->useDrumset()) {
+        return;
+    }
+
+    if (staff->isTabStaff(note->tick())) {
+        int string = note->line() + (both ? 1 : -1);
+        const auto* strings = origin->stringData(note->tick(), staff->idx());
+        int fret = strings ? strings->fret(note->pitch(), string, staff) : -1;
+        if (fret != -1) {
+            note->undoChangeProperty(Pid::FRET, fret);
+            note->undoChangeProperty(Pid::STRING, string);
+        }
+        return;
+    }
+
+    int tpc = note->tpc();
+    for (int i = 0; i < 36; ++i) {
+        if (tpcTable[i] != tpc) {
             continue;
         }
 
-        if (staff->isTabStaff(note->tick())) {
-            int string = note->line() + (both ? 1 : -1);
-            int fret = note->originPart()->stringData(note->tick(), staff->idx())->fret(note->pitch(), string, staff);
-            if (fret != -1) {
-                note->undoChangeProperty(Pid::FRET, fret);
-                note->undoChangeProperty(Pid::STRING, string);
-            }
-            continue;
+        if ((i % 3) < 2) {
+            tpc = tpcTable[i] == tpcTable[i + 1] ? tpcTable[i + 2] : tpcTable[i + 1];
+        } else {
+            tpc = tpcTable[i - 2];
         }
+        break;
+    }
 
-        int tpc = note->tpc();
-        for (int i = 0; i < 36; ++i) {
-            if (tpcTable[i] != tpc) {
-                continue;
-            }
-
-            if ((i % 3) < 2) {
-                tpc = tpcTable[i] == tpcTable[i + 1] ? tpcTable[i + 2] : tpcTable[i + 1];
-            } else {
-                tpc = tpcTable[i - 2];
-            }
-            break;
-        }
-
-        note->undoSetTpc(tpc);
-        if (both || staff->part()->instrument(note->chord()->tick())->transpose().isZero()) {
-            int transposedTpc = note->transposeTpc(tpc);
-            if (note->concertPitch()) {
-                note->undoChangeProperty(Pid::TPC2, transposedTpc);
-            } else {
-                note->undoChangeProperty(Pid::TPC1, transposedTpc);
-            }
+    note->undoSetTpc(tpc);
+    if (both || staff->part()->instrument(note->chord()->tick())->transpose().isZero()) {
+        int transposedTpc = note->transposeTpc(tpc);
+        if (note->concertPitch()) {
+            note->undoChangeProperty(Pid::TPC2, transposedTpc);
+        } else {
+            note->undoChangeProperty(Pid::TPC1, transposedTpc);
         }
     }
 }

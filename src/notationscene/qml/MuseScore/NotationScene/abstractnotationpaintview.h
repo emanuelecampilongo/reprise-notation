@@ -279,6 +279,7 @@ private:
 
     void updateLoopMarkers();
     void updateShadowNoteVisibility();
+    bool cursorOnlyNoteInputPointer();
 
     const Page* pageByPoint(const muse::PointF& point) const;
     muse::PointF alignToCurrentPageBorder(const muse::RectF& showRect, const muse::PointF& pos) const;

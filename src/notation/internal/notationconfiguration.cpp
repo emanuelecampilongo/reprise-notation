@@ -271,7 +271,8 @@ void NotationConfiguration::init()
         m_defaultNoteInputMethodChanged.notify();
     });
 
-    settings()->setDefaultValue(ADD_ACCIDENTAL_ARTICULATIONS_DOTS_TO_NEXT_NOTE_ENTERED, Val(true));
+    // Reprise defaults to applying these marks to the previous note entered.
+    settings()->setDefaultValue(ADD_ACCIDENTAL_ARTICULATIONS_DOTS_TO_NEXT_NOTE_ENTERED, Val(false));
     settings()->valueChanged(ADD_ACCIDENTAL_ARTICULATIONS_DOTS_TO_NEXT_NOTE_ENTERED).onReceive(this, [this](const Val&) {
         m_addAccidentalDotsArticulationsToNextNoteEnteredChanged.notify();
     });

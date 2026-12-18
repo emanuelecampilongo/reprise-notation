@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <QUrl>
 #include <qqmlintegration.h>
 
 #include "async/asyncable.h"
@@ -34,7 +35,10 @@
 #include "notationscene/inotationsceneconfiguration.h"
 #include "braille/ibrailleconfiguration.h"
 #include "iappshellstate.h"
-#include "appshell/inotationtoolpanelprovider.h"
+#include "languages/ilanguagesconfiguration.h"
+#include "iextensiontoolbarvisibility.h"
+#include "iextensioninlinepanel.h"
+#include "iextensioninputactivity.h"
 #include "internal/iappshellcommandscontroller.h"
 
 namespace mu::appshell {
@@ -45,18 +49,26 @@ class NotationPageModel : public QObject, public muse::Contextable, public muse:
     Q_PROPERTY(bool isNavigatorVisible READ isNavigatorVisible NOTIFY isNavigatorVisibleChanged)
     Q_PROPERTY(bool isBraillePanelVisible READ isBraillePanelVisible NOTIFY isBraillePanelVisibleChanged)
 
-    Q_PROPERTY(QUrl contributedToolPanelSource READ contributedToolPanelSource CONSTANT)
-    Q_PROPERTY(QString contributedToolPanelTitle READ contributedToolPanelTitle CONSTANT)
-    Q_PROPERTY(bool contributedToolPanelVisible READ contributedToolPanelVisible NOTIFY contributedToolPanelVisibleChanged)
-    Q_PROPERTY(QUrl contributedSidePanelSource READ contributedSidePanelSource CONSTANT)
-    Q_PROPERTY(QString contributedSidePanelTitle READ contributedSidePanelTitle CONSTANT)
-    Q_PROPERTY(bool contributedSidePanelVisible READ contributedSidePanelVisible NOTIFY contributedToolPanelVisibleChanged)
+    Q_PROPERTY(QString extensionPanelTicket READ extensionPanelTicket NOTIFY extensionPanelChanged)
+    Q_PROPERTY(QString extensionPanelTitle READ extensionPanelTitle NOTIFY extensionPanelChanged)
+    Q_PROPERTY(bool extensionSelectionReady READ extensionSelectionReady NOTIFY extensionSelectionStateChanged)
+    Q_PROPERTY(QStringList extensionToolToolbarIds READ extensionToolToolbarIds NOTIFY extensionToolbarFilterChanged)
+    Q_PROPERTY(QStringList activeExtensionToolToolbarIds READ activeExtensionToolToolbarIds NOTIFY extensionSelectionStateChanged)
+    Q_PROPERTY(QStringList selectionReadyToolbarIds READ selectionReadyToolbarIds NOTIFY extensionToolbarFilterChanged)
+    Q_PROPERTY(QStringList hiddenExtensionToolbarIds READ hiddenExtensionToolbarIds NOTIFY extensionToolbarFilterChanged)
+    Q_PROPERTY(QStringList stackedExtensionToolbarIds READ stackedExtensionToolbarIds NOTIFY extensionToolbarFilterChanged)
+    Q_PROPERTY(bool compactStackedExtensionsToolbar READ compactStackedExtensionsToolbar NOTIFY extensionToolbarFilterChanged)
+    Q_PROPERTY(QString extensionToolbarLanguage READ extensionToolbarLanguage NOTIFY extensionToolbarFilterChanged)
 
     QML_ELEMENT
 
     muse::GlobalInject<notation::INotationSceneConfiguration> notationSceneConfiguration;
     muse::GlobalInject<braille::IBrailleConfiguration> brailleConfiguration;
+    muse::GlobalInject<muse::languages::ILanguagesConfiguration> languagesConfiguration;
     muse::ContextInject<muse::extensions::IExtensionsProvider> extensionsProvider = { this };
+    muse::ContextInject<IExtensionToolbarVisibility> extensionToolbarVisibility = { this };
+    muse::ContextInject<IExtensionInlinePanel> extensionInlinePanel = { this };
+    muse::ContextInject<IExtensionInputActivity> extensionInputActivity = { this };
     muse::ContextInject<IAppShellState> appShellState = { this };
     muse::ContextInject<muse::rcommand::ICommandDispatcher> commandDispatcher = { this };
     muse::ContextInject<muse::dock::IDockWindowProvider> dockWindowProvider = { this };
@@ -65,61 +77,35 @@ class NotationPageModel : public QObject, public muse::Contextable, public muse:
 public:
     explicit NotationPageModel(QObject* parent = nullptr);
 
-    QUrl contributedToolPanelSource() const
-    {
-        auto provider = muse::modularity::ioc(iocContext())->resolve<INotationToolPanelProvider>("appshell");
-        return provider ? provider->source() : QUrl();
-    }
-
-    QString contributedToolPanelTitle() const
-    {
-        auto provider = muse::modularity::ioc(iocContext())->resolve<INotationToolPanelProvider>("appshell");
-        return provider ? provider->title() : QString();
-    }
-
-    bool contributedToolPanelVisible() const
-    {
-        const auto provider = muse::modularity::ioc(iocContext())->resolve<INotationToolPanelProvider>("appshell");
-        return provider && provider->isVisible() && !provider->source().isEmpty();
-    }
-
     bool isNavigatorVisible() const;
-    QUrl contributedSidePanelSource() const
-    {
-        const auto provider = muse::modularity::ioc(iocContext())->resolve<INotationToolPanelProvider>("appshell");
-        return provider ? provider->sidePanelSource() : QUrl();
-    }
-
-    QString contributedSidePanelTitle() const
-    {
-        const auto provider = muse::modularity::ioc(iocContext())->resolve<INotationToolPanelProvider>("appshell");
-        return provider ? provider->sidePanelTitle() : QString();
-    }
-
-    bool contributedSidePanelVisible() const
-    {
-        const auto provider = muse::modularity::ioc(iocContext())->resolve<INotationToolPanelProvider>("appshell");
-        return provider && provider->sidePanelVisible();
-    }
-
-    Q_INVOKABLE void contributedSidePanelClosed()
-    {
-        const auto provider = muse::modularity::ioc(iocContext())->resolve<INotationToolPanelProvider>("appshell");
-        if (provider) {
-            provider->sidePanelClosed();
-        }
-    }
-
-    Q_INVOKABLE void openContributedSidePanel(const QString& name);
     bool isBraillePanelVisible() const;
 
     Q_INVOKABLE void init();
+    Q_INVOKABLE void setPageActive(bool active);
 
+    QString extensionPanelTicket() const;
+    QString extensionPanelTitle() const;
+    Q_INVOKABLE void openExtensionPanel(const QString& dockName);
+    Q_INVOKABLE void closeExtensionPanel();
     Q_INVOKABLE QString notationToolBarName() const;
     Q_INVOKABLE QString playbackToolBarName() const;
     Q_INVOKABLE QString undoRedoToolBarName() const;
     Q_INVOKABLE QString noteInputBarName() const;
     Q_INVOKABLE QString extensionsToolBarName() const;
+    Q_INVOKABLE QString stackedExtensionsToolBarName() const;
+    QStringList stackedExtensionToolbarIds() const;
+    QStringList selectionReadyToolbarIds() const;
+    QStringList extensionToolToolbarIds() const { return extensionToolToolbarIds(false); }
+    QStringList activeExtensionToolToolbarIds() const { return extensionToolToolbarIds(true); }
+    QStringList extensionToolToolbarIds(bool activeOnly) const;
+    bool extensionSelectionReady() const;
+    QStringList hiddenExtensionToolbarIds() const;
+    bool compactStackedExtensionsToolbar() const;
+    QString extensionToolbarLanguage() const;
+    Q_INVOKABLE QString extensionToolbarLabel(const QString& commandId, const QString& language, const QString& fallback) const;
+    Q_INVOKABLE bool extensionToolbarDividerBefore(const QString& commandId) const;
+    Q_INVOKABLE int extensionToolbarIcon(const QString& commandId) const;
+    Q_INVOKABLE QUrl extensionToolbarIconAsset(const QString& commandId) const;
 
     Q_INVOKABLE QString palettesPanelName() const;
     Q_INVOKABLE QString layoutPanelName() const;
@@ -135,8 +121,10 @@ public:
     Q_INVOKABLE QString statusBarName() const;
 
 signals:
+    void extensionToolbarFilterChanged();
+    void extensionPanelChanged();
+    void extensionSelectionStateChanged();
     void isNavigatorVisibleChanged();
-    void contributedToolPanelVisibleChanged();
     void isBraillePanelVisibleChanged();
 
 private:
@@ -150,6 +138,7 @@ private:
     void scheduleUpdateExtensionsToolBarVisibility();
     void doUpdateExtensionsToolBarVisibility();
 
+    bool m_pageActive = false;
     bool m_inited = false;
     bool m_updatePercussionPanelVisibilityScheduled = false;
     bool m_updateExtensionsToolBarVisibilityScheduled = false;

@@ -1,0 +1,25 @@
+{
+  "uri": "extension://reprise/key-picker",
+  "type": "macros",
+  "title": "Reprise Key Signature Picker",
+  "description": "Change the key signature across pitched staves from the selected measure.",
+  "apiversion": 2,
+  "actions": [
+    {
+      "code": "choose",
+      "title": "Key",
+      "icon": "KEY_SIGNATURE",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": true,
+      "path": "arm.js"
+    },
+    {
+      "code": "edit-selection",
+      "title": "Key (edit selection)",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": false,
+      "show_on_appmenu": true,
+      "path": "choose.js"
+    }
+  ]
+}

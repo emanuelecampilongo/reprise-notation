@@ -23,9 +23,11 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Layouts
 
 import Muse.Ui
 import Muse.UiComponents
+import Muse.GraphicalEffects
 import Muse.Dock
 import Muse.Extensions
 import MuseScore.AppShell
@@ -43,6 +45,18 @@ DockPage {
     uri: "musescore://notation"
 
     required property NavigationSection topToolbarKeyNavSec
+    property real toolbarViewportWidth: width
+    property real leadingToolbarWidth: 0
+
+    function dockedContentWidth(dock) {
+        return dock.visible && !dock.floating ? dock.contentWidth : 0
+    }
+
+    property bool pageActive: false
+    onPageActiveChanged: {
+        pageModel.setPageActive(pageActive)
+        Qt.callLater(extensionSidePanel.synchronize)
+    }
 
     property NotationPageModel pageModel: NotationPageModel {}
 
@@ -112,6 +126,207 @@ DockPage {
     ]
 
     property var notationView: null
+
+    component ExtensionToolbarContent: Item {
+        id: extensionContent
+        required property var dock
+        property bool stacked: false
+        readonly property bool compact: stacked && root.pageModel.compactStackedExtensionsToolbar
+        readonly property string toolbarLanguage: root.pageModel.extensionToolbarLanguage
+        readonly property real edgeInset: compact ? 6 : stacked ? 8 : 0
+        readonly property real verticalInset: compact ? 1 : edgeInset
+        function label(action) {
+            return action ? root.pageModel.extensionToolbarLabel(action.id, toolbarLanguage, action.title) : "";
+        }
+        implicitWidth: extensionsRow.implicitWidth + 2 * edgeInset
+        implicitHeight: extensionsRow.implicitHeight + 2 * verticalInset
+
+        ExtensionsToolBar {
+            id: extensionSource
+            visible: false
+        }
+
+        NavigationPanel {
+            id: extensionNavigation
+            name: extensionContent.stacked ? "StackedExtensionsToolBar" : "ExtensionsToolBar"
+            enabled: extensionContent.dock.visible && extensionContent.visible
+            accessible.name: qsTrc("appshell", "Extensions toolbar")
+            accessible.visualItem: extensionsRow
+            section: extensionContent.dock.navigationSection
+            order: extensionContent.stacked ? 0 : 4
+        }
+
+        OverflowToolBarRow {
+            id: extensionsRow
+            x: extensionContent.edgeInset
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: extensionContent.stacked ? 3 : 2
+            actions: {
+                const items = extensionSource.model?.items ?? []
+                const hidden = root.pageModel.hiddenExtensionToolbarIds
+                const stackedIds = root.pageModel.stackedExtensionToolbarIds
+                const visibleItems = []
+                for (let i = 0; i < items.length; ++i) {
+                    let suppressed = false
+                    for (let j = 0; j < hidden.length; ++j) {
+                        if (hidden[j] === items[i].id) {
+                            suppressed = true
+                            break
+                        }
+                    }
+                    let inStackedToolbar = false
+                    for (let j = 0; j < stackedIds.length; ++j) {
+                        if (stackedIds[j] === items[i].id) {
+                            inStackedToolbar = true
+                            break
+                        }
+                    }
+                    if (!suppressed && inStackedToolbar === extensionContent.stacked)
+                        visibleItems.push(items[i])
+                }
+                return visibleItems
+            }
+            // DockToolBar uses the content width as its minimum.
+            // Give it only the real budget, after reserving the
+            // native dock contents, four separators and its grip.
+            availableWidth: Math.max(overflowButtonWidth, extensionContent.stacked ? root.toolbarViewportWidth - 40 - 2 * extensionContent.edgeInset : extensionContent.dock.floating ? 400 :
+                                     root.toolbarViewportWidth - root.leadingToolbarWidth
+                                     - root.dockedContentWidth(notationToolBar)
+                                     - root.dockedContentWidth(playbackToolBar)
+                                     - root.dockedContentWidth(undoRedoToolBar) - 48)
+            actionComponent: Component {
+                StyledToolBarItem {
+                    id: extensionButton
+                    itemData: parent.actionData
+                    readonly property bool reportsSelectionMode: !!itemData
+                                                                && root.pageModel.selectionReadyToolbarIds.includes(itemData.id)
+                    readonly property bool reportsToolMode: !!itemData
+                                                           && root.pageModel.extensionToolToolbarIds.includes(itemData.id)
+                    Binding on accentButton {
+                        when: extensionButton.reportsSelectionMode || extensionButton.reportsToolMode
+                        value: extensionButton.reportsSelectionMode ? root.pageModel.extensionSelectionReady
+                               : root.pageModel.activeExtensionToolToolbarIds.includes(extensionButton.itemData?.id ?? "")
+                    }
+                    accessible.name: reportsSelectionMode || reportsToolMode
+                                     ? text + " " + (accentButton ? qsTrc("global", "On") : qsTrc("global", "Off"))
+                                     : text
+                    text: extensionContent.label(itemData)
+                    toolTipTitle: text
+                    Rectangle {
+                        visible: extensionContent.stacked && !!extensionButton.itemData
+                                 && extensionsRow.actions[0]?.id !== extensionButton.itemData.id
+                                 && root.pageModel.extensionToolbarDividerBefore(extensionButton.itemData.id)
+                        x: -2
+                        y: 6
+                        width: 1
+                        height: extensionButton.height - 12
+                        color: ui.theme.strokeColor
+                    }
+                    height: extensionContent.compact ? 49 : implicitHeight
+                    orientation: extensionContent.stacked ? Qt.Vertical : Qt.Horizontal
+                    margins: extensionContent.compact ? 7 : extensionContent.stacked ? 8 : (isNarrow ? 12 : 16)
+                    icon: itemData ? root.pageModel.extensionToolbarIcon(itemData.id) : IconCode.NONE
+                    readonly property url assetIcon: itemData ? root.pageModel.extensionToolbarIconAsset(itemData.id) : ""
+                    contentItem: assetIcon.toString().length > 0 ? assetContent : null
+                    Component {
+                        id: assetContent
+                        GridLayout {
+                            columns: extensionContent.stacked ? 1 : 2
+                            rowSpacing: extensionContent.compact ? 2 : extensionContent.stacked ? 1 : 4
+                            columnSpacing: 5
+                            Item {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredWidth: extensionContent.stacked ? 30 : 18
+                                Layout.preferredHeight: extensionContent.compact ? 28 : extensionContent.stacked ? 30 : 18
+                                Image {
+                                    id: mask
+                                    anchors.fill: parent
+                                    visible: false
+                                    source: extensionButton.assetIcon
+                                    sourceSize: Qt.size(48, 48)
+                                    fillMode: Image.PreserveAspectFit
+                                }
+                                EffectColorOverlay {
+                                    anchors.fill: mask
+                                    source: mask
+                                    color: extensionButton.iconColor
+                                }
+                            }
+                            StyledTextLabel {
+                                Layout.alignment: Qt.AlignHCenter
+                                visible: extensionButton.text.length > 0
+                                text: extensionButton.text
+                                font: {
+                                    if (!extensionContent.compact) return extensionButton.textFont;
+                                    return Qt.font({family: extensionButton.textFont.family, pixelSize: 11,
+                                                    weight: extensionButton.textFont.weight});
+                                }
+                            }
+                        }
+                    }
+                    navigation.panel: extensionNavigation
+                    navigation.column: parent.actionIndex
+                    navigation.enabled: extensionButton.enabled && extensionButton.visible
+                }
+            }
+
+            overflowComponent: Component {
+                FlatButton {
+                    id: more
+                    property var actions: parent.overflowActions
+                    property bool returnKeyboardFocus: false
+                    width: extensionsRow.overflowButtonWidth
+                    text: "\u2026"
+                    toolTipTitle: qsTrc("appshell", "More extension actions")
+                    accessible.name: toolTipTitle
+                    navigation.name: "ExtensionActionsOverflow"
+                    navigation.panel: extensionNavigation
+                    navigation.column: extensionsRow.visibleCount
+                    // Use the same menu and app key navigation as
+                    // other toolbar popup actions.
+                    onClicked: toggleMenu()
+
+                    function toggleMenu() {
+                        if (!overflowMenu.isMenuOpened)
+                            returnKeyboardFocus = navigation.active
+                        const items = actions.map(action => ({
+                            id: action.id, title: extensionContent.label(action), enabled: action.enabled,
+                            icon: root.pageModel.extensionToolbarIcon(action.id),
+                            checked: root.pageModel.selectionReadyToolbarIds.includes(action.id)
+                                     ? root.pageModel.extensionSelectionReady
+                                     : root.pageModel.extensionToolToolbarIds.includes(action.id)
+                                       ? root.pageModel.activeExtensionToolToolbarIds.includes(action.id) : action.checked,
+                            checkable: action.checkable || root.pageModel.selectionReadyToolbarIds.includes(action.id)
+                                       || root.pageModel.extensionToolToolbarIds.includes(action.id),
+                            shortcuts: action.shortcuts
+                        }))
+                        overflowMenu.toggleOpened(items)
+                    }
+
+                    onActionsChanged: overflowMenu.close()
+                    StyledMenuLoader {
+                        id: overflowMenu
+                        // Like the stock toolbar menu, use window/screen bounds.
+                        // The loader parent already positions the popup at this button.
+                        // An explicit button anchor caps StyledMenu at the button height.
+                        accessibleName: more.toolTipTitle
+                        onHandleMenuItem: function(id) {
+                            // Re-resolve the current live model:
+                            // an extension may have been disabled
+                            // while the menu was open.
+                            const item = more.actions.find(action => action.id === id && action.enabled)
+                            if (item) item.activate()
+                        }
+                        onClosed: {
+                            if (more.visible && more.returnKeyboardFocus)
+                                more.navigation.requestActive()
+                            more.returnKeyboardFocus = false
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     mainToolBars: [
         DockToolBar {
@@ -190,12 +405,7 @@ DockPage {
 
             navigationSection: root.topToolbarKeyNavSec
 
-            ExtensionsToolBar {
-                id: extToolBar
-
-                navigationPanel.section: extDockToolBar.navigationSection
-                navigationPanel.order: 4
-            }
+            ExtensionToolbarContent { dock: extDockToolBar }
         },
 
         DockToolBar {
@@ -243,51 +453,30 @@ DockPage {
             NoteInputBar {
                 orientation: noteInputBar.orientation
                 floating: noteInputBar.floating
-
                 maximumWidth: noteInputBar.width
                 maximumHeight: noteInputBar.height
-
                 navigationPanel.section: noteInputBar.navigationSection
                 navigationPanel.order: 1
             }
         },
 
         DockToolBar {
-            id: contributedTools
-
-            objectName: "contributedToolsPrimaryToolBar"
-            title: root.pageModel.contributedToolPanelTitle
+            id: stackedExtensionsToolBar
+            objectName: root.pageModel.stackedExtensionsToolBarName()
+            title: qsTrc("appshell", "Contributed tools")
             location: Location.Top
             orientation: Qt.Horizontal
             floatable: false
             closable: false
             resizable: false
             separatorsVisible: false
-            thickness: 64
+            thickness: root.pageModel.compactStackedExtensionsToolbar ? 51 : 72
+            visible: false
             navigationSection: root.noteInputKeyNavSec
 
-            readonly property bool contributionVisible: root.pageModel.contributedToolPanelVisible
-            visible: contributionVisible
-
-            onContributionVisibleChanged: {
-                if (inited) {
-                    if (contributionVisible) {
-                        open()
-                    } else {
-                        close()
-                    }
-                }
-            }
-
-            Loader {
-                Component.onCompleted: {
-                    if (root.pageModel.contributedToolPanelSource.toString().length > 0) {
-                        setSource(root.pageModel.contributedToolPanelSource, {
-                            navigationSection: contributedTools.navigationSection,
-                            navigationOrderStart: contributedTools.contentNavigationPanelOrderStart
-                        })
-                    }
-                }
+            ExtensionToolbarContent {
+                dock: stackedExtensionsToolBar
+                stacked: true
             }
         }
     ]
@@ -296,9 +485,11 @@ DockPage {
         DockPanel {
             id: palettesPanel
 
+            // Starting layout only; the docking system restores a saved workspace over this default.
+            visible: false
+
             objectName: root.pageModel.palettesPanelName()
             title: qsTrc("appshell", "Palettes")
-            visible: false
 
             navigationSection: root.navigationPanelSec(palettesPanel.location)
 
@@ -326,9 +517,11 @@ DockPage {
         DockPanel {
             id: layoutPanel
 
+            // Starting layout only; the docking system restores a saved workspace over this default.
+            visible: false
+
             objectName: root.pageModel.layoutPanelName()
             title: qsTrc("appshell", "Layout")
-            visible: false
 
             navigationSection: root.navigationPanelSec(layoutPanel.location)
 
@@ -356,9 +549,11 @@ DockPage {
         DockPanel {
             id: propertiesPanel
 
+            // Starting layout only; the docking system restores a saved workspace over this default.
+            visible: false
+
             objectName: root.pageModel.propertiesPanelName()
             title: qsTrc("appshell", "Properties")
-            visible: false
 
             navigationSection: root.navigationPanelSec(propertiesPanel.location)
 
@@ -380,54 +575,74 @@ DockPage {
             }
         },
 
-        // Keep Smart Shape with the native left panels when those are enabled.
+        // A transient trusted extension panel shares the native vertical dock group.
         DockPanel {
-            id: contributedSidePanel
-            objectName: "contributedSidePanel"
-            title: root.pageModel.contributedSidePanelTitle
-            visible: false
+            id: extensionSidePanel
+            objectName: "ExtensionSidePanel"
+            title: root.pageModel.extensionPanelTitle || qsTrc("appshell", "Extension panel")
             location: Location.Left
+            visible: false
             width: root.verticalPanelDefaultWidth
             minimumWidth: root.verticalPanelDefaultWidth
             maximumWidth: root.panelMaxDimension
             minimumHeight: root.panelMinDimension
             maximumHeight: root.panelMaxDimension
+            floatable: false
             groupName: root.verticalPanelsGroup
             dropDestinations: root.verticalPanelDropDestinations
             navigationSection: root.navigationPanelSec(location)
-            readonly property bool requested: root.pageModel.contributedSidePanelVisible
+
+            readonly property string ticket: root.pageModel.extensionPanelTicket
+            readonly property bool requested: root.pageActive && ticket.length > 0
 
             function synchronize() {
-                if (inited && requested !== isOpen()) {
-                    if (requested) {
-                        root.pageModel.openContributedSidePanel(objectName);
-                    } else {
-                        close();
-                    }
-                }
+                if (!inited || requested === isOpen())
+                    return
+                if (requested)
+                    root.pageModel.openExtensionPanel(objectName)
+                else
+                    close()
             }
 
             onRequestedChanged: Qt.callLater(synchronize)
             onInitedChanged: Qt.callLater(synchronize)
             onVisibleChanged: {
                 if (!visible && inited && requested) {
-                    Qt.callLater(function() {
-                        if (inited && requested && !isOpen()) {
-                            root.pageModel.contributedSidePanelClosed();
-                        }
-                    });
+                    Qt.callLater(() => {
+                        if (inited && requested && !isOpen())
+                            root.pageModel.closeExtensionPanel()
+                    })
                 }
             }
 
-            Loader {
-                anchors.fill: parent
-                Component.onCompleted: {
-                    const source = root.pageModel.contributedSidePanelSource;
-                    if (source.toString().length > 0) {
-                        setSource(source, {
-                            navigationSection: contributedSidePanel.navigationSection,
-                            navigationOrderStart: contributedSidePanel.contentNavigationPanelOrderStart
-                        });
+            // DockPanel's default property is a single lazily-instantiated
+            // Component, not a list. Keep the loader and hooks in that scope.
+            contentComponent: Component {
+                Loader {
+                    id: extensionView
+                    anchors.fill: parent
+                    active: extensionSidePanel.requested
+                    source: active ? "qrc:/qml/NotationPluginHost/ScopedInlinePanel.qml" : ""
+                    readonly property string currentTicket: extensionSidePanel.ticket
+
+                    function loadPanel() {
+                        if (item && currentTicket.length > 0) {
+                            item.showInternalHeader = false
+                            item.load(currentTicket)
+                        }
+                    }
+
+                    onCurrentTicketChanged: loadPanel()
+                    onLoaded: loadPanel()
+                    onStatusChanged: {
+                        if (status === Loader.Error)
+                            Qt.callLater(() => root.pageModel.closeExtensionPanel())
+                    }
+
+                    Connections {
+                        target: extensionView.item
+                        ignoreUnknownSignals: true
+                        function onCloseRequested() { root.pageModel.closeExtensionPanel() }
                     }
                 }
             }

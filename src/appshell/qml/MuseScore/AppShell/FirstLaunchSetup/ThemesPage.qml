@@ -31,12 +31,8 @@ import MuseScore.Preferences
 Page {
     id: root
 
-    title: qsTrc("appshell/gettingstarted", "Benvenuti in Reprise Notation")
-    explanation: introduction.text + "\n\n" + qsTrc("appshell/gettingstarted", "Scegli il tema per iniziare.")
-
-    RepriseIntroduction {
-        id: introduction
-    }
+    title: qsTrc("reprise/welcome", "Welcome to Reprise Notation")
+    explanation: qsTrc("appshell/gettingstarted", "Let’s get started by choosing a theme.")
 
     titleContentSpacing: model.isFollowSystemThemeAvailable ? 24 : 28
 

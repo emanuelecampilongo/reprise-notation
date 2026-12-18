@@ -23,7 +23,10 @@
 #define MU_NOTATION_NOTATIONNOTEINPUT_H
 
 #include "../inotationnoteinput.h"
+#include "pendinggraceentry.h"
 #include "modularity/ioc.h"
+#include <optional>
+
 #include "async/asyncable.h"
 #include "inotationconfiguration.h"
 #include "igetscore.h"
@@ -63,12 +66,18 @@ public:
 
     void addNote(const NoteInputParams& params, NoteAddingMode addingMode) override;
     void setDuration(DurationType duration) override;
+    bool prepareDuration(DurationType duration) override;
+    bool setTabInputString(int visualLine) override;
     void toggleRest() override;
     void toggleDots(int dots) override;
     muse::Ret putNote(const muse::PointF& pos, bool replace, bool insert) override;
     void removeNote(const muse::PointF& pos) override;
 
     void addTuplet(const TupletOptions& options) override;
+    bool setPointerTupletOptions(const std::shared_ptr<const TupletOptions>& options) override;
+    bool hasPointerTupletOptions(const std::shared_ptr<const TupletOptions>& options) const override;
+    bool setGraceEntryOptions(const std::shared_ptr<const GraceEntryOptions>& options) override;
+    bool hasGraceEntryOptions(const std::shared_ptr<const GraceEntryOptions>& options) const override;
 
     void addSlur(mu::engraving::Slur* slur) override;
     void resetSlur() override;
@@ -121,6 +130,9 @@ private:
     const IGetScore* m_getScore = nullptr;
     INotationInteraction* m_interaction = nullptr;
     INotationUndoStackPtr m_undoStack;
+    std::weak_ptr<const TupletOptions> m_pointerTupletOptions;
+    PendingGraceEntry m_pendingGrace;
+    std::optional<DurationType> m_preparedDuration;
 
     muse::async::Notification m_stateChanged;
     muse::async::Notification m_noteAdded;

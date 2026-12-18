@@ -25,5 +25,6 @@ import QtQuick
 Item {
     id: root
 
-    readonly property bool loading: false
+    signal started()
+    signal finished()
 }

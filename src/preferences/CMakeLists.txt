@@ -23,6 +23,7 @@ muse_create_module(preferences)
 target_sources(preferences PRIVATE
     preferencesmodule.cpp
     preferencesmodule.h
+    ipreferencespageprovider.h
 )
 
 add_subdirectory(qml/MuseScore/Preferences)

@@ -1,0 +1,152 @@
+{
+  "uri": "extension://reprise/product",
+  "type": "form",
+  "title": "Reprise Notation Plugin",
+  "thumbnail": "Thumbnail.png",
+  "category": "Reprise Notation Plugin",
+  "apiversion": 2,
+  "ui_context": "Any",
+  "modal": true,
+  "profilePointer": {
+    "profile": "finale27",
+    "module": "product-info",
+    "script": "finale-pointer.js",
+    "modifiers": "score"
+  },
+  "shortcutPresets": [
+    {
+      "id": "finale27",
+      "title": "Finale 27",
+      "asset": "finale27-1.3.json",
+      "initialDefault": true
+    }
+  ],
+  "contributes": {
+    "toolEscape": [{ "behavior": "release-and-clear" }],
+    "pointerOnNoteInput": [{ "behavior": "release" }],
+    "toolbarVisibility": [{"hideAllKey":"hideRepriseToolbar","actionOverridesKey":"toolbarButtonOverrides","moduleHiddenActionsKey":"hiddenToolbarActions"}],
+    "toolbarIcons": [
+      {
+        "code": "normal-mode",
+        "asset": "normal-mode.png"
+      },
+      {
+        "code": "clef-picker-choose",
+        "asset": "toolbar-clef.png"
+      },
+      {
+        "code": "meter-picker-choose",
+        "asset": "toolbar-meter.png"
+      },
+      {
+        "code": "key-picker-choose",
+        "asset": "toolbar-key.png"
+      },
+      {
+        "code": "speed-entry-computer-keyboard-toolbar",
+        "asset": "toolbar-speed.png"
+      },
+      {
+        "code": "smart-slur-toggle",
+        "asset": "toolbar-smart-shape.png"
+      },
+      {
+        "code": "metatools-articulations",
+        "asset": "toolbar-articulations.png"
+      },
+      {
+        "code": "metatools-expressions",
+        "asset": "toolbar-expressions.png"
+      },
+      {
+        "code": "volta-picker-choose",
+        "asset": "toolbar-repeats.png"
+      }
+    ],
+    "toolbarLabels": [
+      {
+        "code": "normal-mode",
+        "locale": "it",
+        "text": "Seleziona"
+      },
+      {
+        "code": "clef-picker-choose",
+        "locale": "it",
+        "text": "Chiave"
+      },
+      {
+        "code": "meter-picker-choose",
+        "locale": "it",
+        "text": "Metro"
+      },
+      {
+        "code": "key-picker-choose",
+        "locale": "it",
+        "text": "Tonalità"
+      },
+      {
+        "code": "speed-entry-computer-keyboard-toolbar",
+        "locale": "it",
+        "text": "Speed Entry"
+      },
+      {
+        "code": "smart-slur-toggle",
+        "locale": "it",
+        "text": "Smart Shape"
+      },
+      {
+        "code": "metatools-articulations",
+        "locale": "it",
+        "text": "Articolazioni"
+      },
+      {
+        "code": "metatools-expressions",
+        "locale": "it",
+        "text": "Espressioni"
+      },
+      {
+        "code": "volta-picker-choose",
+        "locale": "it",
+        "text": "Ripetizioni"
+      }
+    ],
+    "measureContextPolicy": [{"whenTool":"volta-picker/gesture.js","setting":"volta-picker-edit-selection","defaultVisible":true,"replaceDefault":true,"single:default":"Measure {first}","single:it":"Battuta {first}","span:default":"Measures {first}–{last}","span:it":"Battute {first}–{last}"}],
+    "measureContextMenu": [
+      {"code":"volta-picker-quick-simple","title:default":"Create a simple repeat","title:it":"Crea ritornello semplice","requiresNext":false,"separatorBefore":false},
+      {"code":"volta-picker-quick-pair","title:default":"Create first and second endings","title:it":"Crea prima e seconda volta","with-next:default":"Create first and second endings (Measure {next})","with-next:it":"Crea prima e seconda volta (Battuta {next})","requiresNext":true,"separatorBefore":false},
+      {"code":"volta-picker-quick-start","title:default":"Start repeat","title:it":"Inizio ritornello","requiresNext":false,"separatorBefore":false},
+      {"code":"volta-picker-quick-end","title:default":"End repeat","title:it":"Fine ritornello","requiresNext":false,"separatorBefore":false},
+      {"code":"volta-picker-quick-end-start","title:default":"End and start a repeat","title:it":"Fine e nuovo inizio ritornello","with-next:default":"End and start a repeat (Measure {next})","with-next:it":"Fine e nuovo inizio ritornello (Battuta {next})","requiresNext":true,"separatorBefore":false},
+      {"code":"volta-picker-quick-custom","title:default":"Create a custom ending…","title:it":"Crea volta personalizzata…","requiresNext":false,"separatorBefore":false},
+      {"code":"volta-picker-edit-selection","title:default":"All repeat symbols…","title:it":"Tutti i segni…","requiresNext":false,"separatorBefore":true}
+    ],
+    "toolbarDividers": [
+      {"before": "speed-entry-computer-keyboard-toolbar"},
+      {"before": "smart-slur-toggle"}
+    ],
+    "toolbarLayout": [
+      {
+        "style": "stacked",
+        "density": "compact"
+      }
+    ]
+  },
+  "actions": [
+    {
+      "code": "normal-mode",
+      "type": "macros",
+      "title": "Selection",
+      "ui_context": "ProjectOpened",
+      "modal": false,
+      "show_on_toolbar": true,
+      "show_on_appmenu": true,
+      "path": "normal-mode.js"
+    },
+    {
+      "code": "about",
+      "title": "Info",
+      "show_on_appmenu": true,
+      "path": "About.qml"
+    }
+  ]
+}
