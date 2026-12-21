@@ -111,7 +111,7 @@ Build a four-measure test with recognizable notes in each measure. Set a start r
 
 **Metatool exercise.** Open Configure Metatools and choose Articulations. Double-click an assigned row and choose a different assignment, then cancel. Reopen the section and confirm the old key is unchanged. Repeat and accept, then press **OK** in the main Preferences window; test on a short passage by holding the assigned key with the corresponding tool active and clicking the note. Test the same key with Expressions active and compare its independent assignment. If it does nothing, check whether assigned keys are enabled for that tool before editing the native profile.
 
-![Configure Metatools in Reprise preferences.](images/10-metatools.png)
+**Configure Metatools** opens a separate dialog. The **Keyboard** preferences tab remains available when you close it.
 
 ### Diagnose pointer gestures without altering the source score
 
