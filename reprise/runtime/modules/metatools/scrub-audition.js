@@ -11,13 +11,18 @@ function reset() {
 function visit(host, x, y) {
     const sample = host.sampleOnset(x, y);
     if (!sample || !sample.onset) {
-        last = ""; // Returning from outside the score can preview again.
+        if (last) host.stopHeldAudition();
+        last = "";
         return false;
     }
-    if (staffOnly && !sample.sameStaff) return false;
+    if (staffOnly && !sample.sameStaff) {
+        if (last) host.stopHeldAudition();
+        last = "";
+        return false;
+    }
     if (last !== sample.onset) {
         last = sample.onset;
-        host.auditionSampledOnset(staffOnly, 160);
+        host.holdSampledOnset(staffOnly);
     }
     // A valid but silent onset is a valid scrub position.
     return true;

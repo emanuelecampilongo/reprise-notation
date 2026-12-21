@@ -103,6 +103,8 @@ For copyable calls and context, start with [Callable Reprise examples](callable-
     Q_INVOKABLE bool commitSpanToNextEntry(const QString& kind, bool includeRests)
     Q_INVOKABLE QVariantMap sampleOnset(qreal x, qreal y)
     Q_INVOKABLE bool auditionSampledOnset(bool selectedStaffOnly, int milliseconds)
+    Q_INVOKABLE bool holdSampledOnset(bool selectedStaffOnly)
+    Q_INVOKABLE void stopHeldAudition()
     Q_INVOKABLE bool playFromSampledOnset(bool selectedStaffOnly)
     Q_INVOKABLE bool enterNoteInputAtCapturedPosition(bool byDuration = false)
     Q_INVOKABLE QVariant displayedStepAt(qreal viewY) const

@@ -199,15 +199,18 @@ DockPage {
                     id: extensionButton
                     itemData: parent.actionData
                     readonly property bool reportsSelectionMode: !!itemData
-                                                                && root.pageModel.selectionReadyToolbarIds.includes(itemData.id)
+                                                                && root.pageModel.selectionModeToolbarIds.includes(itemData.id)
+                    readonly property bool reportsSelectionReady: !!itemData
+                                                                 && root.pageModel.selectionReadyToolbarIds.includes(itemData.id)
                     readonly property bool reportsToolMode: !!itemData
                                                            && root.pageModel.extensionToolToolbarIds.includes(itemData.id)
                     Binding on accentButton {
-                        when: extensionButton.reportsSelectionMode || extensionButton.reportsToolMode
-                        value: extensionButton.reportsSelectionMode ? root.pageModel.extensionSelectionReady
+                        when: extensionButton.reportsSelectionMode || extensionButton.reportsSelectionReady || extensionButton.reportsToolMode
+                        value: extensionButton.reportsSelectionMode ? root.pageModel.extensionSelectionMode
+                               : extensionButton.reportsSelectionReady ? root.pageModel.extensionSelectionReady
                                : root.pageModel.activeExtensionToolToolbarIds.includes(extensionButton.itemData?.id ?? "")
                     }
-                    accessible.name: reportsSelectionMode || reportsToolMode
+                    accessible.name: reportsSelectionMode || reportsSelectionReady || reportsToolMode
                                      ? text + " " + (accentButton ? qsTrc("global", "On") : qsTrc("global", "Off"))
                                      : text
                     text: extensionContent.label(itemData)
@@ -292,12 +295,14 @@ DockPage {
                         const items = actions.map(action => ({
                             id: action.id, title: extensionContent.label(action), enabled: action.enabled,
                             icon: root.pageModel.extensionToolbarIcon(action.id),
-                            checked: root.pageModel.selectionReadyToolbarIds.includes(action.id)
-                                     ? root.pageModel.extensionSelectionReady
+                            checked: root.pageModel.selectionModeToolbarIds.includes(action.id)
+                                     ? root.pageModel.extensionSelectionMode
+                                     : root.pageModel.selectionReadyToolbarIds.includes(action.id)
+                                       ? root.pageModel.extensionSelectionReady
                                      : root.pageModel.extensionToolToolbarIds.includes(action.id)
                                        ? root.pageModel.activeExtensionToolToolbarIds.includes(action.id) : action.checked,
-                            checkable: action.checkable || root.pageModel.selectionReadyToolbarIds.includes(action.id)
-                                       || root.pageModel.extensionToolToolbarIds.includes(action.id),
+                            checkable: action.checkable || root.pageModel.selectionModeToolbarIds.includes(action.id)
+                                       || root.pageModel.selectionReadyToolbarIds.includes(action.id) || root.pageModel.extensionToolToolbarIds.includes(action.id),
                             shortcuts: action.shortcuts
                         }))
                         overflowMenu.toggleOpened(items)

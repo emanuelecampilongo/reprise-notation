@@ -324,24 +324,25 @@ function choosePendingOrTab(input) {
 ```
 
 - **Prepare duration:** supported spelling values are the nine strings above. The host changes the *pending* duration, not a selected note/rest, and creates no Undo step. The native service can retain pending duration into the next by-note-name entry session. The selection-mode acceptance, modifier/laptop handling and optional Boolean `rest` differ from this minimal example: `rest` is accepted only in active note input. In contrast, `retime-selected-entry` needs a valid timed target and can change the score. Test selection vs active entry, wrong method, invalid value, and no score mutation until actual insertion.
+- **Start Simple Entry from Selection:** the host offers the selection-keypad input method with a physical keypad digit. The installed policy maps a plain Num+1 through Num+8 to a start-simple-entry request with the corresponding duration name when no contextual binding takes precedence. The host checks score/view eligibility and native shortcut conflicts, prepares the duration and enters by-note-name input without writing a note. Test the same key with a selected note, an empty selection and an active competing tool.
 - **Set TAB string:** zero-based visual string index, checked against actual eligible staff and tuning. The native operation returns false on an unavailable string. A recognized but unavailable in-range string request can be consumed without an edit; it is deliberately not replayed as a fret shortcut. On other staves or with opt-in off, return null from policy and keep the native path. Test in opposite string directions, an unavailable string on a short instrument, and preservation of existing fret/selection content.
 - **Enter open fret:** `enter-fret(0)` is a separate score operation on the current valid TAB string, not an alias for moving the cursor. Verify that only this operation creates an Undo entry. Invalid tuning/fret cannot be treated as a successful edit simply because the key was consumed.
 
 ### Distinguish a written duration from the pending tool
 
-The installed profile can reply to its existing key callback with `{kind:"toggle-selected-dot"}` for a plain `.` or `Num+.` with a timed entry, and `{kind:"toggle-pending-dots"}` for the modified shortcut. The former uses the actual entry duration, not the toolbar duration. A denied in-place edit does not replay the key as a native duration change.
+The installed profile can return a toggle-selected-dot request for a plain period or keypad decimal, or toggle-pending-dots for the modified shortcut. The written-entry toggle uses the actual entry length, not the toolbar duration. In active by-note-name entry, unmodified keypad decimal uses the scoped native duration edit, which can trim or remove an overlapping following entry in that voice. The main-keyboard period retains the constrained in-place edit. A declined operation does not replay the key as a different edit.
 
 The optional synchronous pointer callback receives facts about a verified notehead hit, not a mutable score element:
 
 ```js
 function profileNoteInputPointer(input) {
     return input.inputMethod === "by-note-name" && input.staffGroup === "standard"
-        && input.target === "notehead" && input.preparedIsShorter === true
+        && input.target === "notehead" && (input.preparedIsShorter || input.preparedIsLonger)
         ? "retime-to-prepared-duration" : "";
 }
 ```
 
-This opt-in can shorten the whole chord in one Undo step, leaving its pitches and neighbouring onsets intact. The host can refuse a rhythm it cannot safely shorten in place. A click at another pitch or from another input mode is not this command.
+This opt-in applies the host’s native duration change to the whole chord in one Undo step. Shortening fills the released time with rests; lengthening can trim or remove following entries on the same voice. A click at another pitch, with the same duration, or from another input mode is not this command.
 
 Ordinary pointer tools can opt into mutually exclusive note entry through the installed manifest:
 

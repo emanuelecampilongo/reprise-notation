@@ -4,6 +4,8 @@
 
 ## Enter notes with Simple Entry or Speed Entry
 
+With the Finale 27 profile, score focus, and no active entry tool, press **Num+1–8** (with Num Lock on) from **Selection** to enter Simple Entry with that duration ready. This does not insert a note or change the duration of a selected note. Other tools and conflicting personalized shortcuts keep their own bindings.
+
 The **Finale 27** shortcut profile adds contextual controls. It does not replace the ordinary MuseScore workflow or reproduce every Finale command. Open **Preferences > Shortcuts** to check the active profile. Keep the score focused when trying the examples; a text field, another tool or a dialog can have a different key map.
 
 ### Simple Entry: select an entry or prepare the next one
@@ -23,9 +25,9 @@ Turn on **Laptop keys for Finale 27 Simple Entry** in Reprise preferences if you
 
 
 
-**Change a written duration without splitting the note:** In Simple Entry, choose a shorter duration and click directly on a written notehead. For example, choose an eighth note and click a quarter-note chord. The entire chord is shortened in place without adding a second chord. Click at a different pitch to use the usual insertion. Reprise can decline changes that would cut an unsupported tuplet, linked entry or other complex rhythm.
+**Change a written duration:** In Simple Entry, choose a different duration and click directly on a written notehead. The new duration applies to the whole chord without changing its pitches. A shorter value leaves a rest in the freed space. A longer value can shorten or remove following entries in the same voice, following MuseScore’s native duration edit. Undo restores the original rhythm in one step. Clicking at a different pitch still uses normal insertion.
 
-With a written quarter note selected after input, press **.** or the keypad decimal key to make it a dotted quarter, even if the toolbar shows an eighth note. **Ctrl+keypad decimal** changes the pending dot for the next entry instead. An edit that cannot fit safely without replacing neighbouring music is not replayed as a native rhythm change.
+In **Simple Entry**, press the **keypad decimal** on a selected entry to add or remove a single dot on the written note, even if the input cursor has moved ahead or the toolbar shows a different duration. The normal MuseScore duration edit shortens or removes an overlapping next note in that voice. Press **Undo** to restore both. **Ctrl+keypad decimal** still changes the pending dot for the next entry. The main-keyboard period and Speed Entry retain their existing behavior.
 
 Selecting an ordinary Reprise tool such as **Meter** while entering notes leaves note input and activates that tool. Now double-click a measure to edit it without entering another note.
 

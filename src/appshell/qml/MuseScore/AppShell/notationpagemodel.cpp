@@ -370,7 +370,18 @@ bool NotationPageModel::extensionSelectionReady() const
            && !interaction->isGripEditStarted() && interaction->selection()->isNone();
 }
 
-QStringList NotationPageModel::selectionReadyToolbarIds() const
+bool NotationPageModel::extensionSelectionMode() const
+{
+    const auto notation = projectSession()->currentNotation();
+    const auto interaction = notation ? notation->interaction() : nullptr;
+    if (!interaction || !interaction->noteInput()) return false;
+    const auto input = extensionInputActivity();
+    // Selection is the default interaction mode, not the absence of a selection.
+    return !(input && input->hasActiveTool()) && !interaction->noteInput()->isNoteInputMode()
+           && !interaction->isTextEditingStarted();
+}
+
+QStringList NotationPageModel::selectionToolbarIds(const char* state) const
 {
     QStringList ids;
     for (const auto& bundle : extensionsProvider()->manifestList(muse::extensions::Filter::Enabled)) {
@@ -378,7 +389,7 @@ QStringList NotationPageModel::selectionReadyToolbarIds() const
         if (entries == bundle.contributes.end() || entries->second.size() > 32) continue;
         for (const auto& row : entries->second) {
             if (row.size() != 2 || !row.contains("code") || !row.contains("when")
-                || row.at("when").toString() != "selection-ready") continue;
+                || row.at("when").toString() != state) continue;
             const auto code = row.at("code").toString();
             const auto action = bundle.action(code);
             if (action.isValid() && action.showOnToolbar) {

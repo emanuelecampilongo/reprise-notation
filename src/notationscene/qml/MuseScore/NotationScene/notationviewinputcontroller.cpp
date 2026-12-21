@@ -651,14 +651,17 @@ void NotationViewInputController::mousePressEvent(QMouseEvent* event, Qt::MouseB
     };
 
     m_shouldStartEditOnLeftClickRelease = false;
+    m_shouldStartFrameEditOnLeftClickRelease = false;
+    m_shouldSelectOnLeftClickRelease = false;
     m_ignoreNextMouseContextMenuEvent = false;
 
     const bool maySelectRectangle = event->source() == Qt::MouseEventNotSynthesized
                                     && event->buttons() == button && !readonly() && !m_view->isNoteEnterMode()
-                                    && !playbackController()->isPlaying() && !viewInteraction()->isGripEditStarted()
+                                    && !playbackController()->isPlaying()
                                     && !viewInteraction()->isTextEditingStarted() && !viewInteraction()->isDragStarted()
                                     && (event->modifiers() == Qt::NoModifier || event->modifiers() == Qt::ShiftModifier);
-    if (maySelectRectangle && button == Qt::RightButton && rectangleButtons.testFlag(button)) {
+    if (maySelectRectangle && button == Qt::RightButton && rectangleButtons.testFlag(button)
+        && !viewInteraction()->isGripEditStarted()) {
         m_mouseDownInfo.dragAction = MouseDownInfo::RightRectangle;
         // Qt can send the mouse context-menu event on press or on release.
         // Delay it until we know this was a click, not a rectangle.
@@ -739,9 +742,12 @@ void NotationViewInputController::mousePressEvent(QMouseEvent* event, Qt::MouseB
         return;
     }
 
+    // Test the grip state after mousePress_considerGrip: a press elsewhere
+    // releases the previous grip, while a press directly on a grip returns above.
     if (maySelectRectangle && button == Qt::LeftButton && rectangleButtons.testFlag(button)
+        && !viewInteraction()->isGripEditStarted()
         && (!ctx.hitElement || ctx.hitElement->isNote() || ctx.hitElement->isRest()
-            || ctx.hitElement->isMeasure() || ctx.hitElement->isStaffLines() || !ctx.hitElement->isMovable())) {
+            || ctx.hitElement->isMeasure() || ctx.hitElement->isStaffLines() || ctx.hitElement->isVBox() || !ctx.hitElement->isMovable())) {
         m_mouseDownInfo.dragAction = MouseDownInfo::LeftRectangle;
     }
 
@@ -987,7 +993,13 @@ void NotationViewInputController::handleLeftClick(const ClickContext& ctx)
     // If it is the only selected element, start editing if needed
     if (ctx.hitElement == viewInteraction()->selection()->element()
         && ctx.hitElement->needStartEditingAfterSelecting()) {
-        viewInteraction()->startEditElement(ctx.hitElement);
+        if (m_mouseDownInfo.dragAction == MouseDownInfo::LeftRectangle && ctx.hitElement->isVBox()) {
+            // Merely selecting a vertical frame starts its default resize
+            // grip. Wait to distinguish a click from a rectangle drag.
+            m_shouldStartFrameEditOnLeftClickRelease = true;
+        } else {
+            viewInteraction()->startEditElement(ctx.hitElement);
+        }
     }
 
     if (ctx.hitElement->isPlayable()) {
@@ -1115,6 +1127,7 @@ void NotationViewInputController::mouseMoveEvent(QMouseEvent* event)
         if (event->buttons() != button) return;
         m_shouldSelectOnLeftClickRelease = false;
         m_shouldStartEditOnLeftClickRelease = false;
+        m_shouldStartFrameEditOnLeftClickRelease = false;
         m_view->hideContextMenu();
         m_view->hideElementPopup();
         if (!viewInteraction()->isDragStarted()) {
@@ -1252,6 +1265,7 @@ void NotationViewInputController::mouseReleaseEvent(QMouseEvent* event)
 
     DEFER {
         m_mouseDownInfo.dragAction = MouseDownInfo::Nothing;
+        m_shouldStartFrameEditOnLeftClickRelease = false;
         m_view->asItem()->setCursor(QCursor());
     };
 
@@ -1278,7 +1292,12 @@ void NotationViewInputController::mouseReleaseEvent(QMouseEvent* event)
         }
     }
 
-    if (event->button() == Qt::LeftButton && event->modifiers() == Qt::NoModifier) {
+    if (event->button() == Qt::LeftButton && m_shouldStartFrameEditOnLeftClickRelease
+        && !interaction->isDragStarted() && !m_view->isNoteEnterMode() && !playbackController()->isPlaying()
+        && (event->modifiers() == Qt::NoModifier || event->modifiers() == Qt::ShiftModifier)
+        && hitElement && hitElement == interaction->selection()->element()) {
+        interaction->startEditElement(interaction->selection()->element());
+    } else if (event->button() == Qt::LeftButton && event->modifiers() == Qt::NoModifier) {
         handleLeftClickRelease(event->pos());
     }
 

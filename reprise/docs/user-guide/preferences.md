@@ -76,8 +76,8 @@ Open **Preferences > Reprise Notation > Editing and mouse**. Expand **Selection 
 | Select a rectangle with the right button | Drag to select in the editable score, even without a Reprise tool. A right click still opens the context menu. | The right button only runs its native behavior. |
 | Open Articulations on a single click | With the Articulations tool, click a note or rest with no matching markings to choose an articulation. Requires the left rectangle and filtered selection options. | The single click only selects; a rectangle can still target entries. |
 | Add a slur to the next note with a double-click | With Slur selected in Smart Shape, double-click a note to add a slur to the immediately following note in the same voice, when present. | Use the usual second-click drag. |
-| Apply the keypad dot to the written duration | The dot modifies the written duration of the selected entry. A quarter note stays a quarter note even if an eighth note is prepared. | The keystroke returns to the active profile and MuseScore input behavior. |
-| Shorten the clicked note or chord in place | In Simple Entry, click an existing notehead while a shorter duration is prepared; Reprise keeps the onset and pitches. An incompatible edit is refused rather than duplicated. | MuseScore handles the click. |
+| Keep the written duration when adding a dot with the keypad | A dot uses the selected entry’s written base duration, not the value prepared in the toolbar. In Simple Entry the keypad decimal can shorten or remove an overlapping entry in that voice; Undo restores the original rhythm. | The keystroke returns to the active profile and MuseScore input behavior. |
+| Change the duration of a written note or chord by clicking its notehead | In Simple Entry, click an existing notehead with a different duration prepared. A longer duration can overwrite following entries in the same voice. | MuseScore handles the click. |
 | Keep tools and note entry exclusive | Arming a Reprise notation tool leaves note entry; returning to entry releases that tool. | No automatic switch is requested. |
 | Escape returns to Selection | Escape releases the active Reprise tool and clears the selection. | Escape keeps its native behavior. |
 | Keep the selected measures on double-click with Expressions | Expressions can use the selected notes or region. For Articulations, drag around the entries instead. | Expressions targets an individual entry when supported. |
@@ -86,7 +86,7 @@ Open **Preferences > Reprise Notation > Editing and mouse**. Expand **Selection 
 | Finale-style copy gestures | Enables the Ctrl-click gestures, including filtered copy and multiple paste. | The active profile's native commands handle those clicks. |
 | Copy a partial range with Ctrl-click | Ctrl-click can copy a compatible partial range at the original beat offsets. | Ctrl-click copies complete measures only, if copy gestures are still enabled. |
 | Play from a click with Space held | Hold Space (or Shift+Space for one staff) and click a score position. | The active profile handles Space normally. |
-| Audition under the pointer with Ctrl+Space | Hold Ctrl+Space (or Ctrl+Shift+Space for one staff) and move the pointer without clicking. | The native shortcut can take precedence. |
+| Audition under the pointer with Ctrl+Space | Hold Ctrl+Space (or Ctrl+Shift+Space for one staff) and move the pointer without clicking. Also works in Simple Entry and Speed Entry without moving the caret or entering notes. | The native shortcut can take precedence. |
 
 #### Score changes
 

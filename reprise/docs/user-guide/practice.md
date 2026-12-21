@@ -9,7 +9,7 @@ The Finale-style pointer gestures depend on the enabled Reprise plugin, the **Fi
 - Select a complete measure or a compatible partial range, then **Ctrl+click** the destination measure. The copy keeps the original beat positions. For example, a range on beats 2–3 still lands on beats 2–3 even if you click near beat 4. The destination still needs compatible rhythm and meter.
 - **Ctrl+Shift+click** opens filtered copy for compatible source and destination measures. Select the marks you mean to transfer. This is the option to try when you want to keep the target pitches and rhythm.
 - **Ctrl+left Alt+click** opens the multiple-copy options. Choose the number and direction with care. Right Alt/AltGr is not the same gesture.
-- With playback stopped, hold **Space** and click a score position to start there, or hold **Shift+Space** for the clicked staff. Hold **Ctrl+Space** over a beat to hear it without clicking, then move the pointer horizontally to hear the score at your own pace. Hold **Ctrl+Shift+Space** to hear only the staff under the pointer. An ordinary playback shortcut without a pointer action keeps its regular purpose.
+- With playback stopped, hold **Space** and click a score position to start there, or hold **Shift+Space** for the clicked staff. Hold **Ctrl+Space** over a beat to hear it without clicking, then move the pointer horizontally to hear the score at your own pace. Hold **Ctrl+Shift+Space** to hear only the staff under the pointer. The Ctrl-based audition also works during note entry. With a sustaining instrument, the preview stops when you leave a valid note, move to a new onset, or release the shortcut. Ordinary playback is separate from this audition.
 
 **Example:** Put different notes into two compatible measures. Add an articulation to the first, then use filtered copy to transfer the articulation to the second. Inspect the notes, then use Undo to confirm the copy was one operation. If the filter is unavailable for the selection, use standard MuseScore copy and paste rather than assuming any averted gesture made an edit.
 
@@ -82,6 +82,8 @@ Build a four-measure test with recognizable notes in each measure. Set a start r
 
 | Context | Key | Result and limit |
 | --- | --- | --- |
+| Selection, Finale 27 profile | **Num+1–8** | Start Simple Entry with the selected duration without writing a note. |
+| Standard Simple Entry, note input | **Num+.** | Toggle a dot on the written entry. A longer value can trim overlapping notes in the same voice; Undo restores them. |
 | Standard Simple Entry, note input | **Ctrl+Num+1–8** | Prepare a rest and its duration; this is not a Speed Entry shortcut. |
 | Standard Simple Entry, note input | **Ctrl+Num+.** or **Shift+.** | Toggle a dot on the pending entry, not on earlier score material. |
 | Simple Entry, note input | **Alt+R** | Toggle the pending rest state. |

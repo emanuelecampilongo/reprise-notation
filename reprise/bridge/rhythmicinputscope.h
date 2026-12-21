@@ -12,6 +12,7 @@
 namespace mu::engraving {
 class Chord;
 class ChordRest;
+class Note;
 class Score;
 class Segment;
 }
@@ -32,6 +33,12 @@ mu::engraving::leasedinput::EntryResult replacePlainChordWithRest(mu::engraving:
 
 // Mouse-hit targets may differ from the previously selected entry.
 enum class ExplicitEntryTarget { CurrentSelection, VerifiedPointer };
+
+// Apply the host's ordinary duration edit, with its native gap handling.
+mu::engraving::leasedinput::EntryResult retimeSelectedEntryWithNativeGap(
+    mu::engraving::ChordRest& entry, mu::notation::INotationUndoStack& undo, const mu::engraving::TDuration& duration);
+mu::engraving::leasedinput::EntryResult retimePointerNoteWithNativeGap(
+    mu::engraving::Note& note, mu::notation::INotationUndoStack& undo, const mu::engraving::TDuration& duration);
 mu::engraving::leasedinput::EntryResult retimeExplicitEntry(mu::engraving::ChordRest& entry,
                                                             mu::notation::INotationUndoStack& undo,
                                                             const mu::engraving::TDuration& duration,

@@ -52,9 +52,11 @@ class NotationPageModel : public QObject, public muse::Contextable, public muse:
     Q_PROPERTY(QString extensionPanelTicket READ extensionPanelTicket NOTIFY extensionPanelChanged)
     Q_PROPERTY(QString extensionPanelTitle READ extensionPanelTitle NOTIFY extensionPanelChanged)
     Q_PROPERTY(bool extensionSelectionReady READ extensionSelectionReady NOTIFY extensionSelectionStateChanged)
+    Q_PROPERTY(bool extensionSelectionMode READ extensionSelectionMode NOTIFY extensionSelectionStateChanged)
     Q_PROPERTY(QStringList extensionToolToolbarIds READ extensionToolToolbarIds NOTIFY extensionToolbarFilterChanged)
     Q_PROPERTY(QStringList activeExtensionToolToolbarIds READ activeExtensionToolToolbarIds NOTIFY extensionSelectionStateChanged)
     Q_PROPERTY(QStringList selectionReadyToolbarIds READ selectionReadyToolbarIds NOTIFY extensionToolbarFilterChanged)
+    Q_PROPERTY(QStringList selectionModeToolbarIds READ selectionModeToolbarIds NOTIFY extensionToolbarFilterChanged)
     Q_PROPERTY(QStringList hiddenExtensionToolbarIds READ hiddenExtensionToolbarIds NOTIFY extensionToolbarFilterChanged)
     Q_PROPERTY(QStringList stackedExtensionToolbarIds READ stackedExtensionToolbarIds NOTIFY extensionToolbarFilterChanged)
     Q_PROPERTY(bool compactStackedExtensionsToolbar READ compactStackedExtensionsToolbar NOTIFY extensionToolbarFilterChanged)
@@ -94,11 +96,13 @@ public:
     Q_INVOKABLE QString extensionsToolBarName() const;
     Q_INVOKABLE QString stackedExtensionsToolBarName() const;
     QStringList stackedExtensionToolbarIds() const;
-    QStringList selectionReadyToolbarIds() const;
+    QStringList selectionReadyToolbarIds() const { return selectionToolbarIds("selection-ready"); }
+    QStringList selectionModeToolbarIds() const { return selectionToolbarIds("selection-mode"); }
     QStringList extensionToolToolbarIds() const { return extensionToolToolbarIds(false); }
     QStringList activeExtensionToolToolbarIds() const { return extensionToolToolbarIds(true); }
     QStringList extensionToolToolbarIds(bool activeOnly) const;
     bool extensionSelectionReady() const;
+    bool extensionSelectionMode() const;
     QStringList hiddenExtensionToolbarIds() const;
     bool compactStackedExtensionsToolbar() const;
     QString extensionToolbarLanguage() const;
@@ -135,6 +139,7 @@ private:
     void scheduleUpdatePercussionPanelVisibility();
     void doUpdatePercussionPanelVisibility();
 
+    QStringList selectionToolbarIds(const char* state) const;
     void scheduleUpdateExtensionsToolBarVisibility();
     void doUpdateExtensionsToolBarVisibility();
 

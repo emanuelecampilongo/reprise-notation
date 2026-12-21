@@ -41,6 +41,7 @@ public:
     void cancelGesture() override;
     void mouseUngrabbed() override;
     void suspend();
+    bool ownsPointerSequence() const { return m_ownsPointerSequence; }
     bool selectedItemOverlay(const mu::engraving::EngravingItem& item) const { return m_tool && m_tool->selectedItemOverlay(item); }
 
 private:

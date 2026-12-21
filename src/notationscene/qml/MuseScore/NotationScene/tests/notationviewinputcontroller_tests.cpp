@@ -30,6 +30,8 @@
 #include "notation/tests/mocks/notationselectionrangemock.h"
 #include "playback/tests/mocks/playbackcontrollermock.h"
 
+#include "engraving/dom/box.h"
+#include "engraving/dom/factory.h"
 #include "engraving/tests/utils/scorerw.h"
 
 #include "notationscene/qml/MuseScore/NotationScene/notationviewinputcontroller.h"
@@ -255,6 +257,92 @@ TEST_F(NotationViewInputControllerTests, LeftRectangleUsesIdenticalDragModeWithO
         m_controller->mouseMoveEvent(&move);
         m_controller->mouseReleaseEvent(&release);
     }
+}
+
+TEST_F(NotationViewInputControllerTests, FrameClickAndGripStayNativeButRectanglesNeverStartResize)
+{
+    using namespace mu::engraving;
+    std::unique_ptr<MasterScore> score(ScoreRW::readScore(TEST_SCORE_PATH));
+    ASSERT_TRUE(score);
+    std::unique_ptr<VBox> frame(Factory::createVBox(score.get()));
+    ASSERT_TRUE(frame);
+    frame->setSelected(true);
+    ASSERT_TRUE(frame->needStartEditingAfterSelecting());
+
+    QQuickItem item;
+    ON_CALL(m_view, asItem()).WillByDefault(Return(&item));
+    INotationInteraction::HitElementContext hit;
+    hit.element = frame.get();
+    ON_CALL(*m_interaction, hitElement(_, _)).WillByDefault([&](const PointF&, float) { return hit.element; });
+    ON_CALL(*m_interaction, hitElementContext()).WillByDefault(ReturnRef(hit));
+    const std::vector<EngravingItem*> selected{frame.get()};
+    ON_CALL(*m_selection, elements()).WillByDefault(ReturnRef(selected));
+    ON_CALL(*m_selection, element()).WillByDefault(Return(frame.get()));
+    bool grip = false;
+    bool dragging = false;
+    ON_CALL(*m_interaction, isGripEditStarted()).WillByDefault([&]() { return grip; });
+    ON_CALL(*m_interaction, isDragStarted()).WillByDefault([&]() { return dragging; });
+    EXPECT_CALL(m_view, moveCanvas(_, _)).Times(0);
+
+    const QPointF inside(20, 20);
+    const QPointF outside(130, 130);
+    const QPointF delta(35, 40);
+    auto press = [&](QPointF p, Qt::KeyboardModifiers modifiers = Qt::NoModifier,
+                     Qt::MouseButtons rectangleButtons = Qt::LeftButton) {
+        QMouseEvent event(QEvent::MouseButtonPress, p, p, Qt::LeftButton, Qt::LeftButton, modifiers);
+        m_controller->mousePressEvent(&event, rectangleButtons);
+    };
+    auto move = [&](QPointF p, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QMouseEvent event(QEvent::MouseMove, p, p, Qt::NoButton, Qt::LeftButton, modifiers);
+        m_controller->mouseMoveEvent(&event);
+    };
+    auto release = [&](QPointF p, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QMouseEvent event(QEvent::MouseButtonRelease, p, p, Qt::LeftButton, {}, modifiers);
+        m_controller->mouseReleaseEvent(&event);
+    };
+
+    // Ordinary click still activates the default grip, but on release.
+    EXPECT_CALL(*m_interaction, startEditElement(_)).Times(0);
+    press(inside);
+    ASSERT_TRUE(::testing::Mock::VerifyAndClearExpectations(m_interaction.get()));
+    EXPECT_CALL(*m_interaction, startEditElement(frame.get())).WillOnce([&](EngravingItem*) { grip = true; });
+    release(inside);
+    ASSERT_TRUE(grip);
+    ASSERT_TRUE(::testing::Mock::VerifyAndClearExpectations(m_interaction.get()));
+
+    // Dismiss a previously selected grip when starting either rectangle;
+    // a drag inside the frame must not make the next outside drag pan.
+    EXPECT_CALL(*m_interaction, startEditElement(_)).Times(0);
+    EXPECT_CALL(*m_interaction, startEditGrip(::testing::Matcher<const PointF&>(_))).Times(0);
+    EXPECT_CALL(*m_interaction, endEditGrip()).Times(2).WillRepeatedly([&]() { grip = false; });
+    EXPECT_CALL(*m_interaction, startDrag(std::vector<EngravingItem*>{}, _, _))
+    .Times(3).WillRepeatedly([&]() { EXPECT_FALSE(grip); dragging = true; });
+    EXPECT_CALL(*m_interaction, drag(_, _, DragMode::BothXY)).Times(3);
+    EXPECT_CALL(*m_interaction, endDrag()).Times(3).WillRepeatedly([&]() { dragging = false; });
+    press(inside);
+    move(inside + delta);
+    release(inside + delta);
+    hit.element = nullptr;
+    press(outside);
+    move(outside + delta);
+    release(outside + delta);
+    // Also cover an old grip still active before an outside Shift-rectangle.
+    grip = true;
+    press(outside, Qt::ShiftModifier);
+    move(outside + delta, Qt::ShiftModifier);
+    release(outside + delta, Qt::ShiftModifier);
+    ASSERT_TRUE(::testing::Mock::VerifyAndClearExpectations(m_interaction.get()));
+
+    // A real grip press and a plain click with the option disabled retain
+    // native behavior, not the deferred opt-in rectangle route.
+    hit.element = frame.get();
+    EXPECT_CALL(*m_interaction, isHitGrip(_)).WillOnce(Return(true));
+    EXPECT_CALL(*m_interaction, startEditGrip(::testing::Matcher<const PointF&>(_)));
+    EXPECT_CALL(*m_interaction, startEditElement(_)).Times(0);
+    press(inside);
+    ASSERT_TRUE(::testing::Mock::VerifyAndClearExpectations(m_interaction.get()));
+    EXPECT_CALL(*m_interaction, startEditElement(frame.get()));
+    press(inside, Qt::NoModifier, Qt::NoButton);
 }
 
 namespace mu::playback {

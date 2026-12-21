@@ -115,11 +115,11 @@ Each chapter starts with a target, then gives a score edit and a way to verify i
 
 ### Selection: return to ordinary editing
 
-**Target and control.** In Notation, use **Selection** to leave an active Reprise tool and clear the current selection. With **Finale 27** active and the editable score focused, the default **Ctrl+Shift+A** shortcut runs the same action. An explicit native assignment for that chord takes precedence. The shortcut does not interrupt a text editor, dialog or active drag. The toolbar button remains checked during ordinary selection; it does not arm a separate notation tool. It is the safe starting point before a different gesture.
+**Target and control.** In Notation, use **Selection** to leave an active Reprise tool and clear the current selection. With **Finale 27** active and the editable score focused, the default **Ctrl+Shift+A** shortcut runs the same action. An explicit native assignment for that chord takes precedence. The shortcut does not interrupt a text editor, dialog or active drag. The toolbar button remains checked during ordinary selection, even with score objects selected, and clears its checked state when note entry or a Reprise tool is active. It does not arm a separate editing tool. It is the safe starting point before a different gesture.
 
 **Try it.** Activate Speed Entry, click inside a measure to show the cursor, then press **Selection**. Check that the cursor/entry overlay is gone and the notes are unchanged. Select a note again with an ordinary click. The subsequent highlight is native selection, not the old Speed Entry caret.
 
-**Recovery.** Close a picker or text-editing field first if it owns focus, then return to Selection. Esc usually steps out of the active interaction; do not assume one press clears all levels. Changing selection is not a score edit and does not need Undo.
+**Recovery.** Close a picker or text-editing field first if it owns focus, then return to Selection. Esc usually steps out of the active interaction; do not assume one press clears all levels. Changing selection is not a score edit and does not need Undo. If left-button rectangle selection is enabled, start a rectangle inside the title frame or in open score space. This selects instead of resizing. To resize the frame intentionally, drag its visible resize handle.
 
 ### Clef: one staff, not every staff
 
@@ -185,7 +185,7 @@ Each chapter starts with a target, then gives a score edit and a way to verify i
 
 **Copy exercise.** Select a complete source measure in a disposable score. Give the candidate destination different pitches and rhythms. **Ctrl+Shift+click** to open filtered copy where compatible and choose the marks instead of pasting all material. Check the destination notes before and after. Undo the one operation. Use **Ctrl+click** for direct compatible measure copy, and **Ctrl+left Alt+click** to review the multiple-copy options; AltGr is not the same modifier.
 
-**Playback exercise.** First verify normal playback and output. Stop playback. Hold **Space** and click the desired audible starting point, or **Shift+Space** for the clicked staff. **Ctrl+Space** takes a scrub gesture; add **Shift** to limit the scope to the clicked staff. Try the gestures independently. A score with two staves sharing one sound or track may be a poor audition test.
+**Playback exercise.** First verify normal playback and output. Stop playback. Hold **Space** and click the desired audible starting point, or **Shift+Space** for the clicked staff. Hold **Ctrl+Space** over the score to audition the notes under the pointer. Hold **Ctrl+Shift+Space** to hear only the staff under the pointer. Both shortcuts also work during Simple Entry and Speed Entry without leaving note input or moving the entry cursor. On instruments that sustain, the preview continues until you release the shortcut, leave a valid onset, or move to another onset. The outgoing preview stops before the next one starts. Try the gestures independently. A score with two staves sharing one sound or track may be a poor audition test.
 
 **Recovery.** A declined gesture is safer than an ambiguous write. Check selection compatibility, click location, physical modifier and profile; use the native workflow when needed. Playback gestures do not write notes and do not need Undo.
 

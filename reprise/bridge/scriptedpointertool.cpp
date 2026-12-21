@@ -268,6 +268,7 @@ void GestureHost::open(const mu::notation::INotationPtr& notation)
     clear();
     m_notation = notation;
     m_anchors.begin(notation, [this]() {
+        stopHeldAudition();
         clearPreview();
         m_phase = Phase::Idle;
     });
@@ -1383,6 +1384,29 @@ bool GestureHost::auditionSampledOnset(bool selectedStaffOnly, int milliseconds)
     return segment && playback && controller && auditionOnset(*segment, staff, milliseconds, *controller, *playback);
 }
 
+bool GestureHost::holdSampledOnset(bool selectedStaffOnly)
+{
+    const auto sample = std::exchange(m_sampledOnset, std::nullopt);
+    const auto notation = m_notation.lock();
+    if (m_phase != Phase::Move || !sample || !m_onsetOrigin || !notation || !notation->isMaster()
+        || (selectedStaffOnly && sample->staff() != m_onsetOrigin->staff())) {
+        stopHeldAudition();
+        return false;
+    }
+    const auto* segment = m_anchors.resolveOnset(*sample);
+    const auto master = notation->masterNotation();
+    const auto playback = master ? master->playback() : nullptr;
+    const auto context = notation->iocContext();
+    const auto controller = context
+                            ? muse::modularity::ioc(context)->resolve<mu::playback::IPlaybackController>("reprise_bridge") : nullptr;
+    const auto staff = selectedStaffOnly ? std::optional<mu::engraving::staff_idx_t>(sample->staff()) : std::nullopt;
+    if (!segment || !playback || !controller) {
+        stopHeldAudition();
+        return false;
+    }
+    return m_heldAudition.change(*segment, staff, *controller, *playback);
+}
+
 bool GestureHost::playFromSampledOnset(bool selectedStaffOnly)
 {
     const auto sample = std::exchange(m_sampledOnset, std::nullopt);
@@ -1641,8 +1665,11 @@ bool ScriptedPointerTool::profileNoteInputPointer(const QEvent& event, bool allo
     }
     auto* chord = note ? note->chord() : nullptr;
     if (!chord || chord->score() != score || !chord->staff() || chord->isGrace()
-        || chord->staff()->staffType(chord->tick())->group() != StaffGroup::STANDARD
-        || cursor.duration().fraction() >= chord->durationType().fraction()) return false;
+        || chord->staff()->staffType(chord->tick())->group() != StaffGroup::STANDARD) return false;
+    const auto duration = cursor.duration();
+    const auto prepared = duration.fraction();
+    const auto written = chord->durationType().fraction();
+    if (prepared == written) return false;
     // Do not infer the profile's edit policy from the pressed key or the
     // selected entry; pass the actual hit and prepared-duration relationship.
     if (!ensureSession()) return false;
@@ -1651,13 +1678,14 @@ bool ScriptedPointerTool::profileNoteInputPointer(const QEvent& event, bool allo
     const auto inputMethod = cursor.noteEntryMethod() == NoteEntryMethod::BY_NOTE_NAME
                              ? QStringLiteral("by-note-name") : QStringLiteral("other");
     const QVariantMap facts{{"inputMethod", inputMethod}, {"staffGroup", QStringLiteral("standard")},
-                            {"target", QStringLiteral("notehead")}, {"preparedIsShorter", true}, {"settings", m_profileSettings}};
+                            {"target", QStringLiteral("notehead")}, {"preparedIsShorter", prepared < written},
+                            {"preparedIsLonger", prepared > written}, {"settings", m_profileSettings}};
     const auto choice = callback.call({m_session->toScriptValue(facts)});
     if (!choice.isString() || choice.toString() != QStringLiteral("retime-to-prepared-duration")) return false;
     // A refused in-place edit must not fall through to native chord splitting.
     m_entryPressConsumed = true;
     if (type == QEvent::MouseButtonPress)
-        retimeExplicitEntry(*chord, *undo, cursor.duration(), false, ExplicitEntryTarget::VerifiedPointer);
+        retimePointerNoteWithNativeGap(*note, *undo, duration);
     return true;
 #else
     Q_UNUSED(event)
@@ -1666,7 +1694,7 @@ bool ScriptedPointerTool::profileNoteInputPointer(const QEvent& event, bool allo
 #endif
 }
 
-bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event)
+bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event, bool selectionMode)
 {
 #ifdef MUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW
     using namespace mu::engraving;
@@ -1738,6 +1766,58 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event)
     if (noteEntry && (!cursor.noteEntryMode() || !cursor.isValid())) return false;
     const auto& selected = score->selection().elements();
     auto* element = selected.size() == 1 ? selected.front() : nullptr;
+    if (!noteEntry && selectionMode && keypad && mods == Qt::NoModifier
+        && normalizedKey >= Qt::Key_1 && normalizedKey <= Qt::Key_8) {
+        if (score->selection().isRange() || (!selected.empty()
+            && (!element || !element->staff() || !element->part() || element->part()->isSharedPart()
+                || (!element->isNote() && !element->isRest())))) return false;
+        const auto noteInput = interaction->noteInput();
+        const auto registry = muse::modularity::globalIoc()->resolve<muse::shortcuts::ICommandShortcutsRegister>("reprise_bridge");
+        if (!noteInput || !registry || !ensureSession()) return false;
+        auto policy = m_callbacks.property(QStringLiteral("profileEntryCommand"));
+        if (!policy.isCallable()) return false;
+        const auto answer = policy.call({m_session->toScriptValue(QVariantMap{
+            {"inputMethod", QStringLiteral("selection-keypad")}, {"keypad", true},
+            {"modifier", QStringLiteral("plain")}, {"physical", sequence}, {"settings", m_profileSettings}
+        })});
+        if (!answer.isObject() || answer.isError()
+            || answer.property(QStringLiteral("kind")).toString() != QStringLiteral("start-simple-entry")) return false;
+        const auto id = answer.property(QStringLiteral("value")).toString();
+        static const std::pair<const char*, DurationType> durations[] = {
+            {"64th", DurationType::V_64TH}, {"32nd", DurationType::V_32ND},
+            {"16th", DurationType::V_16TH}, {"eighth", DurationType::V_EIGHTH},
+            {"quarter", DurationType::V_QUARTER}, {"half", DurationType::V_HALF},
+            {"whole", DurationType::V_WHOLE}, {"breve", DurationType::V_BREVE}
+        };
+        const auto& duration = durations[normalizedKey - Qt::Key_1];
+        if (id != QLatin1StringView(duration.first)) return false;
+        const auto stock = std::string("command://notation/set-duration/") + duration.first;
+        const auto tab = std::string("command://notation/set-duration-") + duration.first + "-tab";
+        bool stockKeypad = false;
+        for (const auto& shortcut : registry->shortcutsForSequence(sequence.toStdString())) {
+            const auto code = shortcut.command.toString();
+            if (shortcut.scope == "NOTATION_TEXT_EDITING" || shortcut.scope == "NOTATION_NOTE_INPUT"
+                || (shortcut.scope == "NOTATION_TAB" && code == tab)) continue;
+            if (shortcut.scope != "NOTATION" || code != stock) return false;
+            stockKeypad = true;
+        }
+        if (!stockKeypad) return false;
+        const auto physicalSequence = QKeySequence(QKeyCombination(Qt::KeypadModifier, normalizedKey));
+        const auto baseSequence = QKeySequence(normalizedKey);
+        for (const auto& shortcut : registry->shortcuts()) {
+            for (const auto& binding : shortcut.sequences) {
+                if (binding.find(',') == std::string::npos) continue;
+                const auto prefix = QKeySequence::fromString(QString::fromStdString(binding), QKeySequence::PortableText);
+                if (physicalSequence.matches(prefix) == QKeySequence::PartialMatch
+                    || baseSequence.matches(prefix) == QKeySequence::PartialMatch) return false;
+            }
+        }
+        if (event.type() == QEvent::KeyPress && !event.isAutoRepeat()
+            && noteInput->prepareDuration(duration.second)) {
+            noteInput->startNoteInput(mu::notation::NoteInputMethod::BY_NOTE_NAME, true);
+        }
+        return true;
+    }
     if (!noteEntry && (!element || !element->staff() || (!element->isNote() && (!element->isRest() || element->isMMRest())))) return false;
     // Explicit, stable metadata for the script; no assumptions about which
     // input methods or kinds of staff a profile should bind.
@@ -1839,7 +1919,14 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event)
         auto duration = entry->durationType();
         if (duration.dots() > 1 || duration.isMeasure()) return true;
         duration.setDots(duration.dots() ? 0 : 1);
-        if (commit) retimeExplicitEntry(*entry, *undo, duration);
+        if (commit) {
+            if (noteEntry && cursor.usingNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME)
+                && keypad && sequence == QStringLiteral("Num+.")) {
+                retimeSelectedEntryWithNativeGap(*entry, *undo, duration);
+            } else {
+                retimeExplicitEntry(*entry, *undo, duration);
+            }
+        }
         return true;
     }
     if (kind == QStringLiteral("toggle-pointer-tuplet") && value.isObject()
@@ -2405,7 +2492,20 @@ bool ScriptedPointerTool::profileSelectionActivation(const QKeyEvent& event)
 #endif
 }
 
-bool ScriptedPointerTool::profileKey(const QKeyEvent& event)
+bool ScriptedPointerTool::profileAuditionKey(const QKeyEvent& event)
+{
+    if (!m_view.isNoteEnterMode()) return false;
+    const auto type = event.type();
+    if (event.key() == Qt::Key_Escape || type == QEvent::KeyRelease) {
+        return isProfileAuditionTracking() && profileKey(event, true);
+    }
+    const auto mods = profileModifiers(event.modifiers());
+    return event.key() == Qt::Key_Space && (type == QEvent::KeyPress || type == QEvent::ShortcutOverride)
+           && (mods == QStringLiteral("ctrl") || mods == QStringLiteral("ctrl-shift"))
+           && profileKey(event, true);
+}
+
+bool ScriptedPointerTool::profileKey(const QKeyEvent& event, bool noteEntryAudition)
 {
 #ifdef MUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW
     if (event.key() == Qt::Key_Return || event.key() == Qt::Key_Enter) return profileSelectionActivation(event);
@@ -2414,7 +2514,8 @@ bool ScriptedPointerTool::profileKey(const QKeyEvent& event)
     const auto notation = m_project->currentNotation();
     const auto interaction = m_view.notationInteraction();
     if (!notation || notation->interaction() != interaction || !interaction || !m_view.asItem()->hasActiveFocus()
-        || m_view.isNoteEnterMode() || interaction->isTextEditingStarted() || interaction->isEditingElement()
+        || (m_view.isNoteEnterMode() && !noteEntryAudition) || QGuiApplication::modalWindow()
+        || interaction->isTextEditingStarted() || interaction->isEditingElement()
         || interaction->isGripEditStarted() || interaction->isDragStarted()) {
         resetInputState();
         return false;
@@ -2446,7 +2547,7 @@ bool ScriptedPointerTool::profileKey(const QKeyEvent& event)
     const auto nativeBinding = fallback && !fallback->empty() ? safeName : QString();
     const QVariantMap input{{"active",true}, {"key",event.key() == Qt::Key_Space ? "Space" : "Escape"},
         {"phase",phase}, {"modifiers",modifiers}, {"repeat",event.isAutoRepeat()}, {"blocked",!fallback || !playback->isPlayAllowed()},
-        {"playing",playback->isPlaying()}, {"nativeFallback",nativeBinding}};
+        {"playing",playback->isPlaying()}, {"nativeFallback",nativeBinding}, {"noteEntry",noteEntryAudition}};
     auto callback = m_callbacks.property(QStringLiteral("profileKey"));
     if (!callback.isCallable()) return false;
     const auto answer = callback.call({m_hostApi, m_session->toScriptValue(input)});
@@ -2467,10 +2568,11 @@ bool ScriptedPointerTool::profileKey(const QKeyEvent& event)
             }
         } else {
             m_profilePointerTimer.stop();
+            m_host.stopHeldAudition();
         }
     }
     const auto request = answer.property(QStringLiteral("fallback"));
-    if (event.key() == Qt::Key_Space && release && request.isString() && !nativeBinding.isEmpty()
+    if (!noteEntryAudition && event.key() == Qt::Key_Space && release && request.isString() && !nativeBinding.isEmpty()
         && request.toString() == nativeBinding && m_pointerLease()
         && m_project->currentNotation() == notation && m_view.asItem()->hasActiveFocus()) {
         if (nativeBinding == QStringLiteral("play")) playback->togglePlay();
@@ -2480,6 +2582,7 @@ bool ScriptedPointerTool::profileKey(const QKeyEvent& event)
     return true;
 #else
     Q_UNUSED(event)
+    Q_UNUSED(noteEntryAudition)
     return false;
 #endif
 }
@@ -2491,7 +2594,7 @@ void ScriptedPointerTool::sampleProfilePointer()
     const auto* item = m_view.asItem();
     if (!m_profilePointerTimer.isActive() || !m_pointerLease || !m_pointerLease() || !m_session
         || !notation || notation->interaction() != interaction || !interaction || !item
-        || !item->hasActiveFocus() || !item->isVisible() || m_view.isNoteEnterMode()
+        || !item->hasActiveFocus() || !item->isVisible() || QGuiApplication::modalWindow()
         || interaction->isTextEditingStarted() || interaction->isEditingElement()
         || interaction->isGripEditStarted() || interaction->isDragStarted()) {
         resetInputState();
@@ -2499,6 +2602,7 @@ void ScriptedPointerTool::sampleProfilePointer()
     }
     auto callback = m_callbacks.property(QStringLiteral("profilePointerPosition"));
     if (!callback.isCallable()) {
+        m_host.stopHeldAudition();
         m_profilePointerTimer.stop();
         return;
     }
@@ -3061,6 +3165,7 @@ void ScriptedPointerTool::resetInputState()
     m_completedFilteredClick = false;
     m_filteredClickContinuation = false;
     m_profilePointerTimer.stop();
+    m_host.stopHeldAudition();
     m_inputArticulationChooserLifetime.reset();
     m_rhythmicOfferLifetime.reset();
     m_rhythmicDialogActive = false;
@@ -3188,11 +3293,13 @@ void ScriptedPointerTool::finish(const QMouseEvent& event)
             }
         }
     }
+    if (!m_profilePointerTimer.isActive()) m_host.stopHeldAudition();
     m_host.clear();
 }
 
 void ScriptedPointerTool::cancel()
 {
+    m_host.stopHeldAudition();
     m_rhythmicOfferLifetime.reset();
     m_rhythmicDialogActive = false;
     m_actionTicket.reset();
@@ -3353,7 +3460,8 @@ bool ScriptedPointerTool::call(const QString& function, const QMouseEvent& event
     const bool doublePress = function == QStringLiteral("begin")
                              ? m_doublePress : event.type() == QEvent::MouseButtonDblClick;
     const QJSValue value = m_callbacks.property(function).call({m_hostApi, position.x(), position.y(), doublePress,
-                                                                 m_toolOption, profileModifiers(event.modifiers())});
+                                                                 m_toolOption, profileModifiers(event.modifiers()),
+                                                                 m_view.isNoteEnterMode()});
     if (value.isError()) {
         LOGE() << "Reprise tool callback failed: " << value.toString();
         m_loadFailed = true;

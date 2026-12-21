@@ -107,7 +107,7 @@ test("one identity, distinct action codes and one included settings contribution
     assert.deepEqual(manifest.contributes.measureContextMenu.filter(item => item.requiresNext).map(item => item.code),
         ["volta-picker-quick-pair", "volta-picker-quick-end-start"]);
     assert.equal(manifest.contributes.measureContextMenu.at(-1).separatorBefore, true);
-    assert.deepEqual(manifest.contributes.toolbarState[0], {code: "normal-mode", when: "selection-ready"});
+    assert.deepEqual(manifest.contributes.toolbarState[0], {code: "normal-mode", when: "selection-mode"});
     assert.equal(manifest.contributes.toolbarState.filter(state => state.when === "tool-active").length, 8);
     assert.ok(manifest.contributes.toolbarState.some(state =>
         state.code === "smart-slur-toggle" && state.script === "smart-slur/gesture.js"));

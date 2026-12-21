@@ -191,6 +191,30 @@ test("held scrub auditions pointer hover without a click and stops after release
     assert.equal(policy.tracksPointer(), false);
 });
 
+
+test("note input auditions both staff scopes without falling back to playback, copy or note input", () => {
+    const {calls, key, pointer, policy} = harness(true);
+    const noteEntry = {noteEntry:true};
+    assert.equal(key("override", "plain", noteEntry), false);
+    assert.equal(key("press", "shift", noteEntry), false);
+    assert.equal(pointer("press", "ctrl", 20, noteEntry), false);
+    assert.equal(key("press", "ctrl", {...noteEntry, blocked:true}), false);
+    assert.equal(key("press", "ctrl", {...noteEntry, settings:{finaleBehaviors:{cursorScrub:false}}}), false);
+    for (const [modifiers, staffOnly, nativeFallback] of [["ctrl", false, "pause-and-select"], ["ctrl-shift", true, ""]]) {
+        const input = {...noteEntry, nativeFallback};
+        assert.equal(key("override", modifiers, input), true);
+        assert.equal(key("press", modifiers, input), true);
+        assert.equal(policy.hover({inside:true, modifiers, x:20, y:5}), true);
+        assert.equal(pointer("press", modifiers, -1, noteEntry), true); // A miss still belongs to the audition.
+        assert.equal(pointer("move", modifiers, 25, noteEntry), true);
+        assert.equal(key("release", "plain", input), true); // Space can be released after Ctrl.
+        assert.equal(pointer("release", "plain", 25, noteEntry), true);
+        assert.equal(pointer("press", "plain", 25, noteEntry), false);
+        assert.equal(policy.tracksPointer(), false);
+        assert.deepEqual(calls.splice(0), [["scrub",20,staffOnly],["scrub",-1,staffOnly],["scrub",25,staffOnly]]);
+    }
+});
+
 test("staff-only hover distinguishes simultaneous onsets on two staves", () => {
     const env = {exports:{}, require(name) {
         if (name === "./sticky-articulation-routing.js") return {reset() {}};
@@ -203,7 +227,8 @@ test("staff-only hover distinguishes simultaneous onsets on two staves", () => {
     let staff;
     const calls = [];
     const host = {sampleOnset(x,y) { staff = y; return {onset:String(x), staff:String(y), sameStaff:false}; },
-        auditionSampledOnset(only, milliseconds) { calls.push([staff,only,milliseconds]); return true; }};
+        holdSampledOnset(only) { calls.push([staff,only]); return true; },
+        stopHeldAudition() { calls.push(["stop"]); }};
     const key = phase => adapter.profileKey(host, {active:true,key:"Space",phase,modifiers:"ctrl-shift"});
     const hover = (x,y) => adapter.profilePointerPosition(host, {inside:true,modifiers:"ctrl-shift",x,y});
     assert.equal(key("press").trackPointer, true);
@@ -212,7 +237,7 @@ test("staff-only hover distinguishes simultaneous onsets on two staves", () => {
     hover(20,1);
     assert.equal(key("release").trackPointer, false);
     hover(20,2);
-    assert.deepEqual(calls, [[0,true,160],[1,true,160]]);
+    assert.deepEqual(calls, [[0,true],[1,true],["stop"]]);
 });
 
 test("direct copy requires an eligible target, while other Ctrl combinations stay native", () => {
@@ -654,10 +679,13 @@ test("Simple Alt duration aliases edit the selected entry, not the pending value
             assert.equal(simpleEntry({physical,settings,hasTimedEntry:true}), null);
     }
 });
-test("Simple Entry shortens only a directly hit notehead with a shorter prepared duration", () => {
+test("Simple Entry retimes a directly hit notehead with a shorter or longer prepared duration", () => {
     const input = {inputMethod:"by-note-name", staffGroup:"standard", target:"notehead", preparedIsShorter:true};
     const pick = scope.exports.profileNoteInputPointer;
     assert.equal(pick(input), "retime-to-prepared-duration");
+    assert.equal(pick({...input, preparedIsShorter:false, preparedIsLonger:true}), "retime-to-prepared-duration");
+    assert.equal(pick({...input, preparedIsShorter:false, preparedIsLonger:true,
+        settings:{finaleBehaviors:{shortenExistingChord:false}}}), "");
     for (const change of [{inputMethod:"by-duration"}, {staffGroup:"tablature"},
         {target:"other-pitch"}, {target:"rest"}, {preparedIsShorter:false}]) assert.equal(pick({...input,...change}), "");
 });
@@ -933,4 +961,24 @@ test("disabling playback clicks and measure-copy gestures is independent of curs
         assert.equal(adapter.begin(host, 60, 12, false, "", modifier), false);
     assert.equal(key("press", "ctrl", "pause-and-select").trackPointer, true);
     assert.equal(key("release", "ctrl", "pause-and-select").trackPointer, false);
+});
+
+test("Selection starts Simple Entry only on plain numeric keypad durations", () => {
+    const offer = scope.exports.profileEntryCommand;
+    const input = {inputMethod:"selection-keypad", keypad:true, modifier:"plain"};
+    const durations = ["64th", "32nd", "16th", "eighth", "quarter", "half", "whole", "breve"];
+    for (const [i, value] of durations.entries()) {
+        const physical = "Num+" + (i + 1);
+        assert.equal(offer({...input,physical}).kind, "start-simple-entry");
+        assert.equal(offer({...input,physical}).value, value);
+        assert.equal(offer({...input,physical,keypad:false}), null);
+        assert.equal(offer({...input,physical,modifier:"shift"}), null);
+        assert.equal(offer({...input,physical,inputMethod:"by-duration"}), null);
+    }
+    assert.equal(offer({...input,physical:"Num+5",settings:{scoreShortcuts:{accidentalParentheses:"Num+5"}}}),null);
+    for (const physical of ["Num+0","Num+9","Num+.","5","Num+Left","Ctrl+Num+5"]) {
+        assert.equal(offer({...input,physical}),null);
+    }
+    assert.equal(offer({inputMethod:"by-note-name",staffGroup:"standard",physical:"Num+5",keypad:true,modifier:"plain"}).kind,
+        "prepare-duration");
 });

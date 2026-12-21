@@ -961,15 +961,23 @@ if (!onset || !onset.onset) return false;
 Q_INVOKABLE bool auditionSampledOnset(bool selectedStaffOnly, int milliseconds)
 ```
 
-Boolean request/operation result. False means not handled or not available; for an action opener, true is not evidence that the score changed.
+Plays a one-shot preview for 40–400 ms at the sampled onset. Does not move the playback cursor.
 
-[Installed use: scrub-audition.js line 20](../../runtime/modules/metatools/scrub-audition.js)
+### `holdSampledOnset`
 
-```js
-last = sample.onset;
-host.auditionSampledOnset(staffOnly, 160);
-}
+```cpp
+Q_INVOKABLE bool holdSampledOnset(bool selectedStaffOnly)
 ```
+
+Consumes a sampled onset in the active move phase, releases the previous held preview, and starts the new onset using the native instrument. The single-staff request is scoped to the gesture’s captured staff; a hover gesture can start a fresh sample on another staff. A silent or ineligible position releases the previous preview. Deduplicate visits by onset, and include staff identity when the policy allows moving between staves. This is an audition, not a cursor or score edit.
+
+### `stopHeldAudition`
+
+```cpp
+Q_INVOKABLE void stopHeldAudition()
+```
+
+Releases the notes started by the held preview. Safe if no preview is active. It does not stop score playback or flush other sounds. Release the preview when a key gesture ends or the pointer leaves a valid target; the host also clears it as the gesture or view is reset. See [the integrated keyboard audition](../../runtime/modules/product-info/finale-pointer.js) and [the pointer audition tool](../../runtime/modules/metatools/scrub-audition.js).
 
 ### `playFromSampledOnset`
 

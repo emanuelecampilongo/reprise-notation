@@ -15,6 +15,7 @@
 #include "extensions/iextensionsprovider.h"
 #include "extensions/iextensionsession.h"
 #include "notationanchors.h"
+#include "onsetaudition.h"
 #include "pointertoolrouter.h"
 #include "scopedinputobservation.h"
 #include "scopedinputarticulation.h"
@@ -110,6 +111,8 @@ public:
     Q_INVOKABLE bool commitSpanToNextEntry(const QString& kind, bool includeRests);
     Q_INVOKABLE QVariantMap sampleOnset(qreal x, qreal y);
     Q_INVOKABLE bool auditionSampledOnset(bool selectedStaffOnly, int milliseconds);
+    Q_INVOKABLE bool holdSampledOnset(bool selectedStaffOnly);
+    Q_INVOKABLE void stopHeldAudition() { m_heldAudition.stop(); }
     Q_INVOKABLE bool playFromSampledOnset(bool selectedStaffOnly);
     Q_INVOKABLE bool enterNoteInputAtCapturedPosition(bool byDuration = false);
     Q_INVOKABLE QVariant displayedStepAt(qreal viewY) const;
@@ -182,6 +185,7 @@ private:
     std::optional<NotationAnchors::RhythmAnchor> m_target;
     std::optional<NotationAnchors::OnsetAnchor> m_onsetOrigin;
     std::optional<NotationAnchors::OnsetAnchor> m_sampledOnset;
+    HeldOnsetAudition m_heldAudition;
     bool m_crossSystem = false;
     std::unique_ptr<SpanPreview> m_preview;
     std::unique_ptr<ScopedBundleSettings> m_storage;
@@ -214,8 +218,10 @@ public:
     bool key(const QKeyEvent& event) override;
     bool profileNoteKey(const QKeyEvent& event, bool allowCursorTarget);
     bool ownsScopedInputDialog() const { return bool(m_inputArticulationChooserLifetime) || m_rhythmicDialogActive; }
-    bool profileEntryCommand(const QKeyEvent& event);
+    bool profileEntryCommand(const QKeyEvent& event, bool selectionMode = false);
     bool profileNoteInputPointer(const QEvent& event, bool allowStart);
+    bool profileAuditionKey(const QKeyEvent& event);
+    bool isProfileAuditionTracking() const { return m_profilePointerTimer.isActive(); }
     bool rhythmicKey(const QKeyEvent& event);
     bool allowsPointerInNoteInput() const;
     bool useCursorOnlyPointerInNoteInput();
@@ -232,7 +238,7 @@ private:
     void pollFixedMidi();
 
     bool ensureSession();
-    bool profileKey(const QKeyEvent& event);
+    bool profileKey(const QKeyEvent& event, bool noteEntryAudition = false);
     bool profileSelectionActivation(const QKeyEvent& event);
     void sampleProfilePointer();
     bool profileNativeInputKey(const QKeyEvent& event, const mu::notation::INotationPtr& notation, const QString& sequence);

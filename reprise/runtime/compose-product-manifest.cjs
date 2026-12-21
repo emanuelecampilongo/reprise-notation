@@ -282,7 +282,7 @@ function composePlan(sourceModules) {
             return {code, source: assetPath(root, product, "finale-pointer.js")};
         })),
         toolbarState: [
-            {code: "normal-mode", when: "selection-ready"},
+            {code: "normal-mode", when: "selection-mode"},
             ...[
                 ["clef-picker-choose", "clef-picker", "measure-gesture.js"],
                 ["meter-picker-choose", "meter-picker", "measure-gesture.js"],

@@ -102,6 +102,13 @@ public:
         mu::engraving::rendering::PaintOptions::DefaultItemColorOverride displayColors;
         Qt::MouseButtons rectangleButtons;
         std::function<bool(const QKeyEvent&)> profileCancel;
+        PointerToolRouter entryAudition;
+
+        void setProfile(std::shared_ptr<ScriptedPointerTool> tool)
+        {
+            entryAudition.setTool(tool);
+            profile = std::move(tool);
+        }
     };
 
     explicit ViewRouter(std::shared_ptr<State> state)
@@ -114,17 +121,26 @@ public:
         if (eligible && (event.type() == QEvent::ShortcutOverride || event.type() == QEvent::KeyPress)
             && (handleProfileCancel(static_cast<const QKeyEvent&>(event))
                 || handleToolEscape(static_cast<const QKeyEvent&>(event)))) return true;
-        if (m_state->profile
-            && m_state->profile->profileNoteInputPointer(event, m_noteEntryContext && !m_state->rhythmic)) return true;
+        const auto type = event.type();
+        const auto profile = m_state->profile;
+        if (m_noteEntryContext && profile) {
+            if (type == QEvent::KeyRelease && profile->profileAuditionKey(static_cast<const QKeyEvent&>(event))) return true;
+            const bool mouse = type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick
+                               || type == QEvent::MouseMove || type == QEvent::MouseButtonRelease;
+            auto& audition = m_state->entryAudition;
+            // Do not hand a captured release to note input even if Space was released first.
+            if (mouse && (profile->isProfileAuditionTracking() || audition.ownsPointerSequence())
+                && audition.handleEvent(event, true)) return true;
+        }
+        if (profile
+            && profile->profileNoteInputPointer(event, m_noteEntryContext && !m_state->rhythmic)) return true;
         if (m_noteEntryContext) {
-            const auto type = event.type();
             if (m_state->rhythmic && m_state->rhythmic->allowsPointerInNoteInput()
                 && (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick
                     || type == QEvent::MouseMove || type == QEvent::MouseButtonRelease)) {
                 return m_state->router.handleEvent(event, true);
             }
             const bool focusChanged = event.type() == QEvent::FocusOut || event.type() == QEvent::WindowDeactivate;
-            const auto profile = m_state->profile;
             // The view-owned modal result is never itself a score edit. Only
             // its owner retains the pending lease across this focus handoff.
             if (focusChanged && m_state->rhythmic && m_state->rhythmic->ownsScopedInputDialog()) return false;
@@ -132,14 +148,15 @@ public:
             // key release and mouse event through the inactive pointer router
             // would reset the same profile's live keyboard state.
             if (!focusChanged || (profile && profile->ownsScopedInputDialog())) return false;
-            if (profile) profile->resetInputState();
+            m_state->entryAudition.suspend();
         }
         if (m_state->router.handleEvent(event, eligible)) return true;
         // An armed tool (including a contextual MetaTool assignment) has first refusal.
         return eligible && m_state->profile
                && (event.type() == QEvent::ShortcutOverride || event.type() == QEvent::KeyPress)
                && (m_state->profile->profileNoteKey(static_cast<const QKeyEvent&>(event), false)
-                   || m_state->profile->profileEntryCommand(static_cast<const QKeyEvent&>(event)));
+                   || m_state->profile->profileEntryCommand(static_cast<const QKeyEvent&>(event),
+                                                          !m_state->ordinaryPointer && !m_state->rhythmic));
     }
     mu::engraving::rendering::PaintOptions::DefaultItemColorOverride scoreDisplayColors() const override
     {
@@ -148,7 +165,10 @@ public:
 
     void setNoteEntryContext(bool active) override
     {
-        if (m_noteEntryContext && !active && m_state->rhythmic) m_state->rhythmic->resetInputState();
+        if (m_noteEntryContext && !active) {
+            m_state->entryAudition.suspend();
+            if (m_state->rhythmic) m_state->rhythmic->resetInputState();
+        }
         m_noteEntryContext = active;
     }
     void noteEntryModeChanged(bool active) override
@@ -168,6 +188,7 @@ public:
     }
     bool handleNoteEntryKey(const QKeyEvent& event) override
     {
+        if (m_state->profile && m_state->profile->profileAuditionKey(event)) return true;
         if (handleProfileCancel(event) || handleToolEscape(event)) return true;
         const auto tool = m_state->rhythmic;
         if (tool && tool->rhythmicKey(event)) return true;
@@ -190,8 +211,8 @@ public:
     {
         return m_state->ordinaryPointer && !m_noteEntryContext && m_state->router.selectedItemOverlay(item);
     }
-    void cancelGesture() override { m_state->router.cancelGesture(); }
-    void mouseUngrabbed() override { m_state->router.mouseUngrabbed(); }
+    void cancelGesture() override { m_state->entryAudition.suspend(); m_state->router.cancelGesture(); }
+    void mouseUngrabbed() override { m_state->entryAudition.mouseUngrabbed(); m_state->router.mouseUngrabbed(); }
 
 private:
     bool handleProfileCancel(const QKeyEvent& event)
@@ -293,7 +314,7 @@ public:
 
     std::unique_ptr<mu::notation::INotationViewInputHook> create(mu::notation::IControlledView& view) override
     {
-        auto state = std::make_shared<ViewRouter::State>(ViewRouter::State { view, {}, {}, false, {}, {}, {}, false, scoreDisplayColors(), rectangleSelectionButtons(), {} });
+        auto state = std::make_shared<ViewRouter::State>(ViewRouter::State { view, {}, {}, false, {}, {}, {}, false, scoreDisplayColors(), rectangleSelectionButtons(), {}, {} });
         std::erase_if(m_views, [](const auto& weak) { return weak.expired(); });
         m_views.push_back(state);
         apply(*state);
@@ -872,7 +893,7 @@ private:
     {
         if (!m_activeUri.isValid()) { refreshViews(); return; }
         for (const auto& weak : m_views) {
-            if (const auto state = weak.lock()) state->profile = profilePointer(*state);
+            if (const auto state = weak.lock()) state->setProfile(profilePointer(*state));
         }
     }
 
@@ -960,7 +981,7 @@ private:
         state.releasePointerOnNoteEntry = {};
         state.ordinaryPointer = false;
 #ifdef MUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW
-        state.profile = profilePointer(state);
+        state.setProfile(profilePointer(state));
 #endif
         if (m_activeUri.isValid()) {
             const auto& manifest = m_extensions->manifest(m_activeUri);

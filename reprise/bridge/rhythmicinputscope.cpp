@@ -670,6 +670,45 @@ EntryResult RhythmicInputScope::retimeEntry(const QString& token, int numerator,
     return retimeExplicitEntry(*entry, *current.notationUndo, duration, mayConsumeRests);
 }
 
+static EntryResult retimeEntryWithNativeGap(ChordRest& entry, mu::notation::INotationUndoStack& notationUndo,
+                                           const TDuration& duration, Note* pointerNote)
+{
+    auto* score = entry.score();
+    if (!score || score->readOnly() || notationUndo.isLocked() || !duration.isValid() || duration.isMeasure()
+        || duration.fraction() <= Fraction(0, 1) || entry.isGrace() || entry.isFullMeasureRest()
+        || (!entry.isChord() && entry.type() != ElementType::REST)) return EntryResult::Unsupported;
+    const auto* undo = score->undoStack();
+    const auto& selection = score->selection();
+    auto* selected = pointerNote ? static_cast<EngravingItem*>(pointerNote)
+                     : selection.isSingle() ? selection.element() : nullptr;
+    if (!undo || undo->isLocked() || undo->hasActiveTransaction() || selection.isLocked() || selection.isRange()
+        || !selected || InputState::chordRest(selected) != &entry
+        || !entry.segment() || entry.segment()->element(entry.track()) != &entry) return EntryResult::Unsupported;
+    if (entry.durationType() == duration) return EntryResult::Unchanged;
+    const auto index = undo->currentIndex();
+    notationUndo.transaction(muse::TranslatableString("undoableAction", "Change note duration"), [&](Transaction&) {
+        // Native retiming preserves its selected item. Select the verified hit
+        // first so it never tries to reselect a later note covered by this edit.
+        if (pointerNote) score->select(pointerNote, SelectType::SINGLE, pointerNote->staffIdx());
+        score->changeCRlen(&entry, duration);
+    });
+    return undo->currentIndex() == index + 1 ? EntryResult::Applied : EntryResult::Unchanged;
+}
+
+EntryResult retimeSelectedEntryWithNativeGap(ChordRest& entry, mu::notation::INotationUndoStack& notationUndo,
+                                            const TDuration& duration)
+{
+    return retimeEntryWithNativeGap(entry, notationUndo, duration, nullptr);
+}
+
+EntryResult retimePointerNoteWithNativeGap(Note& note, mu::notation::INotationUndoStack& notationUndo,
+                                          const TDuration& duration)
+{
+    auto* chord = note.chord();
+    return chord && note.score() == chord->score() && muse::contains(chord->notes(), &note)
+           ? retimeEntryWithNativeGap(*chord, notationUndo, duration, &note) : EntryResult::Unsupported;
+}
+
 EntryResult retimeExplicitEntry(ChordRest& target, mu::notation::INotationUndoStack& notationUndo,
                                 const TDuration& duration, std::optional<bool> expansion, ExplicitEntryTarget source)
 {

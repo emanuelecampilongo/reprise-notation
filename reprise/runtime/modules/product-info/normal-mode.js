@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// One button, not a persistent mode; reuse MuseScore's own Escape semantics.
+// Return to the default interaction mode using the host's native Escape semantics.
 function main() {
     const engraving = api.engraving;
     if (!engraving || typeof engraving.cmd !== "function") return;

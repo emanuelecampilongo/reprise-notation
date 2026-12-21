@@ -301,7 +301,8 @@ test("audition scrub visits each onset once, locks its staff and releases the in
     let hit = {};
     const host = {
         sampleOnset: () => hit,
-        auditionSampledOnset: (staffOnly, duration) => requests.push([hit.onset, staffOnly, duration])
+        holdSampledOnset: staffOnly => requests.push([hit.onset, staffOnly]),
+        stopHeldAudition: () => requests.push(["stop"])
     };
     assert.equal(scrub.begin(host, 0, 0, false, "staff"), false);
     hit = { onset: "0", sameStaff: true };
@@ -321,7 +322,7 @@ test("audition scrub visits each onset once, locks its staff and releases the in
     scrub.inputReset();
     hit = { onset: "200", sameStaff: true };
     scrub.move(host, 10, 0);
-    assert.deepEqual(requests, [["0", true, 160], ["80", true, 160], ["160", false, 160], ["200", false, 160]]);
+    assert.deepEqual(requests, [["0", true], ["stop"], ["80", true], ["160", false], ["200", false]]);
 });
 
 test("historical Tempo options retain beat units, names and metric relations", () => {

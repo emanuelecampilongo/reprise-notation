@@ -86,6 +86,12 @@ function cursorNote(engraving, score, chord) {
 // Simple Entry bindings choose an existing editor or the host's ordinary
 // interval command. Eligibility is checked against the actual score by the host.
 function profileEntryCommand(input) {
+    if (input.inputMethod === "selection-keypad") {
+        const match = input.keypad && input.modifier === "plain" && /^Num[+]([1-8])$/.exec(input.physical);
+        if (!match || resolveShortcut(input.settings, input.physical, "score")) return null;
+        const durations = ["", "64th", "32nd", "16th", "eighth", "quarter", "half", "whole", "breve"];
+        return {kind:"start-simple-entry", value:durations[Number(match[1])]};
+    }
     if (input.inputMethod === "selection") {
         if (input.staffGroup !== "standard" || !input.hasTimedEntry) return null;
         const offered = profileEntryCommand(Object.assign({}, input, {inputMethod:"by-note-name"}));
@@ -367,7 +373,8 @@ function create(host) {
         }
         const spec = Object.prototype.hasOwnProperty.call(spaceModes, input.modifiers)
                      ? spaceModes[input.modifiers] : null;
-        if (!spec || !behaviorEnabled(input.settings, spec.name.startsWith("scrub") ? "cursorScrub" : "clickPlayback")
+        const scrub = !!spec && spec.name.startsWith("scrub");
+        if (!spec || (input.noteEntry && !scrub) || !behaviorEnabled(input.settings, scrub ? "cursorScrub" : "clickPlayback")
             || input.blocked || input.playing
             || (input.nativeFallback && input.nativeFallback !== spec.fallback)) {
             return false;
@@ -376,7 +383,7 @@ function create(host) {
         if (input.phase !== "press") return false;
         if (!input.repeat && !held) {
             held = {mode:spec.name, modifiers:input.modifiers, fallback:input.nativeFallback,
-                    used:spec.name.startsWith("scrub")};
+                    used:scrub};
         }
         return true;
     }
@@ -417,17 +424,19 @@ function create(host) {
         if (input.phase !== "press" || !input.primary || input.synthetic || input.doublePress || swallowRelease)
             return false;
         if (held) {
-            if (held.modifiers !== input.modifiers) return false;
+            if (held.modifiers !== input.modifiers || (input.noteEntry && !tracksPointer())) return false;
             const staffOnly = held.mode.endsWith("-staff");
             const action = held.mode.startsWith("scrub") ? "scrub" : "play";
             const target = host.previewPlayback(input.x, input.y, staffOnly);
             held.used = true; // An explicit click must never fall back to playback elsewhere.
-            if (!target) return false;
+            // An audition click in note input must never write a note, even in silence.
+            if (!target && !input.noteEntry) return false;
             swallowRelease = true;
             click = {action, target, staffOnly, modifiers:input.modifiers, x:input.x, y:input.y};
             if (action === "scrub") host.scrub(input.x, input.y, staffOnly);
             return true;
         }
+        if (input.noteEntry) return false;
         const action = input.modifiers === "ctrl" ? "copy" : input.modifiers === "ctrl-shift" ? "filtered"
                      : input.modifiers === "ctrl-alt" ? "multiple" : "";
         if (!action) return false;
@@ -443,7 +452,7 @@ function create(host) {
 function profileNoteInputPointer(input) {
     return behaviorEnabled(input.settings, "shortenExistingChord")
         && input.inputMethod === "by-note-name" && input.staffGroup === "standard"
-        && input.target === "notehead" && input.preparedIsShorter === true
+        && input.target === "notehead" && (input.preparedIsShorter === true || input.preparedIsLonger === true)
         ? "retime-to-prepared-duration" : "";
 }
 
