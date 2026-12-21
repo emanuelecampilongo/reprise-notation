@@ -12,6 +12,8 @@ namespace reprise {
 // Bundles never receive this filename, only the read / compare-and-set port.
 muse::async::Notification scopedBundleSettingsChanged();
 QString scopedBundleSettingsPath(const std::string& uri);
+bool validScopedBooleanPreference(const QString& setting);
+bool scopedBooleanPreferenceEnabled(const QString& path, const QString& setting);
 
 class ScopedBundleSettings : public QObject
 {

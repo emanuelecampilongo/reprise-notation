@@ -3,6 +3,14 @@ function articulations() {
     const tools = require("MuseApi.NotationGestures");
     if (tools) tools.toggle("articulations.js");
 }
+function selectArticulationTool() {
+    const tools = require("MuseApi.NotationGestures");
+    if (tools) tools.arm("articulations.js", "");
+}
+function selectExpressionTool() {
+    const tools = require("MuseApi.NotationGestures");
+    if (tools) tools.arm("expressions.js", "");
+}
 function chooseArticulations() {
     const tools = require("MuseApi.NotationGestures");
     if (tools) tools.openSelectedMarkEditor("ArticulationsPicker.qml", "Articulations");

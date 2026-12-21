@@ -748,7 +748,11 @@ Color EngravingItem::curColor(bool isVisible, Color normalColor, const rendering
     }
 
     if (!opt.ignoreDisplayedDefaultColor && normalColor == configuration()->defaultColor()) {
-        return maybeOverrideColor(configuration()->displayedDefaultColor(opt.invertColors));
+        auto displayInk = configuration()->displayedDefaultColor(opt.invertColors);
+        if (opt.overrideDefaultItemColor) {
+            displayInk = opt.overrideDefaultItemColor(*this, displayInk, opt.invertColors);
+        }
+        return maybeOverrideColor(displayInk);
     }
 
     if (opt.invertColors) {

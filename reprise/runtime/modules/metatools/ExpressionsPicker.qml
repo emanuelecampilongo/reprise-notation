@@ -420,7 +420,11 @@ Item {
             rowSpacing: 0
             Repeater {
                 id: primaryCells
-                model: part.visiblePrimary
+                objectName: "expressionPrimaryTiles_" + part.group.key
+                // Build tiles only for this open group. Keep them during the
+                // closing animation so it never collapses an empty frame.
+                model: (part.expanded || paletteFold.openHeight > 0)
+                       ? part.visiblePrimary : []
                 ExpressionTile {
                     required property var modelData
                     kind: part.group.key

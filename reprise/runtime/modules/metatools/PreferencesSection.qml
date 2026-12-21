@@ -55,6 +55,7 @@ ColumnLayout {
     property bool toolbarWriteFailed: false
     readonly property bool canChangeToolbar: !expanded && toolbarSettings && typeof toolbarSettings.revision === "string"
     property bool expanded: false
+    property bool embeddedEditor: false
     implicitWidth: expanded ? 560 : 480
     signal shortcutsRequested()
     signal editorFinished(bool applied)
@@ -97,6 +98,7 @@ ColumnLayout {
 
     Flow {
         Layout.fillWidth: true
+        visible: !root.embeddedEditor
         spacing: 8
 
         RepriseUi.ActionButton {

@@ -638,8 +638,9 @@ void NotationViewInputController::wheelEvent(QWheelEvent* event)
     }
 }
 
-void NotationViewInputController::mousePressEvent(QMouseEvent* event)
+void NotationViewInputController::mousePressEvent(QMouseEvent* event, Qt::MouseButtons rectangleButtons)
 {
+    finishRightRectangle();
     PointF logicPos = m_view->toLogical(event->pos());
     Qt::MouseButton button = event->button();
 
@@ -651,6 +652,19 @@ void NotationViewInputController::mousePressEvent(QMouseEvent* event)
 
     m_shouldStartEditOnLeftClickRelease = false;
     m_ignoreNextMouseContextMenuEvent = false;
+
+    const bool maySelectRectangle = event->source() == Qt::MouseEventNotSynthesized
+                                    && event->buttons() == button && !readonly() && !m_view->isNoteEnterMode()
+                                    && !playbackController()->isPlaying() && !viewInteraction()->isGripEditStarted()
+                                    && !viewInteraction()->isTextEditingStarted() && !viewInteraction()->isDragStarted()
+                                    && (event->modifiers() == Qt::NoModifier || event->modifiers() == Qt::ShiftModifier);
+    if (maySelectRectangle && button == Qt::RightButton && rectangleButtons.testFlag(button)) {
+        m_mouseDownInfo.dragAction = MouseDownInfo::RightRectangle;
+        // Qt can send the mouse context-menu event on press or on release.
+        // Delay it until we know this was a click, not a rectangle.
+        m_ignoreNextMouseContextMenuEvent = true;
+        return;
+    }
 
     // When using MiddleButton, just start moving the canvas
     if (button == Qt::MiddleButton) {
@@ -723,6 +737,12 @@ void NotationViewInputController::mousePressEvent(QMouseEvent* event)
     consumed = mousePress_considerStartPasteRangeOnRelease(ctx);
     if (consumed) {
         return;
+    }
+
+    if (maySelectRectangle && button == Qt::LeftButton && rectangleButtons.testFlag(button)
+        && (!ctx.hitElement || ctx.hitElement->isNote() || ctx.hitElement->isRest()
+            || ctx.hitElement->isMeasure() || ctx.hitElement->isStaffLines() || !ctx.hitElement->isMovable())) {
+        m_mouseDownInfo.dragAction = MouseDownInfo::LeftRectangle;
     }
 
     // Select
@@ -1089,6 +1109,20 @@ void NotationViewInputController::mouseMoveEvent(QMouseEvent* event)
         m_view->asItem()->setCursor(canDrop ? Qt::DragCopyCursor : Qt::ForbiddenCursor);
         return;
     }
+    case MouseDownInfo::LeftRectangle:
+    case MouseDownInfo::RightRectangle: {
+        const auto button = m_mouseDownInfo.dragAction == MouseDownInfo::LeftRectangle ? Qt::LeftButton : Qt::RightButton;
+        if (event->buttons() != button) return;
+        m_shouldSelectOnLeftClickRelease = false;
+        m_shouldStartEditOnLeftClickRelease = false;
+        m_view->hideContextMenu();
+        m_view->hideElementPopup();
+        if (!viewInteraction()->isDragStarted()) {
+            viewInteraction()->startDrag({}, PointF(), [](const EngravingItem*) { return false; });
+        }
+        viewInteraction()->drag(m_mouseDownInfo.logicalBeginPoint, m_view->toLogical(event->pos()), DragMode::BothXY);
+        return;
+    }
     case MouseDownInfo::Nothing:
         return;
     case MouseDownInfo::Other:
@@ -1186,8 +1220,28 @@ void NotationViewInputController::startDragElements(ElementType elementsType, co
     }
 }
 
+void NotationViewInputController::finishRightRectangle()
+{
+    if (m_mouseDownInfo.dragAction != MouseDownInfo::RightRectangle) return;
+    m_mouseDownInfo.dragAction = MouseDownInfo::Nothing;
+    if (viewInteraction()->isDragStarted()) viewInteraction()->endDrag();
+}
+
 void NotationViewInputController::mouseReleaseEvent(QMouseEvent* event)
 {
+    if (m_mouseDownInfo.dragAction == MouseDownInfo::RightRectangle) {
+        if (event->button() != Qt::RightButton) return;
+        const bool dragged = viewInteraction()->isDragStarted();
+        finishRightRectangle();
+        if (!dragged && !playbackController()->isPlaying() && !m_view->isNoteEnterMode() && !readonly()) {
+            // Reuse native targeting and selection for a right click; no
+            // synthetic events are sent to the window or operating system.
+            mousePressEvent(event);
+            m_ignoreNextMouseContextMenuEvent = true;
+            m_view->showContextMenu(selectionType(), event->position());
+        }
+        return;
+    }
     if (m_mouseDownInfo.dragAction == MouseDownInfo::Nothing) {
         return;
     }

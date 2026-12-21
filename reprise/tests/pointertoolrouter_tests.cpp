@@ -2,6 +2,9 @@
 #include <gtest/gtest.h>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QRectF>
+
+#include "markmarqueehit.h"
 
 #include "pointertoolrouter.h"
 #include "scopedkeyevent.h"
@@ -10,6 +13,29 @@
 
 namespace reprise {
 namespace {
+TEST(MarkMarqueeHitTests, AvoidsUnneededGeometryAndPreservesContainmentRules)
+{
+    const QRectF target(0, 0, 10, 10);
+    int reads = 0;
+    const auto partlyInside = [&]() {
+        ++reads;
+        return QRectF(-1, 2, 6, 4);
+    };
+    EXPECT_EQ(classifyMarkMarqueeHit(target, false, false, partlyInside), MarkMarqueeHit::None);
+    EXPECT_EQ(reads, 0);
+    EXPECT_EQ(classifyMarkMarqueeHit(target, true, false, partlyInside), MarkMarqueeHit::None);
+    EXPECT_EQ(classifyMarkMarqueeHit(target, false, true, partlyInside), MarkMarqueeHit::Entry);
+    EXPECT_EQ(classifyMarkMarqueeHit(target, true, true, partlyInside), MarkMarqueeHit::Entry);
+    EXPECT_EQ(reads, 3);
+
+    const auto contained = [&]() {
+        ++reads;
+        return QRectF(2, 2, 3, 5);
+    };
+    EXPECT_EQ(classifyMarkMarqueeHit(target, true, true, contained), MarkMarqueeHit::Mark);
+    EXPECT_EQ(reads, 4);
+}
+
 class TestTool final : public PointerTool
 {
 public:
@@ -23,6 +49,8 @@ public:
     void cancel() override { ++cancellations; }
 
     bool key(const QKeyEvent&) override { ++keys; return acceptsKey; }
+    bool completedClickAllowsDoublePress() const override { return permitsDouble; }
+    bool permitsDouble = false;
     void resetInputState() override { ++resets; epoch.invalidate(); }
     ScopedInputEpoch epoch;
     bool acceptsKey = false;
@@ -111,6 +139,22 @@ TEST_F(PointerToolRouterTests, CursorOnlyNoteInputBlocksNativeWriteButRetainsPan
     EXPECT_EQ(tool->releases, 1);
 }
 
+TEST_F(PointerToolRouterTests, ChangingModifiersDoesNotContinueAnAdjacentClick)
+{
+    for (bool nativeDouble : {false, true}) {
+        const auto mixed = classifyPointerClick(nativeDouble, true, true, false);
+        EXPECT_FALSE(mixed.isDoublePress);
+        EXPECT_FALSE(mixed.mayReuseSelection);
+        const auto matching = classifyPointerClick(nativeDouble, true, true, true);
+        EXPECT_TRUE(matching.isDoublePress);
+        EXPECT_TRUE(matching.mayReuseSelection);
+    }
+    const auto nativeWithoutPriorToolClick = classifyPointerClick(true, false, false, false);
+    EXPECT_TRUE(nativeWithoutPriorToolClick.isDoublePress);
+    EXPECT_FALSE(nativeWithoutPriorToolClick.mayReuseSelection);
+    EXPECT_FALSE(classifyPointerClick(false, true, false, true).isDoublePress);
+}
+
 TEST_F(PointerToolRouterTests, CapturedGestureConsumesItsWholeSequence)
 {
     EXPECT_TRUE(press());
@@ -121,6 +165,19 @@ TEST_F(PointerToolRouterTests, CapturedGestureConsumesItsWholeSequence)
     EXPECT_EQ(tool->moves, 1);
     EXPECT_EQ(tool->releases, 1);
     EXPECT_EQ(tool->cancellations, 0);
+}
+
+TEST_F(PointerToolRouterTests, DuplicateDoubleClickNotificationKeepsAnAlreadyCapturedSecondPress)
+{
+    tool->permitsDouble = true;
+    ASSERT_TRUE(press());
+    ASSERT_TRUE(release());
+    ASSERT_TRUE(press());
+    EXPECT_TRUE(send(QEvent::MouseButtonDblClick, Qt::LeftButton, Qt::LeftButton));
+    EXPECT_TRUE(release());
+    EXPECT_EQ(tool->presses, 2);
+    EXPECT_EQ(tool->cancellations, 0);
+    EXPECT_EQ(tool->releases, 2);
 }
 
 TEST_F(PointerToolRouterTests, UnregistrationCancelsButDoesNotLeakRelease)
@@ -205,6 +262,17 @@ TEST_F(PointerToolRouterTests, DoubleClickDoesNotReachNativeAfterCapturedPress)
     EXPECT_FALSE(release());
 }
 
+TEST_F(PointerToolRouterTests, CapturedClickExplicitlyAllowsToolToOwnSecondPress)
+{
+    tool->permitsDouble = true;
+    ASSERT_TRUE(press());
+    ASSERT_TRUE(release());
+    EXPECT_TRUE(send(QEvent::MouseButtonDblClick, Qt::LeftButton, Qt::LeftButton));
+    EXPECT_TRUE(release());
+    EXPECT_EQ(tool->presses, 2);
+    EXPECT_EQ(tool->releases, 2);
+}
+
 TEST_F(PointerToolRouterTests, ToolCapturesSecondPressButLeavesFirstClickToNative)
 {
     tool->doubleOnly = true;
@@ -273,6 +341,25 @@ TEST_F(PointerToolRouterTests, ScopedKeysAreAvailableOnlyToTheEligibleTool)
     EXPECT_EQ(tool->resets, resets + 2);
     EXPECT_EQ(tool->keys, 4);
 }
+
+#ifdef Q_OS_WIN
+TEST(ScopedKeyEventTests, WindowsNumpadDigitWithoutQtFlagDoesNotArmMainRowMetatool)
+{
+    for (auto type : { QEvent::ShortcutOverride, QEvent::KeyPress, QEvent::KeyRelease }) {
+        const QKeyEvent numpad(type, Qt::Key_7, Qt::NoModifier, 0x47, 0x67, 0, QStringLiteral("7"));
+        const QKeyEvent row(type, Qt::Key_7, Qt::NoModifier, 0x08, 0x37, 0, QStringLiteral("7"));
+        const auto n = normalizeScopedKeyEvent(numpad);
+        const auto r = normalizeScopedKeyEvent(row);
+        ASSERT_TRUE(n && r);
+        EXPECT_EQ(n->key, QStringLiteral("7"));
+        EXPECT_EQ(n->phase, r->phase);
+        EXPECT_TRUE(n->keypad);
+        EXPECT_FALSE(n->plain);
+        EXPECT_FALSE(r->keypad);
+        EXPECT_TRUE(r->plain);
+    }
+}
+#endif
 
 TEST(ScopedKeyEventTests, UsesLogicalKeyAndExposesNoTypedPayload)
 {

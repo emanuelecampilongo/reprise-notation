@@ -195,6 +195,7 @@ function holdSession() {
     }
     return {
         select, clear,
+        pendingMark() { return mark; },
         key(event, overrides) {
             if (!event || !usesAssignedKeys(context, overrides)) { clear(); return false; }
             if (event.phase === "release") {

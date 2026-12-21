@@ -5,6 +5,92 @@ const test = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+test("Selection activation shares note and marking targets, not range or pointer-surface actions", () => {
+    const activate = scope.exports.profileSelectionActivation;
+    const input = {physical:"Return", base:"Return", settings:{}};
+    for (const [type, action] of [
+        ["Note", "start-note-input"], ["Chord", "start-note-input"],
+        ["Dynamic", "metatools-select-expression-tool"], ["Fermata", "metatools-select-articulation-tool"],
+        ["HairpinSegment", "smart-slur-select-tool"], ["TieSegment", ""], ["Measure", ""], ["Rest", ""], ["", ""]
+    ]) {
+        const result = activate({...input, type});
+        if (!action) assert.equal(result, null);
+        else if (action === "start-note-input") assert.equal(result.kind, action);
+        else {
+            assert.equal(result.kind, "dispatch-selection");
+            assert.equal(result.code, action);
+        }
+    }
+    assert.equal(activate({...input, type:"Note", settings:{finaleBehaviors:{selectionDoubleClick:false}}}), null);
+    assert.equal(activate({...input, type:"Note", settings:{scoreShortcuts:{accidentalParentheses:"Return"}}}), null);
+    assert.equal(activate({type:"Note", physical:"Num+Enter", base:"Enter",
+        settings:{scoreShortcuts:{beamToggle:"Enter"}}}), null);
+});
+
+test("Selection double-click chooses a tool or a measure, without replaying a first click", () => {
+    const selection = scope.exports.createSelectionPointer();
+    for (const [type, action] of [
+        ["Note", "note"], ["Measure", "measure"], ["Articulation", "metatools-select-articulation-tool"],
+        ["Dynamic", "metatools-select-expression-tool"], ["HairpinSegment", "smart-slur-select-tool"],
+        ["SlurSegment", "smart-slur-select-tool"], ["", null], ["Lyrics", null]
+    ]) {
+        const calls = [];
+        const port = {selectionHitType: () => type, storedSettings: () => ({}), platformDragDistance: () => 6,
+            startNoteInputAtNotehead: (...p) => calls.push(["note", ...p]),
+            rememberMeasureSurfaceSelectionAt: (...p) => calls.push(["remember", ...p]),
+            selectMeasureSurfaceAt: (...p) => calls.push(["measure", ...p]),
+            selectHitElement: (...p) => calls.push(["mark", ...p])};
+        assert.equal(selection.begin(port, 12, 20, false, "plain"), false);
+        assert.deepEqual(calls.splice(0), [["remember", 12, 20]]);
+        assert.equal(selection.begin(port, 12, 20, true, "ctrl"), false);
+        assert.equal(selection.begin(port, 12, 20, true, "plain"), !!action);
+        const result = selection.finish(port, 12, 20, "plain");
+        if (!action) { assert.equal(result, false); assert.deepEqual(calls, []); }
+        else if (action === "note") { assert.equal(result, true); assert.deepEqual(calls, [["note", 12, 20]]); }
+        else if (action === "measure") { assert.equal(result, true); assert.deepEqual(calls, [["measure", 12, 20, 12, 20, true, true]]); }
+        else { assert.equal(result, action); assert.deepEqual(calls, [["mark", 12, 20, type]]); }
+    }
+});
+
+test("Selection double-click does not switch on drag, modifier change, stale target or opt out", () => {
+    const selection = scope.exports.createSelectionPointer();
+    let type = "Note";
+    let enabled = false;
+    const port = {selectionHitType: () => type, storedSettings: () => ({finaleBehaviors:{selectionDoubleClick:enabled}}),
+        platformDragDistance: () => 6, startNoteInputAtNotehead() { assert.fail("Cannot start input"); }};
+    assert.equal(selection.begin(port, 12, 20, true, "plain"), false);
+    enabled = true;
+    for (const [x, modifier, releaseType] of [[22, "plain", "Note"], [12, "shift", "Note"], [12, "plain", "Measure"]]) {
+        type = "Note";
+        assert.equal(selection.begin(port, 12, 20, true, "plain"), true);
+        type = releaseType;
+        assert.equal(selection.finish(port, x, 20, modifier), true);
+    }
+});
+test("Selection requests a measure stack on valid plain release only", () => {
+    const selection = scope.exports.createSelectionPointer();
+    const calls = [];
+    let enabled = false;
+    const port = {selectionHitType: () => "Measure",
+        storedSettings: () => ({finaleBehaviors:{selectionDoubleClick:enabled}}),
+        platformDragDistance: () => 6,
+        rememberMeasureSurfaceSelectionAt: (...args) => calls.push(["remember", ...args]),
+        selectMeasureSurfaceAt: (...args) => calls.push(["select", ...args])};
+    assert.equal(selection.begin(port, 12, 20, false, "plain"), false);
+    assert.equal(selection.begin(port, 12, 20, true, "plain"), false);
+    assert.deepEqual(calls, []);
+    enabled = true;
+    assert.equal(selection.begin(port, 12, 20, false, "plain"), false);
+    assert.equal(selection.begin(port, 12, 20, true, "plain"), true);
+    assert.deepEqual(calls, [["remember", 12, 20]]);
+    assert.equal(selection.finish(port, 12, 20, "shift"), true);
+    assert.deepEqual(calls.splice(0), [["remember", 12, 20]]);
+    assert.equal(selection.begin(port, 16, 25, true, "plain"), true);
+    assert.equal(selection.finish(port, 17, 26, "plain"), true);
+    assert.deepEqual(calls, [["select", 16, 25, 17, 26, true, true]]);
+    assert.equal(selection.finish(port, 17, 26, "plain"), false);
+});
+
 const routed = [];
 const chord = {type:2, notes:[]};
 const note = {type:3, parent:{is: object => object === chord}};
@@ -58,6 +144,16 @@ test("native playback is released once only when the effective binding remains t
     assert.equal(key("press", "plain", {playing:true, nativeFallback:"play"}), false);
     assert.equal(key("press", "plain", {active:false, nativeFallback:"play"}), false);
 });
+test("Space and click keeps continuous playback rather than scrubbing", () => {
+    const {calls, key, pointer, policy} = harness();
+    assert.equal(key("press", "plain", {nativeFallback:"play"}), true);
+    assert.equal(policy.hover({inside:true, modifiers:"plain", x:20, y:5}), false);
+    assert.equal(pointer("press", "plain", 20), true);
+    assert.equal(pointer("release", "plain", 20), true);
+    assert.equal(key("release", "plain", {nativeFallback:"play"}), true);
+    assert.deepEqual(calls, [[20, false]]);
+});
+
 test("Shift+Space plays only the clicked staff and does not replay the shortcut", () => {
     const {calls, key, pointer} = harness();
     assert.equal(key("press", "shift", {nativeFallback:"play-selection"}), true);
@@ -76,6 +172,49 @@ test("Ctrl+Space scrub cancels auditions when the key is released while dragging
     assert.equal(pointer("release", "ctrl", 30), true);
     assert.deepEqual(calls, [["scrub",20,false],["scrub",25,false]]);
 });
+test("held scrub auditions pointer hover without a click and stops after release", () => {
+    const {calls, key, policy} = harness();
+    for (const [modifiers, staffOnly, nativeFallback] of [["ctrl", false, "pause-and-select"], ["ctrl-shift", true, ""]]) {
+        assert.equal(key("override", modifiers, {nativeFallback}), true);
+        assert.equal(policy.tracksPointer(), false);
+        assert.equal(key("press", modifiers, {nativeFallback}), true);
+        assert.equal(policy.tracksPointer(), true);
+        assert.equal(policy.hover({inside:true, modifiers, x:20, y:5}), true);
+        assert.equal(policy.hover({inside:false, modifiers, x:25, y:5}), false);
+        assert.equal(policy.hover({inside:true, modifiers:"plain", x:25, y:5}), false);
+        assert.equal(key("release", modifiers, {nativeFallback}), true);
+        assert.equal(policy.tracksPointer(), false);
+        assert.equal(policy.hover({inside:true, modifiers, x:30, y:5}), false);
+        assert.deepEqual(calls.splice(0), [["scrub",20,staffOnly]]);
+    }
+    assert.equal(key("press", "plain", {nativeFallback:"play"}), true);
+    assert.equal(policy.tracksPointer(), false);
+});
+
+test("staff-only hover distinguishes simultaneous onsets on two staves", () => {
+    const env = {exports:{}, require(name) {
+        if (name === "./sticky-articulation-routing.js") return {reset() {}};
+        if (name === "./finale-shorter-entry.js") return {};
+        assert.equal(name, "./finale-pointer-policy.js");
+        return scope.exports;
+    }};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "finale-pointer.js"), "utf8"), env);
+    const adapter = env.exports;
+    let staff;
+    const calls = [];
+    const host = {sampleOnset(x,y) { staff = y; return {onset:String(x), staff:String(y), sameStaff:false}; },
+        auditionSampledOnset(only, milliseconds) { calls.push([staff,only,milliseconds]); return true; }};
+    const key = phase => adapter.profileKey(host, {active:true,key:"Space",phase,modifiers:"ctrl-shift"});
+    const hover = (x,y) => adapter.profilePointerPosition(host, {inside:true,modifiers:"ctrl-shift",x,y});
+    assert.equal(key("press").trackPointer, true);
+    hover(20,0);
+    hover(20,0);
+    hover(20,1);
+    assert.equal(key("release").trackPointer, false);
+    hover(20,2);
+    assert.deepEqual(calls, [[0,true,160],[1,true,160]]);
+});
+
 test("direct copy requires an eligible target, while other Ctrl combinations stay native", () => {
     const {calls, pointer} = harness();
     assert.equal(pointer("press", "ctrl", 8), false);
@@ -100,7 +239,7 @@ test("installed adapter routes the current release coordinates to the score copy
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, "finale-pointer.js"), "utf8"), env);
     const adapter = env.exports;
     const writes = [];
-    const host = {platformDragDistance:() => 8, previewRangeCopyAt:() => true,
+    const host = {platformDragDistance:() => 8, previewMeasureAlignedRangeCopyAt:() => true,
         commitRangeCopyAt:(x,y) => writes.push([x,y])};
     assert.equal(adapter.begin(host, 60, 12, false, "", "plain"), false);
     assert.equal(adapter.begin(host, 60, 12, false, "", "ctrl"), true);
@@ -372,6 +511,19 @@ test("Reprise shortcut overrides can move or disable the pointer-tuplet binding"
     assert.equal(simpleEntry({settings:{scoreShortcuts:{pointerTuplet:""}},physical:"Ctrl+9",modifier:"ctrl"}), null);
 });
 
+test("configured Simple Entry tools take precedence over built-in edit and rest keys", () => {
+    const pitched = {physical:"Shift+Backspace", modifier:"shift", hasTimedEntry:true};
+    assert.equal(simpleEntry({...pitched, settings:{scoreShortcuts:{graceEntryTool:"Shift+Backspace"}}})?.kind,
+        "toggle-grace-entry");
+    assert.equal(simpleEntry(pitched)?.kind, "delete-selected-entry");
+    const tab = {staffGroup:"tablature", physical:"Tab", hasTimedEntry:true};
+    assert.equal(simpleEntry({...tab, settings:{scoreShortcuts:{tabDefaultTuplet:"Tab"}}})?.kind, "create-selected-tuplet");
+    assert.equal(simpleEntry(tab)?.kind, "insert-rest");
+    const move = {physical:"Ctrl+Up", modifier:"ctrl", hasTimedEntry:true};
+    assert.equal(simpleEntry({...move, settings:{scoreShortcuts:{pointerTuplet:"Ctrl+Up"}}})?.kind, "toggle-pointer-tuplet");
+    assert.equal(simpleEntry(move)?.kind, "navigate-note-selection");
+});
+
 test("Simple Entry Shift+Backspace invokes the ordinary delete only on eligible staff types", () => {
     for (const staffGroup of ["standard","tablature"])
         assert.equal(simpleEntry({staffGroup, physical:"Shift+Backspace"})?.kind, "delete-selected-entry");
@@ -502,6 +654,29 @@ test("Simple Alt duration aliases edit the selected entry, not the pending value
             assert.equal(simpleEntry({physical,settings,hasTimedEntry:true}), null);
     }
 });
+test("Simple Entry shortens only a directly hit notehead with a shorter prepared duration", () => {
+    const input = {inputMethod:"by-note-name", staffGroup:"standard", target:"notehead", preparedIsShorter:true};
+    const pick = scope.exports.profileNoteInputPointer;
+    assert.equal(pick(input), "retime-to-prepared-duration");
+    for (const change of [{inputMethod:"by-duration"}, {staffGroup:"tablature"},
+        {target:"other-pitch"}, {target:"rest"}, {preparedIsShorter:false}]) assert.equal(pick({...input,...change}), "");
+});
+
+test("Simple Entry dots the written note or rest, not the prepared duration", () => {
+    for (const settings of [{}, {finaleSimpleLaptop:true}]) {
+        for (const [physical, keypad] of [[".",false], ["Num+.",true]]) {
+            const input = {settings, physical, keypad, modifier:"plain"};
+            for (const isNote of [true,false])
+                assert.equal(simpleEntry({...input, hasTimedEntry:true, isNote})?.kind, "toggle-selected-dot");
+            assert.equal(simpleEntry({...input, hasTimedEntry:false}), null);
+            assert.equal(simpleEntry({...input, hasTimedEntry:true, inputMethod:"selection"}), null);
+            assert.equal(simpleEntry({...input, hasTimedEntry:true, inputMethod:"by-duration"}), null);
+        }
+        assert.equal(simpleEntry({settings, physical:"Ctrl+Num+.", keypad:true, modifier:"ctrl", hasTimedEntry:true})?.kind,
+                     "toggle-pending-dots");
+    }
+});
+
 test("Standard Simple Entry sets a pending rest duration only for Ctrl plus keypad 1 through 8", () => {
     const values = ["64th","32nd","16th","eighth","quarter","half","whole","breve"];
     for (let i=1;i<=8;i++) {
@@ -690,4 +865,72 @@ test("Finale standard Simple Ctrl+arrows request selection navigation only", () 
             {inputMethod:"repitch"}, {staffGroup:"tablature"}, {staffGroup:"percussion"}, {settings:{finaleSimpleLaptop:true}}
         ]) assert.equal(simpleEntry({...input,...extra}),null);
     }
+});
+
+test("optional Finale duration behaviors are independent and default on", () => {
+    const input = {inputMethod:"by-note-name",staffGroup:"standard",target:"notehead",preparedIsShorter:true};
+    const dot = {physical:"Num+.",modifier:"plain",hasTimedEntry:true,isNote:true,keypad:true};
+    assert.equal(simpleEntry(dot)?.kind, "toggle-selected-dot");
+    assert.equal(scope.exports.profileNoteInputPointer(input), "retime-to-prepared-duration");
+    const noDot = {finaleBehaviors:{writtenDurationDot:false}};
+    assert.equal(simpleEntry({...dot, settings:noDot}), null);
+    assert.equal(scope.exports.profileEntryCommand({...input, ...dot, staffGroup:"tablature", settings:noDot}), null);
+    assert.equal(scope.exports.profileNoteInputPointer({...input, settings:noDot}), "retime-to-prepared-duration");
+    const noRetime = {finaleBehaviors:{shortenExistingChord:false}};
+    assert.equal(simpleEntry({...dot, settings:noRetime})?.kind, "toggle-selected-dot");
+    assert.equal(scope.exports.profileNoteInputPointer({...input, settings:noRetime}), "");
+});
+
+test("disabling looser passage copy keeps whole-measure Ctrl+click and disabling scrub leaves native shortcuts", () => {
+    const env = {exports:{}, require(name) {
+        if (name === "./sticky-articulation-routing.js") return {reset() {}};
+        assert.equal(name, "./finale-pointer-policy.js");
+        return scope.exports;
+    }};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "finale-pointer.js"), "utf8"), env);
+    const adapter = env.exports;
+    const calls = [];
+    let settings = {finaleBehaviors:{partialCtrlClickCopy:false, cursorScrub:false}};
+    const host = {storedSettings:() => settings, platformDragDistance:() => 8,
+        previewRangeCopyAt:(x,y) => (calls.push(["whole",x,y]), true),
+        previewMeasureAlignedRangeCopyAt:(x,y) => (calls.push(["partial",x,y]), true),
+        commitRangeCopyAt:(x,y) => calls.push(["commit",x,y])};
+    const key = (phase, modifiers, nativeFallback) => adapter.profileKey(host, {active:true,key:"Space",phase,modifiers,nativeFallback});
+    for (const phase of ["override","press","release"]) {
+        assert.equal(key(phase, "ctrl", "pause-and-select").consume, false);
+        assert.equal(key(phase, "ctrl-shift", "").trackPointer, false);
+    }
+    assert.equal(key("press", "plain", "play").consume, true);
+    assert.equal(key("release", "plain", "play").fallback, "play");
+    assert.equal(adapter.begin(host, 60, 12, false, "", "ctrl"), true);
+    assert.equal(adapter.finish(host, 61, 12, false, "", "ctrl"), true);
+    settings = {};
+    assert.equal(adapter.begin(host, 62, 12, false, "", "ctrl"), true);
+    assert.equal(adapter.finish(host, 63, 12, false, "", "ctrl"), true);
+    assert.deepEqual(calls, [["whole",60,12],["commit",61,12],["partial",62,12],["commit",63,12]]);
+    assert.equal(key("press", "ctrl", "custom-command").consume, false);
+    assert.equal(key("press", "ctrl", "pause-and-select").trackPointer, true);
+});
+
+test("disabling playback clicks and measure-copy gestures is independent of cursor scrub", () => {
+    const env = {exports:{}, require(name) {
+        if (name === "./sticky-articulation-routing.js") return {reset() {}};
+        assert.equal(name, "./finale-pointer-policy.js");
+        return scope.exports;
+    }};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "finale-pointer.js"), "utf8"), env);
+    const adapter = env.exports;
+    const host = {storedSettings:() => ({finaleBehaviors:{clickPlayback:false, measureCopyGestures:false}}),
+        platformDragDistance:() => 8,
+        previewRangeCopyAt:() => assert.fail("whole/multiple copy reached"),
+        previewFilteredRangeCopyAt:() => assert.fail("filtered copy reached"),
+        previewMeasureAlignedRangeCopyAt:() => assert.fail("partial copy reached")};
+    const key = (phase, modifiers, nativeFallback) => adapter.profileKey(host, {active:true,key:"Space",phase,modifiers,nativeFallback});
+    for (const [modifier, fallback] of [["plain","play"],["shift","play-selection"]])
+        for (const phase of ["override","press","release"])
+            assert.equal(key(phase, modifier, fallback).consume, false);
+    for (const modifier of ["ctrl","ctrl-shift","ctrl-alt"])
+        assert.equal(adapter.begin(host, 60, 12, false, "", modifier), false);
+    assert.equal(key("press", "ctrl", "pause-and-select").trackPointer, true);
+    assert.equal(key("release", "ctrl", "pause-and-select").trackPointer, false);
 });

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
-const {create, profileNoteKey, profileEntryCommand} = require("./finale-pointer-policy.js");
+const {create, createSelectionPointer, profileSelectionActivation, profileNoteKey, profileEntryCommand, profileNoteInputPointer, behaviorEnabled} = require("./finale-pointer-policy.js");
 const inputArticulation = require("./sticky-articulation-routing.js");
 let host = null;
 let release = null;
 let deferred = "";
 let lastOnset = "";
+const selection = createSelectionPointer();
+function portSettings(port) { return typeof port.storedSettings === "function" ? port.storedSettings() : {}; }
 const policy = create({
     nativePlayback(command) { deferred = command; },
     previewPlayback(x, y) {
@@ -12,7 +14,11 @@ const policy = create({
         return anchor && anchor.onset ? {x, y} : null;
     },
     previewCopy(x, y, action) {
-        const accepted = action === "filtered" ? host.previewFilteredRangeCopyAt(x, y) : host.previewRangeCopyAt(x, y);
+        const settings = portSettings(host);
+        if (!behaviorEnabled(settings, "measureCopyGestures")) return null;
+        const accepted = action === "copy" && behaviorEnabled(settings, "partialCtrlClickCopy")
+            ? host.previewMeasureAlignedRangeCopyAt(x, y)
+            : action === "filtered" ? host.previewFilteredRangeCopyAt(x, y) : host.previewRangeCopyAt(x, y);
         return accepted ? {x, y} : null;
     },
     sameDestination(target, x, y) {
@@ -25,26 +31,31 @@ const policy = create({
         host.requestPassageCopyEditor(release.x, release.y, "PassageCopy.qml", "Passage copy", action === "filtered");
     },
     play(target, staffOnly) { host.playFromSampledOnset(staffOnly); },
-    scrub(x, y, staffOnly) {
+    scrub(x, y, staffOnly, isHover) {
         const anchor = host.sampleOnset(x, y);
         if (!anchor || !anchor.onset) { lastOnset = ""; return; }
-        if (staffOnly && !anchor.sameStaff) return;
-        if (anchor.onset !== lastOnset) {
-            lastOnset = anchor.onset;
-            host.auditionSampledOnset(staffOnly, 160);
-        }
+        if (staffOnly && !isHover && !anchor.sameStaff) return;
+        const identity = staffOnly ? anchor.onset + ":" + anchor.staff : anchor.onset;
+        if (identity !== lastOnset && host.auditionSampledOnset(staffOnly, 160)) lastOnset = identity;
     }
 });
 
 function profileKey(port, input) {
     host = port;
     deferred = "";
-    const consume = policy.key(input);
-    return {consume, fallback:deferred};
+    const wasTracking = policy.tracksPointer();
+    const consume = policy.key(Object.assign({}, input, {settings: portSettings(port)}));
+    const trackPointer = policy.tracksPointer();
+    if (wasTracking !== trackPointer) lastOnset = "";
+    return {consume, fallback:deferred, trackPointer};
+}
+function profilePointerPosition(port, input) {
+    host = port;
+    if (!policy.hover(input)) lastOnset = "";
 }
 function event(port, phase, x, y, doublePress, modifiers) {
     host = port;
-    if (phase === "press") lastOnset = "";
+    if (phase === "press" && !policy.tracksPointer()) lastOnset = "";
     if (phase === "release") release = {x, y};
     const answered = policy.pointer({active:true, phase, x, y, doublePress, modifiers, primary:true,
                                       synthetic:false, dragDistance:port.platformDragDistance()});
@@ -52,21 +63,22 @@ function event(port, phase, x, y, doublePress, modifiers) {
     return answered;
 }
 function begin(port, x, y, doublePress, option, modifiers) {
-    return event(port, "press", x, y, doublePress, modifiers);
+    return event(port, "press", x, y, doublePress, modifiers) || selection.begin(port, x, y, doublePress, modifiers);
 }
 function move(port, x, y, doublePress, option, modifiers) {
-    return event(port, "move", x, y, doublePress, modifiers);
+    return selection.move(port, x, y, modifiers) || event(port, "move", x, y, doublePress, modifiers);
 }
 function finish(port, x, y, doublePress, option, modifiers) {
-    return event(port, "release", x, y, doublePress, modifiers);
+    return selection.finish(port, x, y, modifiers) || event(port, "release", x, y, doublePress, modifiers);
 }
 function inputReset() {
     inputArticulation.reset();
     policy.reset();
+    selection.reset();
     host = null;
     release = null;
     lastOnset = "";
     deferred = "";
 }
-exports = {profileKey, profileNoteKey, profileEntryCommand, begin, move, finish, inputReset,
+exports = {profileKey, profilePointerPosition, profileSelectionActivation, profileNoteKey, profileEntryCommand, profileNoteInputPointer, begin, move, finish, inputReset,
     profileNativeInputKey:inputArticulation.key, profileNativeInputChoice:inputArticulation.choice};

@@ -53,10 +53,22 @@ test("puts the approved cover in a final staging bundle only", t => {
     const bundle = path.join(result, "bundle");
     const manifest = JSON.parse(fs.readFileSync(path.join(bundle, "manifest.json")));
     assert.equal(manifest.thumbnail, "product-info/Thumbnail.png");
+    assert.equal(manifest.type, "macros");
+    assert.equal(manifest.ui_context, "ProjectOpened");
+    assert.equal(manifest.modal, false);
+    const selection = manifest.actions.find(a => a.code === "metatools-select-articulation-tool");
+    assert.equal(selection.type, undefined);
+    assert.equal(selection.ui_context, undefined);
+    assert.equal(selection.show_on_appmenu, false);
+    const info = manifest.actions.find(a => a.code === "about");
+    assert.equal(info.type, "form");
+    assert.equal(info.ui_context, "Any");
+    assert.equal(info.modal, true);
     assert.deepEqual(fs.readFileSync(path.join(bundle, manifest.thumbnail)), fs.readFileSync(path.join(source, manifest.thumbnail)));
     assert.equal(manifest.shortcutPresets[0].initialDefault, true);
     assert.deepEqual(manifest.contributes["reprise.profile-pointer.v1"], [
-        {profile:"finale27", script:"product-info/finale-pointer.js", modifiers:"score"}
+        {profile:"finale27", script:"product-info/finale-pointer.js", modifiers:"score",
+            cancelShortcut:"Ctrl+Shift+A", cancelAction:"normal-mode"}
     ]);
     assert.ok(manifest.actions.some(a => a.code === "speed-entry-held-midi-review"));
 });

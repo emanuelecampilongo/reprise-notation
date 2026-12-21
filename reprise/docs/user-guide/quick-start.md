@@ -8,7 +8,7 @@
 2. Start in **Selection**. Click one note and verify that the score highlights it. Activate **Articulations**, open its picker, choose an accent, and confirm.
 3. Inspect the score. If the mark is wrong, use **Ctrl+Z**. If the picker is still open and nothing has changed, cancel it instead.
 4. Choose **Selection** again before switching to a normal MuseScore command. For entering a passage from the keyboard, decide between Simple Entry and Speed Entry first.
-5. Check native **Preferences > Shortcuts** if your key behaves differently; check **Preferences > Reprise** only for Reprise behavior, assignments, and visibility.
+5. Check native **Preferences > Shortcuts** if your key behaves differently; check **Preferences > Reprise Notation** for Reprise behavior, assignments, and visibility. Use the tabs at the top to switch pages.
 
 **Rule of thumb:** Check three things in this order: *target → active tool → gesture*. The last one is rarely the cause if either of the first two is wrong.
 

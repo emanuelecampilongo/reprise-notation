@@ -60,7 +60,9 @@ function createTransientEntryPolicy(alpha) {
         // A receipt can acknowledge only the request returned by this callback.
         pending = "";
         if (step !== null && e.plain && !e.keypad && (e.key === "Up" || e.key === "Down")) {
-            if (e.phase === "press" && !e.repeat) step = Math.min(39, Math.max(-35, step + (e.key === "Up" ? 1 : -1)));
+            // Moving the crossbar does not edit the score. Honor repeat here
+            // without repeating any of the rhythmic writes below.
+            if (e.phase === "press") step = Math.min(39, Math.max(-35, step + (e.key === "Up" ? 1 : -1)));
             return true;
         }
         const operator = alpha.onKey(e, c);

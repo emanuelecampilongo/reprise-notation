@@ -79,8 +79,9 @@ inline std::optional<ScopedAppearanceChange> parseScopedAppearanceChange(const Q
 
 struct ScopedCursorNoteChange {
     QString token;
-    enum class Kind { CycleSpelling, SetNextTie } kind;
+    enum class Kind { CycleSpelling, CycleAlignedSpelling, SetNextTie } kind;
     bool enabled;
+    int displayedStep = 0;
 };
 
 inline std::optional<ScopedCursorNoteChange> parseScopedCursorNoteChange(const QJSValue& value)
@@ -95,6 +96,13 @@ inline std::optional<ScopedCursorNoteChange> parseScopedCursorNoteChange(const Q
     using Kind = ScopedCursorNoteChange::Kind;
     if (id == QStringLiteral("cycle-note-spelling") && both.isBool() && tied.isUndefined()) {
         return ScopedCursorNoteChange { token.toString(), Kind::CycleSpelling, both.toBool() };
+    }
+    if (id == QStringLiteral("cycle-aligned-note-spelling") && both.isUndefined() && tied.isUndefined()) {
+        const auto step = value.property(QStringLiteral("displayedStep"));
+        if (!step.isNumber()) return {};
+        const auto n = step.toNumber();
+        if (!std::isfinite(n) || std::floor(n) != n || n < -127 || n > 127) return {};
+        return ScopedCursorNoteChange { token.toString(), Kind::CycleAlignedSpelling, false, static_cast<int>(n) };
     }
     if (id == QStringLiteral("set-note-tie-next") && tied.isBool() && both.isUndefined()) {
         return ScopedCursorNoteChange { token.toString(), Kind::SetNextTie, tied.toBool() };

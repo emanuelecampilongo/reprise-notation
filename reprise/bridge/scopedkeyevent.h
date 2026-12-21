@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 
+#include "scopedkeyboardplatform.h"
+
 #include <optional>
 
 #include <QKeyEvent>
@@ -53,7 +55,11 @@ inline std::optional<ScopedKeyEvent> normalizeScopedKeyEvent(const QKeyEvent& ev
     if (name.isEmpty()) {
         return {};
     }
-    return ScopedKeyEvent { phase, name, modifiers == Qt::NoModifier,
-                            modifiers.testFlag(Qt::KeypadModifier), event.isAutoRepeat() };
+    // Windows can send a native numpad virtual key without the Qt modifier.
+    // Keep that event out of the main-row MetaTools; names remain logical.
+    const auto vk = event.nativeVirtualKey();
+    const bool keypad = modifiers.testFlag(Qt::KeypadModifier) || windowsKeypadDigit(vk).has_value()
+                        || windowsKeypadDivide(vk) || windowsKeypadAdd(vk) || windowsKeypadDecimal(vk);
+    return ScopedKeyEvent { phase, name, modifiers == Qt::NoModifier && !keypad, keypad, event.isAutoRepeat() };
 }
 }

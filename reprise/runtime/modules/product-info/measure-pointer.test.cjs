@@ -19,7 +19,7 @@ function setup(module, options = {}) {
     const calls = [];
     const host = {
         storedSettings: () => options.enabled === false ? {useSelectedMeasures: false} : {},
-        rememberSelectedMeasureInterval: () => (calls.push("remember"), options.hasRange !== false),
+        rememberSelectedMeasureIntervalAt: (x, y) => (calls.push("remember"), options.hasRange !== false && (!options.isInside || options.isInside(x, y))),
         captureStaffMeasureRhythm: () => (calls.push("capture"), true),
         selectRememberedMeasureInterval: () => (calls.push("range"), !options.stale),
         selectCapturedRhythm: () => (calls.push("note"), true),
@@ -44,6 +44,13 @@ for (const module of ["clef-picker", "meter-picker", "key-picker"]) {
             assert.equal(callbacks.finish(host, 10, 10), "edit-selection");
             assert.deepEqual(calls, options.hasRange === false ? ["remember", "capture", "note"] : ["capture", "note"]);
         }
+    });
+    test(module + " never directs an outside click to the old range", () => {
+        const { callbacks, host, calls } = setup(module, {isInside: (x, y) => x < 30 && y < 20});
+        assert.equal(callbacks.begin(host, 50, 10, false), false);
+        assert.equal(callbacks.begin(host, 50, 10, true), true);
+        assert.equal(callbacks.finish(host, 50, 10), "edit-selection");
+        assert.deepEqual(calls, ["remember", "capture", "note"]);
     });
     test(module + " never opens on stale range or a moved second press", () => {
         const stale = setup(module, {stale:true});

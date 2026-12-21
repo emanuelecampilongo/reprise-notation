@@ -25,7 +25,9 @@
 
 #include <QCursor>
 #include <QPainter>
+#include <QPainterPath>
 #include <QMimeData>
+#include <QPen>
 
 #include "async/async.h"
 
@@ -773,7 +775,61 @@ void AbstractNotationPaintView::paint(QPainter* qp)
 
     const bool isPrinting = publishMode() || m_inputController->readonly();
     const bool isAutomation = automationMode();
-    notation()->painting()->paintView(painter, toLogical(rect), isPrinting, isAutomation);
+    engraving::rendering::PaintOptions::DefaultItemColorOverride itemColors;
+    const bool editDecorations = m_inputHook && isMainView() && !readonly() && !isPrinting && !isAutomation;
+    if (editDecorations) {
+        itemColors = m_inputHook->scoreDisplayColors();
+    }
+    notation()->painting()->paintView(painter, toLogical(rect), isPrinting, isAutomation, itemColors);
+
+    // Paint in view coordinates so tiny corner marks stay legible at any zoom.
+    if (editDecorations) {
+        const auto selection = notationSelection();
+        const QColor accent(uiConfiguration()->currentTheme().values[muse::ui::ACCENT_COLOR].toString());
+        if (selection && !selection->isNone() && !selection->isRange() && accent.isValid()) {
+            const QTransform scoreToView = qp->worldTransform();
+            qp->save();
+            qp->resetTransform();
+            qp->setRenderHint(QPainter::Antialiasing);
+            qp->setPen(QPen(accent, 1.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            std::size_t visited = 0;
+            std::size_t painted = 0;
+            for (const auto* item : selection->elements()) {
+                if (++visited > 4096 || painted >= 256) {
+                    break;
+                }
+                if (!item || !item->visible() || !m_inputHook->selectedItemOverlay(*item)) {
+                    continue;
+                }
+                const QRectF bounds = scoreToView.mapRect(item->canvasBoundingRect().toQRectF());
+                if (!(qIsFinite(bounds.x()) && qIsFinite(bounds.y()) && qIsFinite(bounds.width())
+                      && qIsFinite(bounds.height()) && !bounds.isEmpty()
+                      && bounds.adjusted(-6, -6, 6, 6).intersects(rect.toQRectF()))) {
+                    continue;
+                }
+                const QPointF center = bounds.center();
+                const qreal halfWidth = qMax<qreal>(3, bounds.width() / 2) + 2;
+                const qreal halfHeight = qMax<qreal>(3, bounds.height() / 2) + 2;
+                QColor fill = accent;
+                fill.setAlphaF(0.13);
+                QPainterPath backdrop;
+                backdrop.addRoundedRect(QRectF(center.x() - halfWidth, center.y() - halfHeight,
+                                               2 * halfWidth, 2 * halfHeight), 2.0, 2.0);
+                qp->fillPath(backdrop, fill);
+                for (const qreal xDir : {-1.0, 1.0}) {
+                    for (const qreal yDir : {-1.0, 1.0}) {
+                        const QPointF corner = center + QPointF(xDir * halfWidth, yDir * halfHeight);
+                        const QPointF points[] = {
+                            corner - QPointF(xDir * 3.5, 0), corner, corner - QPointF(0, yDir * 3.5)
+                        };
+                        qp->drawPolyline(points, 3);
+                    }
+                }
+                ++painted;
+            }
+            qp->restore();
+        }
+    }
 
     const INotationNoteInputPtr noteInput = notationNoteInput();
     if (noteInput->isNoteInputMode() && !publishMode()) {
@@ -1346,7 +1402,9 @@ void AbstractNotationPaintView::mousePressEvent(QMouseEvent* event)
     forceFocusIn();
 
     if (isInited()) {
-        m_inputController->mousePressEvent(event);
+        const auto buttons = m_inputHook && isMainView() && !readonly() && !publishMode() && !automationMode()
+                             ? m_inputHook->rectangleSelectionButtons() : Qt::MouseButtons{};
+        m_inputController->mousePressEvent(event, buttons);
     }
 }
 
@@ -1364,7 +1422,13 @@ void AbstractNotationPaintView::mouseDoubleClickEvent(QMouseEvent* event)
     forceFocusIn();
 
     if (isInited()) {
-        m_inputController->mouseDoubleClickEvent(event);
+        if (event->button() == Qt::RightButton && m_inputHook && isMainView() && !readonly()
+            && !publishMode() && !automationMode() && !isNoteEnterMode()
+            && m_inputHook->rectangleSelectionButtons().testFlag(Qt::RightButton)) {
+            m_inputController->mousePressEvent(event, Qt::RightButton);
+        } else {
+            m_inputController->mouseDoubleClickEvent(event);
+        }
     }
 }
 
@@ -1380,6 +1444,7 @@ void AbstractNotationPaintView::mouseUngrabEvent()
     if (m_inputHook) {
         m_inputHook->mouseUngrabbed();
     }
+    if (isInited()) m_inputController->finishRightRectangle();
     QQuickPaintedItem::mouseUngrabEvent();
 }
 

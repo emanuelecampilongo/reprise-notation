@@ -32,7 +32,7 @@ function readManifest(root, folder) {
     assert.ok(["form", "macros"].includes(manifest.type));
     assert.ok(Array.isArray(manifest.actions) && manifest.actions.length);
     assert.ok(!manifest.contributes || (folder === product && Object.keys(manifest.contributes).every(
-        key => ["toolbarIcons", "toolbarLabels", "toolbarLayout", "toolbarDividers", "measureContextMenu", "measureContextPolicy", "toolEscape", "pointerOnNoteInput", "toolbarVisibility"].includes(key))),
+        key => ["toolbarIcons", "toolbarLabels", "toolbarLayout", "toolbarDividers", "measureContextMenu", "measureContextPolicy", "toolEscape", "pointerOnNoteInput", "toolbarVisibility", "leftRectangleSelection", "rightRectangleSelection"].includes(key))),
         "Product contributions need a separate explicit review");
     return manifest;
 }
@@ -208,11 +208,19 @@ function composePlan(sourceModules) {
         for (const key of ["defaultVisible", "replaceDefault"]) assert.equal(typeof row[key], "boolean");
         return row;
     });
+    function validateTransition(rows, valid, error) {
+        assert.ok(Array.isArray(rows) && rows.length === 1, error);
+        const [row] = rows;
+        assert.ok(row && valid.includes(row.behavior)
+            && (Object.keys(row).length === 1 || (Object.keys(row).length === 2
+                && typeof row.setting === "string" && /^[A-Za-z][A-Za-z0-9]{0,47}(\.[A-Za-z][A-Za-z0-9]{0,47})?$/u.test(row.setting)
+                && row.setting.trim() === row.setting)), error);
+    }
     const toolEscape = identity.contributes?.toolEscape ?? [];
-    if (toolEscape.length) assert.deepEqual(toolEscape, [{behavior: "release-and-clear"}]);
+    if (toolEscape.length) validateTransition(toolEscape, ["release-and-clear"], "Invalid escape transition");
     const pointerOnNoteInput = identity.contributes?.pointerOnNoteInput;
     if (pointerOnNoteInput !== undefined) {
-        assert.deepEqual(pointerOnNoteInput, [{behavior: "release"}], "Invalid pointer note-input transition");
+        validateTransition(pointerOnNoteInput, ["release", "exclusive"], "Invalid pointer note-input transition");
     }
     const toolbarVisibility = identity.contributes?.toolbarVisibility;
     if (toolbarVisibility !== undefined) {
@@ -225,8 +233,18 @@ function composePlan(sourceModules) {
         assert.ok(new Set(keys).size === 3 && keys.every(key => typeof key === "string" && key.trim() === key && /^[A-Za-z][A-Za-z0-9]{0,47}$/u.test(key)),
             "Invalid toolbar visibility key");
     }
+    const rectanglePolicies = {};
+    for (const name of ["leftRectangleSelection", "rightRectangleSelection"]) {
+        const rows = identity.contributes?.[name];
+        if (rows !== undefined) {
+            validateTransition(rows, ["rectangle"], "Invalid rectangle selection declaration");
+            rectanglePolicies[name] = rows;
+        }
+    }
     output.contributes = {
+        ...rectanglePolicies,
         toolEscape,
+        scoreDisplayColors: require("./modules/product-info/score-display-colors.js").rules(),
         ...(toolbarVisibility === undefined ? {} : {toolbarVisibility}),
         ...(pointerOnNoteInput === undefined ? {} : {pointerOnNoteInput}),
         toolbarIcons: icons,
@@ -256,7 +274,8 @@ function composePlan(sourceModules) {
             return {code, source: assetPath(root, module, source)};
         }).concat([
             "clef-picker-edit-selection", "key-picker-edit-selection", "meter-picker-edit-selection",
-            "metatools-articulation-picker", "metatools-expression-picker"
+            "metatools-articulation-picker", "metatools-expression-picker",
+            "metatools-select-articulation-tool", "metatools-select-expression-tool", "smart-slur-select-tool"
         ].map(code => {
             assert.ok(output.actions.some(action => action.code === code && action.type === "macros"
                 && action.ui_context === "ProjectOpened" && !action.show_on_toolbar && !action.show_on_appmenu));
@@ -294,10 +313,24 @@ function composePlan(sourceModules) {
     const pointer = identity.profilePointer;
     let profilePointer;
     if (pointer) {
-        assert.deepEqual(Object.keys(pointer).sort(), ["modifiers", "module", "profile", "script"]);
+        const transition = Object.hasOwn(pointer, "cancelShortcut") || Object.hasOwn(pointer, "cancelAction");
+        assert.deepEqual(Object.keys(pointer).sort(), transition
+            ? ["cancelAction", "cancelShortcut", "modifiers", "module", "profile", "script"]
+            : ["modifiers", "module", "profile", "script"]);
+        if (transition) {
+            assert.ok(typeof pointer.cancelShortcut === "string" && pointer.cancelShortcut.length <= 64
+                && pointer.cancelShortcut.length > 0 && !/[,\p{Cc}]/u.test(pointer.cancelShortcut),
+                "Expected one printable scoped cancel shortcut");
+            assert.ok(identity.actions.some(a => a.code === pointer.cancelAction && a.type === "macros" && a.modal === false),
+                "Scoped cancel must target a non-modal product macro");
+        }
         assert.ok(shortcutPresets.some(preset => preset.id === pointer.profile), "Unknown pointer shortcut profile");
         assert.ok([product, ...modules].includes(pointer.module) && pointer.modifiers === "score", "Unsupported pointer source");
         profilePointer = {profile:pointer.profile, script:assetPath(root, pointer.module, pointer.script), modifiers:pointer.modifiers};
+        if (transition) {
+            profilePointer.cancelShortcut = pointer.cancelShortcut;
+            profilePointer.cancelAction = pointer.cancelAction;
+        }
     }
     return {manifest: output, settingsSections, preferencesUi, shortcutPresets, profilePointer, thumbnail: product + "/" + thumbnail};
 }

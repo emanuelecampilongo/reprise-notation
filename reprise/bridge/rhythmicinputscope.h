@@ -30,10 +30,13 @@ std::optional<mu::engraving::NoteVal> resolveDisplayedDiatonicStep(const mu::eng
 mu::engraving::leasedinput::EntryResult replacePlainChordWithRest(mu::engraving::Chord& chord,
                                                                  mu::notation::INotationUndoStack& undo);
 
+// Mouse-hit targets may differ from the previously selected entry.
+enum class ExplicitEntryTarget { CurrentSelection, VerifiedPointer };
 mu::engraving::leasedinput::EntryResult retimeExplicitEntry(mu::engraving::ChordRest& entry,
                                                             mu::notation::INotationUndoStack& undo,
                                                             const mu::engraving::TDuration& duration,
-                                                            std::optional<bool> expansion = {});
+                                                            std::optional<bool> expansion = {},
+                                                            ExplicitEntryTarget source = ExplicitEntryTarget::CurrentSelection);
 
 // Instantiate only inside a single trusted, synchronous key callback once the
 // view verifies it owns active note input. Never wrap the score or resolver.
@@ -89,6 +92,7 @@ public:
     Appearance cursorAppearance() const;
     EntryResult setCursorAppearance(const QString& token, const AppearanceRequest& request);
     EntryResult cycleCursorNoteSpelling(const QString& token, bool both);
+    EntryResult cycleAlignedCursorNoteSpelling(const QString& token, int displayedStep);
     EntryResult setNextCursorNoteTie(const QString& token, bool tied);
     EntryResult applyAccidental(const QString& token, const AccidentalRequest& request);
     EntryResult replaceCursorChordWithRest(const QString& token, CursorRestReplacement kind);

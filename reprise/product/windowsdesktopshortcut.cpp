@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <QTemporaryDir>
 
 #include <array>
@@ -89,9 +90,10 @@ Pidl parseTarget(const QString& target)
     return Pidl(ptr);
 }
 
-enum class Existing { Missing, Matches, ManagedOldPortable, Unrelated, Unavailable };
+enum class Existing { Missing, Matches, ManagedOld, Unrelated, Unavailable };
 
-Existing inspectShortcut(const QString& path, const Pidl& target, const QString& executable)
+Existing inspectShortcut(const QString& path, const Pidl& target, const QString& executable,
+                         const QString& packageRoot, const QString& packageFamily)
 {
     const auto flags = GetFileAttributesW(winString(path));
     if (flags == INVALID_FILE_ATTRIBUTES) {
@@ -116,11 +118,15 @@ Existing inspectShortcut(const QString& path, const Pidl& target, const QString&
             return Existing::Matches;
         }
     }
-    if (!executable.isEmpty()) {
+    if (!executable.isEmpty() || !packageRoot.isEmpty()) {
         std::vector<wchar_t> existingPath(32768);
         if (SUCCEEDED(link->GetPath(existingPath.data(), int(existingPath.size()), nullptr, SLGP_RAWPATH))
             && existingPath.front() != L'\0') {
             const auto existingExe = QDir::fromNativeSeparators(QString::fromWCharArray(existingPath.data()));
+            if (executable.isEmpty()) {
+                return reprise::desktopshortcut::isLegacyPackageTarget(existingExe, packageRoot, packageFamily)
+                       ? Existing::ManagedOld : Existing::Unrelated;
+            }
             if (existingExe.compare(QDir::fromNativeSeparators(executable), Qt::CaseInsensitive) == 0) {
                 return Existing::Matches;
             }
@@ -130,7 +136,7 @@ Existing inspectShortcut(const QString& path, const Pidl& target, const QString&
                 && QString::fromWCharArray(description.data()) == QString::fromWCharArray(managedDescription)
                 && QDir::isAbsolutePath(existingExe)
                 && QFileInfo(existingExe).fileName().compare(QFileInfo(executable).fileName(), Qt::CaseInsensitive) == 0) {
-                return Existing::ManagedOldPortable;
+                return Existing::ManagedOld;
             }
         }
     }
@@ -151,7 +157,27 @@ QString packagedTarget()
 }
 }
 
-DesktopShortcutStatus reprise::desktopshortcut::save(const QString& desktop, const QString& shellTarget, const QString& executable)
+bool reprise::desktopshortcut::isLegacyPackageTarget(const QString& path, const QString& packageRoot,
+                                                      const QString& packageFamily)
+{
+    const auto root = QDir::cleanPath(QDir::fromNativeSeparators(packageRoot));
+    const auto absolute = QDir::fromNativeSeparators(path);
+    if (packageRoot.isEmpty() || !QDir::isAbsolutePath(root) || absolute != QDir::cleanPath(absolute)
+        || !absolute.startsWith(root + '/', Qt::CaseInsensitive)) {
+        return false;
+    }
+    const auto sep = packageFamily.lastIndexOf('_');
+    if (sep <= 0 || sep == packageFamily.size() - 1) return false;
+    const auto identity = QRegularExpression::escape(packageFamily.left(sep));
+    const auto publisher = QRegularExpression::escape(packageFamily.mid(sep + 1));
+    const auto pattern = QStringLiteral("\\A%1_(?:[0-9]{1,5}\\.){3}[0-9]{1,5}_(?:x64|x86|arm64|arm|neutral)__%2"
+                                        "/bin/(?:Reprise Notation|RepriseNotation5)\\.exe\\z").arg(identity, publisher);
+    return QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption)
+        .match(absolute.mid(root.size() + 1)).hasMatch();
+}
+
+DesktopShortcutStatus reprise::desktopshortcut::save(const QString& desktop, const QString& shellTarget,
+                                                       const QString& executable, const QString& packageRoot)
 {
     if (!QDir::isAbsolutePath(desktop) || !QFileInfo(desktop).isDir()) {
         return DesktopShortcutStatus::DesktopUnavailable;
@@ -166,7 +192,8 @@ DesktopShortcutStatus reprise::desktopshortcut::save(const QString& desktop, con
     }
     const QDir desktopDir(desktop);
     const auto path = QDir::toNativeSeparators(desktopDir.filePath(QString::fromLatin1(shortcutFileName)));
-    const auto original = inspectShortcut(path, target, executable);
+    const auto packageFamily = packageRoot.isEmpty() ? QString() : shellTarget.section('\\', -1).section('!', 0, 0);
+    const auto original = inspectShortcut(path, target, executable, packageRoot, packageFamily);
     if (original == Existing::Matches) {
         return DesktopShortcutStatus::AlreadyPresent;
     }
@@ -196,18 +223,18 @@ DesktopShortcutStatus reprise::desktopshortcut::save(const QString& desktop, con
         return DesktopShortcutStatus::Failed;
     }
     const auto staged = QDir::toNativeSeparators(temp.filePath(QString::fromLatin1(shortcutFileName)));
-    if (FAILED(file->Save(winString(staged), FALSE)) || inspectShortcut(staged, target, executable) != Existing::Matches) {
+    if (FAILED(file->Save(winString(staged), FALSE)) || inspectShortcut(staged, target, executable, packageRoot, packageFamily) != Existing::Matches) {
         return DesktopShortcutStatus::Failed;
     }
     // Never use replace-on-existing for creation. Recheck a managed destination before refreshing it.
-    const auto rechecked = inspectShortcut(path, target, executable);
+    const auto rechecked = inspectShortcut(path, target, executable, packageRoot, packageFamily);
     if (rechecked != original) {
         if (rechecked == Existing::Matches) {
             return DesktopShortcutStatus::AlreadyPresent;
         }
         return DesktopShortcutStatus::NameConflict;
     }
-    const auto update = original == Existing::ManagedOldPortable;
+    const auto update = original == Existing::ManagedOld;
     if (!MoveFileExW(winString(staged), winString(path), update ? MOVEFILE_REPLACE_EXISTING : 0)) {
         const auto error = GetLastError();
         return error == ERROR_ALREADY_EXISTS || error == ERROR_FILE_EXISTS
@@ -222,6 +249,7 @@ DesktopShortcutStatus reprise::createDesktopShortcut()
     const auto packageResult = GetCurrentPackageFullName(&packageLength, nullptr);
     QString executable;
     QString target;
+    QString packageRoot;
     if (packageResult == APPMODEL_ERROR_NO_PACKAGE) {
         executable = QDir::toNativeSeparators(QCoreApplication::applicationFilePath());
         if (!QDir::isAbsolutePath(executable) || !QFileInfo(executable).isFile()) {
@@ -230,6 +258,13 @@ DesktopShortcutStatus reprise::createDesktopShortcut()
         target = executable;
     } else if (packageResult == ERROR_INSUFFICIENT_BUFFER) {
         target = packagedTarget();
+        UINT32 length = 0;
+        if (GetCurrentPackagePath(&length, nullptr) == ERROR_INSUFFICIENT_BUFFER && length >= 2 && length <= 32768) {
+            std::vector<wchar_t> packagePath(length);
+            if (GetCurrentPackagePath(&length, packagePath.data()) == ERROR_SUCCESS) {
+                packageRoot = QFileInfo(QDir::fromNativeSeparators(QString::fromWCharArray(packagePath.data()))).absolutePath();
+            }
+        }
     }
     if (target.isEmpty()) {
         return DesktopShortcutStatus::TargetUnavailable;
@@ -244,5 +279,5 @@ DesktopShortcutStatus reprise::createDesktopShortcut()
     if (FAILED(getDesktop) || !knownFolder || !*knownFolder.get()) {
         return DesktopShortcutStatus::DesktopUnavailable;
     }
-    return desktopshortcut::save(QString::fromWCharArray(knownFolder.get()), target, executable);
+    return desktopshortcut::save(QString::fromWCharArray(knownFolder.get()), target, executable, packageRoot);
 }

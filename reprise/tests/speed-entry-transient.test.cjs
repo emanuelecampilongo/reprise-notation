@@ -136,6 +136,28 @@ test("Italian physical row 7 aliases honor the plugin's explicit Speedy Insert m
 });
 
 
+test("holding a crossbar arrow repeats movement, not score edits", () => {
+    const {policy,key}=fixture();
+    assert.equal(key("Up",{repeat:true}),false);
+    policy.setPointerStep(37);
+    assert.equal(key("Up",{phase:"override",repeat:true}),true);
+    assert.equal(policy.pitchStep(),37);
+    assert.equal(key("Up"),true);
+    assert.equal(key("Up",{repeat:true}),true);
+    assert.equal(key("Up",{repeat:true}),true);
+    assert.equal(policy.pitchStep(),39);
+    assert.equal(key("Down",{repeat:true}),true);
+    assert.equal(policy.pitchStep(),38);
+    assert.equal(key("Down",{plain:false,shift:true,repeat:true}),false);
+    assert.equal(key("Down",{plain:false,keypad:true,repeat:true}),false);
+    assert.equal(policy.pitchStep(),38);
+    assert.equal(key("5",{repeat:true}),true); // A held duration never writes again.
+    assert.equal(key("5").notes[0].displayedStep,38);
+    policy.setPointerStep(-35);
+    assert.equal(key("Down",{repeat:true}),true);
+    assert.equal(policy.pitchStep(),-35);
+});
+
 test("Speedy computer input admits keypad durations without borrowing row-only modifiers", () => {
     const {policy,key}=fixture();
     policy.setPointerStep(2);

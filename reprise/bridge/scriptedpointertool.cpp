@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "scriptedpointertool.h"
+#include "markmarqueehit.h"
 #include "chordmarkings.h"
 #include "passagecopyeditor.h"
 #include "scopededitoroffer.h"
@@ -8,10 +9,13 @@
 #include "../runtime/installed-preference-layout.h"
 #include "staffnotationedits.h"
 #include <QJSEngine>
+#include <unordered_map>
+#include <unordered_set>
 #include "trustedbundlepaths.h"
 #include "interactive/iinteractive.h"
 
 #include <QGuiApplication>
+#include <QCursor>
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
@@ -22,12 +26,15 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QQuickPaintedItem>
+#include <QQuickWindow>
 
 #include "log.h"
 #include "notation/inotationinteraction.h"
 #include "notation/inotationnoteinput.h"
 #include "notation/inotationselection.h"
 #include "engraving/dom/measure.h"
+#include "engraving/dom/page.h"
+#include "engraving/dom/spanner.h"
 #include "engraving/dom/mscore.h"
 #include "scopedkeyevent.h"
 #include "scopedkeyboardplatform.h"
@@ -40,6 +47,7 @@
 #endif
 #include "engraving/dom/input.h"
 #include "engraving/dom/accidental.h"
+#include "engraving/dom/articulation.h"
 #include "engraving/dom/factory.h"
 #include "engraving/dom/pitchspelling.h"
 #include "engraving/dom/property.h"
@@ -161,9 +169,19 @@ public:
     void showSpan(NotationAnchors::SpanKind kind, const muse::PointF& start, const muse::PointF& end, bool crossSystem)
     {
         m_kind = kind;
+        m_rectangle = false;
         m_start = start;
         m_end = end;
         m_crossSystem = crossSystem;
+        setVisible(true);
+        update();
+    }
+
+    void showRectangle(const muse::PointF& start, const muse::PointF& end)
+    {
+        m_rectangle = true;
+        m_start = start;
+        m_end = end;
         setVisible(true);
         update();
     }
@@ -172,6 +190,13 @@ public:
     {
         const QPointF start = m_view.fromLogical(m_start).toQPointF();
         const QPointF end = m_view.fromLogical(m_end).toQPointF();
+        if (m_rectangle) {
+            const QRectF box = QRectF(start, end).normalized();
+            painter->setPen(QPen(QColor(33, 120, 210, 220), 1));
+            painter->setBrush(QColor(33, 120, 210, 32));
+            painter->drawRect(box);
+            return;
+        }
         QPainterPath path;
         const auto appendSpan = [this, &path](const QPointF& from, const QPointF& to, bool firstHalf, bool lastHalf) {
             if (m_kind == NotationAnchors::SpanKind::Slur) {
@@ -224,6 +249,7 @@ public:
 private:
     NotationAnchors::SpanKind m_kind = NotationAnchors::SpanKind::Slur;
     bool m_crossSystem = false;
+    bool m_rectangle = false;
     IControlledView& m_view;
     muse::PointF m_start;
     muse::PointF m_end;
@@ -248,9 +274,15 @@ void GestureHost::open(const mu::notation::INotationPtr& notation)
     m_phase = Phase::Press;
 }
 
-void GestureHost::configureStorage(const QString& path)
+void GestureHost::configureStorage(const QString& path, const QString& bundlePreferencePath)
 {
     m_storage = std::make_unique<ScopedBundleSettings>(path);
+    m_bundlePreferencePath = bundlePreferencePath;
+}
+
+bool GestureHost::bundlePreferenceEnabled(const QString& setting) const
+{
+    return scopedBooleanPreferenceEnabled(m_bundlePreferencePath, setting);
 }
 
 QVariantMap GestureHost::storedSettings() const
@@ -260,7 +292,7 @@ QVariantMap GestureHost::storedSettings() const
 
 bool GestureHost::applyMarkAt(qreal x, qreal y, const QString& kind, const QString& code)
 {
-    if (m_phase != Phase::Press) {
+    if (m_phase != Phase::Press && (m_phase != Phase::Release || !m_rectangleStart)) {
         return false;
     }
     const auto mark = AnchoredMark::parse(kind, code);
@@ -306,40 +338,39 @@ int GestureHost::copyMarkingsTo(qreal x, qreal y, bool articulations, bool dynam
     return int(changed);
 }
 
-std::optional<CopyArea> GestureHost::rangeCopyTarget(const CopyArea& source, qreal x, qreal y) const
+std::optional<CopyArea> GestureHost::rangeCopyTarget(const CopyArea& source, qreal x, qreal y, CopyAlignment alignment) const
 {
     const auto notation = m_notation.lock();
     const auto onset = m_anchors.hitOnset(QPointF(x, y));
     const auto* segment = onset ? m_anchors.resolveOnset(*onset) : nullptr;
     auto* score = notation && notation->elements() ? notation->elements()->msScore() : nullptr;
     if (!score || !segment || segment->score() != score || !segment->measure()) return {};
-    auto* targetMeasure = segment->measure();
-    const CopyArea destination {targetMeasure->tick(), source.length, onset->staff(), source.staves};
-    if (!planCopies(source, destination, score->endTick(), score->nstaves(), CopyDirection::AcrossMeasures, 1)) return {};
-    auto* first = score->tick2measure(source.tick);
-    const auto sourceEnd = source.tick + source.length;
-    const auto targetEnd = destination.tick + destination.length;
-    while (first && first->tick() < sourceEnd) {
-        if (!targetMeasure || targetMeasure->isMMRest() || targetMeasure->coveringMMRestOrThis() != targetMeasure
-            || targetMeasure->ticks() != first->ticks() || targetMeasure->timesig() != first->timesig()) return {};
-        if (first->endTick() == sourceEnd) {
-            return targetMeasure->endTick() == targetEnd ? std::optional(destination) : std::nullopt;
-        }
-        first = first->nextMeasure();
-        targetMeasure = targetMeasure->nextMeasure();
-    }
-    return {};
+    return measureAlignedCopyTarget(*score, source, segment->measure()->tick(), onset->staff(), alignment);
 }
 
 bool GestureHost::previewRangeCopyAt(qreal x, qreal y)
 {
+    return previewRangeCopy(x, y, CopyAlignment::WholeMeasures);
+}
+
+bool GestureHost::previewMeasureAlignedRangeCopyAt(qreal x, qreal y)
+{
+    return previewRangeCopy(x, y, CopyAlignment::PreserveBeatOffsets);
+}
+
+bool GestureHost::previewRangeCopy(qreal x, qreal y, CopyAlignment alignment)
+{
     if (m_phase != Phase::Press || m_view.isNoteEnterMode()) return false;
-    m_copySource = copyableMeasureRange(m_notation.lock());
-    m_copyTarget = m_copySource ? rangeCopyTarget(*m_copySource, x, y) : std::nullopt;
+    m_copyAlignment = alignment;
+    const auto notation = m_notation.lock();
+    m_copyRevision.reset();
+    m_copySource = copyableMeasureRange(notation, alignment);
+    m_copyTarget = m_copySource ? rangeCopyTarget(*m_copySource, x, y, alignment) : std::nullopt;
     if (!m_copyTarget) {
         m_copySource.reset();
         return false;
     }
+    m_copyRevision = notation->elements()->msScore()->undoStack()->editRevision();
     m_phase = Phase::Move;
     return true;
 }
@@ -361,12 +392,14 @@ bool GestureHost::commitRangeCopyAt(qreal x, qreal y)
     const auto notation = m_notation.lock();
     const auto source = std::exchange(m_copySource, std::nullopt);
     const auto destination = std::exchange(m_copyTarget, std::nullopt);
-    if (copyableMeasureRange(notation) != source || rangeCopyTarget(*source, x, y) != destination) return false;
+    const auto revision = std::exchange(m_copyRevision, std::nullopt);
+    if (!revision || copyableMeasureRange(notation, m_copyAlignment) != source
+        || notation->elements()->msScore()->undoStack()->editRevision() != *revision
+        || rangeCopyTarget(*source, x, y, m_copyAlignment) != destination) return false;
     m_phase = Phase::Idle;
     auto* score = notation->elements()->msScore();
     const auto data = notation->interaction()->selection()->mimeData();
-    const auto changed = pasteCopies(*score, *notation->undoStack(), *source, *destination,
-                                    data, CopyDirection::AcrossMeasures, 1);
+    const auto changed = pasteMeasureAlignedCopy(*score, *notation->undoStack(), *source, *destination, data);
     if (!changed) mu::engraving::MScore::setError(mu::engraving::MsError::MS_NO_ERROR);
     return changed;
 }
@@ -377,7 +410,11 @@ bool GestureHost::requestPassageCopyEditor(qreal x, qreal y, const QString& file
         || m_passageEditorRequest || title.trimmed().isEmpty() || title.size() > 160) return false;
     const auto source = std::exchange(m_copySource, std::nullopt);
     const auto target = std::exchange(m_copyTarget, std::nullopt);
-    if (copyableMeasureRange(m_notation.lock()) != source || rangeCopyTarget(*source, x, y) != target) return false;
+    const auto notation = m_notation.lock();
+    const auto revision = std::exchange(m_copyRevision, std::nullopt);
+    if (!revision || copyableMeasureRange(notation) != source
+        || notation->elements()->msScore()->undoStack()->editRevision() != *revision
+        || rangeCopyTarget(*source, x, y, CopyAlignment::WholeMeasures) != target) return false;
     m_phase = Phase::Idle;
     m_passageEditorRequest = PassageEditorRequest{*source, *target, file, title, markings};
     return true;
@@ -414,17 +451,30 @@ bool GestureHost::captureInputPosition(qreal x, qreal y)
 
 void GestureHost::prepareMeasureIntervalPress(bool adjacent)
 {
+    if ((!adjacent || m_carriedScoreRange)
+        && (!m_rememberedRange || !m_rememberedRange->projection)) m_rememberedRange.reset();
+    m_carriedScoreRange = adjacent && m_rememberedRange.has_value();
     m_previousPressMeasures = adjacent && !m_carriedMeasureInterval
         ? std::exchange(m_rememberedMeasures, std::nullopt) : std::nullopt;
     m_rememberedMeasures.reset();
     m_carriedMeasureInterval = false;
 }
 
+void GestureHost::prepareMeasureSurfacePress(bool adjacent, bool doublePress)
+{
+    if (!adjacent || (!doublePress && m_carriedMeasureSurface)) m_rememberedMeasureSurface.reset();
+    m_carriedMeasureSurface = !doublePress && adjacent && m_rememberedMeasureSurface.has_value();
+}
+
 void GestureHost::discardRememberedMeasureInterval()
 {
+    m_rememberedRange.reset();
+    m_carriedScoreRange = false;
     m_rememberedMeasures.reset();
     m_previousPressMeasures.reset();
     m_carriedMeasureInterval = false;
+    m_rememberedMeasureSurface.reset();
+    m_carriedMeasureSurface = false;
 }
 
 bool GestureHost::rememberSelectedMeasureInterval()
@@ -454,7 +504,7 @@ bool GestureHost::rememberSelectedMeasureInterval()
         // Qt Quick can deliver the second ordinary press as well as a double
         // press. The native first click has already collapsed the range. It
         // may be carried across that one adjacent press, never a click chain.
-        if (!prior || prior->notation.lock() != notation || prior->revision != undo->currentStateIndex()) {
+        if (!prior || prior->notation.lock() != notation || prior->revision != score->undoStack()->editRevision()) {
             return false;
         }
         m_rememberedMeasures = prior;
@@ -470,14 +520,35 @@ bool GestureHost::rememberSelectedMeasureInterval()
         || !extent.startMeasureBase->isMeasure() || !extent.endMeasureBase->isMeasure()) return false;
     const auto* first = mu::engraving::toMeasure(extent.startMeasureBase);
     const auto* last = mu::engraving::toMeasure(extent.endMeasureBase);
+    const auto firstStaff = range->startStaffIndex();
+    const auto endStaff = range->endStaffIndex();
+    if (firstStaff >= endStaff || endStaff > score->nstaves()) return false;
     int count = 0;
     for (const auto* bar = first; bar && bar->tick() <= last->tick(); bar = bar->nextMeasure()) {
         if (++count > 128 || bar->isMMRest() || bar->coveringMMRestOrThis() != bar) return false;
         if (bar != last) continue;
-        m_rememberedMeasures = RememberedMeasureInterval{notation, first->tick(), last->tick(), undo->currentStateIndex()};
+        m_rememberedMeasures = RememberedMeasureInterval{notation, first->tick(), last->tick(), firstStaff, endStaff,
+                                                         score->undoStack()->editRevision()};
         if (qa) { LOGI() << "Range QA: eligible interval remembered"; }
         return true;
     }
+    return false;
+}
+
+bool GestureHost::rememberSelectedMeasureIntervalAt(qreal x, qreal y)
+{
+    const bool continuing = m_previousPressMeasures.has_value();
+    // A rejected adjacent snapshot (for example after an intervening edit)
+    // must not turn the second press into a new local, potentially writing
+    // action. Report a claimed range attempt; the release validates it.
+    if (!rememberSelectedMeasureInterval()) return continuing;
+    const auto onset = m_anchors.hitOnset(QPointF(x, y));
+    const auto* segment = onset ? m_anchors.resolveOnset(*onset) : nullptr;
+    const auto* measure = segment ? segment->measure() : nullptr;
+    if (measure && m_rememberedMeasures->contains(measure->tick(), onset->staff())) return true;
+    // The ordinary click still goes to the view. Do not retain the old
+    // interval or modify that selection when this press landed outside it.
+    m_rememberedMeasures.reset();
     return false;
 }
 
@@ -492,16 +563,18 @@ bool GestureHost::selectRememberedMeasureInterval()
     if (!notation || remembered->notation.lock() != notation) return false;
     const auto undo = notation->undoStack();
     const auto interaction = notation->interaction();
-    if (!undo || undo->isLocked() || undo->currentStateIndex() != remembered->revision
-        || !interaction || interaction->isTextEditingStarted() || interaction->isEditingElement()
+    if (!undo || undo->isLocked() || !interaction || interaction->isTextEditingStarted() || interaction->isEditingElement()
         || interaction->isGripEditStarted() || interaction->isDragStarted()) return false;
     auto* rhythm = m_anchors.resolveRhythm(*m_start);
     auto* score = rhythm ? rhythm->score() : nullptr;
-    if (!score || score->readOnly() || !score->undoStack() || score->undoStack()->hasActiveTransaction()) return false;
+    if (!score || score->readOnly() || !score->undoStack() || score->undoStack()->hasActiveTransaction()
+        || score->undoStack()->editRevision() != remembered->revision) return false;
     const auto staff = rhythm->staffIdx();
     auto* first = score->tick2measure(remembered->first);
     auto* last = score->tick2measure(remembered->last);
-    if (staff >= score->nstaves() || !first || !last || first == last || first->tick() != remembered->first
+    const auto* clicked = rhythm->findMeasure();
+    if (!clicked || !remembered->contains(clicked->tick(), staff)
+        || staff >= score->nstaves() || !first || !last || first == last || first->tick() != remembered->first
         || last->tick() != remembered->last || !first->first(mu::engraving::SegmentType::ChordRest) || !last->last()) return false;
     using mu::engraving::SelectType;
     if (!interaction->select({first}, SelectType::SINGLE, staff).success()
@@ -512,6 +585,659 @@ bool GestureHost::selectRememberedMeasureInterval()
            && range->startStaffIndex() == staff && range->endStaffIndex() == staff + 1;
 }
 
+namespace {
+using mu::engraving::EngravingItem;
+
+bool supportedRectangleType(const QString& type)
+{
+    // Permit only marking types that can be removed without deleting rhythm.
+    // The calling extension chooses its own subset; no tool policy lives here.
+    static const QStringList namedTypes{
+        "Tempo", "SystemText", "RehearsalMark", "PlayTechAnnotation", "Expression",
+        "SlurSegment", "HairpinSegment", "OttavaSegment", "TrillSegment",
+        "LetRingSegment", "VibratoSegment", "PalmMuteSegment", "TextLineSegment",
+        "PedalSegment", "GlissandoSegment", "GradualTempoChangeSegment"
+    };
+    if (namedTypes.contains(type)) return true;
+    return type == QStringLiteral("articulation") || type == QStringLiteral("ornament")
+        || type == QStringLiteral("fermata") || type == QStringLiteral("fingering")
+        || type == QStringLiteral("dynamic") || type == QStringLiteral("staff-text");
+}
+
+bool rectangleTypesValid(const QStringList& types)
+{
+    return !types.empty() && types.size() <= 24 && std::all_of(types.begin(), types.end(), supportedRectangleType);
+}
+
+bool matchesRectangleKind(const EngravingItem* item, const QStringList& types)
+{
+    return (item->isArticulation() && types.contains(QStringLiteral("articulation")))
+        || (item->isOrnament() && types.contains(QStringLiteral("ornament")))
+        || (item->isFermata() && types.contains(QStringLiteral("fermata")))
+        || (item->isFingering() && types.contains(QStringLiteral("fingering")))
+        || (item->isDynamic() && types.contains(QStringLiteral("dynamic")))
+        || (item->isStaffText() && types.contains(QStringLiteral("staff-text")))
+        || (types.contains(QLatin1StringView(item->typeName())));
+}
+
+bool matchesRectangleType(const EngravingItem* item, const QStringList& types)
+{
+    return item && item->selectable() && !item->generated() && item->visible() && matchesRectangleKind(item, types);
+}
+
+mu::engraving::Score* liveSelectionScore(const mu::notation::INotationPtr& notation, IControlledView& view)
+{
+    auto* score = notation && notation->elements() ? notation->elements()->msScore() : nullptr;
+    const auto interaction = notation ? notation->interaction() : nullptr;
+    if (!interaction || view.notationInteraction() != interaction || view.isNoteEnterMode()
+        || !score || !score->isMaster() || score->readOnly() || !score->masterScore()->excerpts().empty()
+        || !score->undoStack() || score->undoStack()->isLocked() || score->undoStack()->hasActiveTransaction()
+        || score->selection().isLocked() || interaction->isTextEditingStarted() || interaction->isEditingElement()
+        || interaction->isGripEditStarted() || interaction->isDragStarted()) return nullptr;
+    return score;
+}
+}
+
+namespace {
+using namespace mu::engraving;
+Score* pointerSelectionScore(const mu::notation::INotationPtr& notation, IControlledView& view, bool allowGrip = false)
+{
+    const auto interaction = notation ? notation->interaction() : nullptr;
+    auto* score = notation && notation->elements() ? notation->elements()->msScore() : nullptr;
+    if (!score || !interaction || interaction != view.notationInteraction() || view.isNoteEnterMode()
+        || score->readOnly() || !score->undoStack() || score->undoStack()->isLocked()
+        || score->undoStack()->hasActiveTransaction() || score->selection().isLocked()
+        || interaction->isTextEditingStarted() || (!allowGrip && interaction->isGripEditStarted())
+        || interaction->isDragStarted()) return nullptr;
+    return score;
+}
+
+EngravingItem* pointerSelectionItem(const mu::notation::INotationPtr& notation, IControlledView& view, const QPointF& point)
+{
+    const auto* score = pointerSelectionScore(notation, view, true);
+    if (!score || !qIsFinite(point.x()) || !qIsFinite(point.y())
+        || view.currentScaling() <= 0) return nullptr;
+    const auto interaction = notation->interaction();
+    const auto hits = interaction->hitElements(view.toLogical(point), float(3 / view.currentScaling()));
+    auto* item = hits.empty() ? nullptr : hits.back();
+    // A native first click can already expose spanner grips. Only the very
+    // same selected spanner remains eligible while that grip is active.
+    if (interaction->isGripEditStarted()
+        && (!item || !item->isSpannerSegment() || score->selection().isRange()
+            || score->selection().elements().size() != 1 || score->selection().elements().front() != item)) return nullptr;
+    return item && item->selectable() && item->visible() ? item : nullptr;
+}
+
+Measure* pointerSelectionMeasure(Score& score, const muse::PointF& point, staff_idx_t& staff)
+{
+    auto* measure = score.pos2measure(point, &staff, nullptr, nullptr, nullptr);
+    if (!measure || staff >= score.nstaves() || !measure->visible(staff)) return nullptr;
+    const auto* system = measure->system();
+    const auto* systemStaff = system ? system->staff(staff) : nullptr;
+    if (!systemStaff) return nullptr;
+    const auto rect = systemStaff->bbox().translated(system->canvasPos());
+    const auto horizontal = measure->canvasBoundingRect();
+    const auto margin = measure->spatium();
+    return point.x() >= horizontal.left() && point.x() <= horizontal.right()
+           && point.y() >= rect.top() - margin && point.y() <= rect.bottom() + margin ? measure : nullptr;
+}
+
+bool isMeasureSurface(const EngravingItem* hit)
+{
+    return !hit || hit->isMeasure() || (hit->isRest() && toChordRest(hit)->isFullMeasureRest());
+}
+}
+
+QString GestureHost::selectionHitType(qreal x, qreal y)
+{
+    if ((m_phase != Phase::Press && m_phase != Phase::Release) || !qIsFinite(x) || !qIsFinite(y)) return {};
+    const auto notation = m_notation.lock();
+    auto* score = pointerSelectionScore(notation, m_view, true);
+    if (!score) return {};
+    const auto* hit = pointerSelectionItem(notation, m_view, QPointF(x, y));
+    if (!isMeasureSurface(hit)) return QString::fromLatin1(hit->typeName());
+    if (notation->interaction()->isGripEditStarted()) return {};
+    mu::engraving::staff_idx_t staff = muse::nidx;
+    return pointerSelectionMeasure(*score, m_view.toLogical(QPointF(x, y)), staff) ? QStringLiteral("Measure") : QString();
+}
+
+bool GestureHost::hitMarkExactly(qreal x, qreal y, const QStringList& types)
+{
+    if (m_phase != Phase::Press || !qIsFinite(x) || !qIsFinite(y) || !rectangleTypesValid(types)) return false;
+    const auto notation = m_notation.lock();
+    const QPointF position(x, y);
+    const auto* hit = pointerSelectionItem(notation, m_view, position);
+    // The usual hit list may fall back to nearby elements. The guard must
+    // use the actual top item's shape, not its snap radius or bounding box.
+    return matchesRectangleType(hit, types)
+           && hit->hitShape().contains(m_view.toLogical(position) - hit->canvasPos());
+}
+
+bool GestureHost::selectHitElement(qreal x, qreal y, const QString& expectedType)
+{
+    if (m_phase != Phase::Release || expectedType.isEmpty()) return false;
+    const auto notation = m_notation.lock();
+    auto* hit = pointerSelectionItem(notation, m_view, QPointF(x, y));
+    if (isMeasureSurface(hit) || expectedType != QLatin1StringView(hit->typeName())) return false;
+    const auto interaction = notation->interaction();
+    const auto selection = interaction->selection();
+    if (selection->isSingle() && selection->element() == hit) return true;
+    return interaction->select({hit}, mu::engraving::SelectType::REPLACE, 0).success();
+}
+
+bool GestureHost::selectMeasureAt(qreal x, qreal y, bool allStaves)
+{
+    if (m_phase != Phase::Release || !qIsFinite(x) || !qIsFinite(y)) return false;
+    const auto notation = m_notation.lock();
+    auto* score = pointerSelectionScore(notation, m_view);
+    if (!score || !isMeasureSurface(pointerSelectionItem(notation, m_view, QPointF(x, y)))) return false;
+    mu::engraving::staff_idx_t staff = muse::nidx;
+    auto* measure = pointerSelectionMeasure(*score, m_view.toLogical(QPointF(x, y)), staff);
+    if (!measure) return false;
+    const auto interaction = notation->interaction();
+    if (!interaction->select({measure}, mu::engraving::SelectType::SINGLE, allStaves ? 0 : staff).success()) return false;
+    const bool selected = !allStaves || score->nstaves() == 1
+                       || interaction->select({measure}, mu::engraving::SelectType::RANGE, score->nstaves() - 1).success();
+    static const bool measureQa = qEnvironmentVariableIsSet("REPRISE_RANGE_QA")
+                                   || QCoreApplication::arguments().contains(QStringLiteral("--debug"));
+    if (measureQa) {
+        LOGI() << "Range QA: surface selected; result=" << selected << "; start staff=" << score->selection().staffStart()
+               << "; end staff exclusive=" << score->selection().staffEnd() << "; score staff count=" << score->nstaves();
+    }
+    return selected;
+}
+
+bool GestureHost::rememberMeasureSurfaceSelectionAt(qreal x, qreal y)
+{
+    if (m_phase != Phase::Press || !qIsFinite(x) || !qIsFinite(y)) return false;
+    const auto notation = m_notation.lock();
+    auto* score = pointerSelectionScore(notation, m_view);
+    const QPointF position(x, y);
+    const auto point = m_view.toLogical(position);
+    mu::engraving::staff_idx_t staff = muse::nidx;
+    const auto* measure = score && isMeasureSurface(pointerSelectionItem(notation, m_view, position))
+                          ? pointerSelectionMeasure(*score, point, staff) : nullptr;
+    if (!measure) {
+        m_rememberedMeasureSurface.reset();
+        return false;
+    }
+    const auto revision = score->undoStack()->editRevision();
+    if (m_carriedMeasureSurface && m_rememberedMeasureSurface->notation.lock() == notation
+        && m_rememberedMeasureSurface->measure == measure->tick()
+        && m_rememberedMeasureSurface->staff == staff) return true;
+    m_rememberedMeasureSurface = RememberedMeasureSurface{notation, measure->tick(), staff, revision, std::nullopt};
+    const auto selection = notation->interaction()->selection();
+    const auto range = selection && selection->isRange() ? selection->range() : nullptr;
+    if (!range || staff < range->startStaffIndex() || staff >= range->endStaffIndex()
+        || range->endStaffIndex() > score->nstaves() || !range->containsPoint(point)) return true;
+
+    const auto extent = range->measureBaseRange();
+    if (!extent.startMeasureBase || !extent.startMeasureBase->isMeasure()
+        || !extent.endMeasureBase || !extent.endMeasureBase->isMeasure()) return true;
+    const auto* first = mu::engraving::toMeasure(extent.startMeasureBase);
+    const auto* last = mu::engraving::toMeasure(extent.endMeasureBase);
+    if (measure->tick() < first->tick() || measure->tick() > last->tick()) return true;
+    m_rememberedMeasureSurface->extent = RememberedMeasureInterval{notation, first->tick(), last->tick(),
+                                                                   range->startStaffIndex(), range->endStaffIndex(), revision};
+    m_rememberedMeasureSurface->partial = range->startTick() != first->tick() || range->endTick() != last->endTick();
+    return true;
+}
+
+bool GestureHost::selectMeasureSurfaceAt(qreal pressX, qreal pressY, qreal x, qreal y,
+                                         bool roundPartialRange, bool stackWholeMeasure)
+{
+    static const bool surfaceQa = qEnvironmentVariableIsSet("REPRISE_RANGE_QA")
+                                   || QCoreApplication::arguments().contains(QStringLiteral("--debug"));
+    const auto saved = std::exchange(m_rememberedMeasureSurface, std::nullopt);
+    m_carriedMeasureSurface = false;
+    if (surfaceQa) LOGI() << "Range QA: surface callback; snapshot=" << bool(saved) << "; phase=" << int(m_phase);
+    if (m_phase != Phase::Release || !qIsFinite(pressX) || !qIsFinite(pressY) || !qIsFinite(x) || !qIsFinite(y)) return false;
+    const auto notation = m_notation.lock();
+    auto* score = pointerSelectionScore(notation, m_view);
+    const QPointF press(pressX, pressY), release(x, y);
+    if (!score || !isMeasureSurface(pointerSelectionItem(notation, m_view, press))
+        || !isMeasureSurface(pointerSelectionItem(notation, m_view, release))) return false;
+    mu::engraving::staff_idx_t pressStaff = muse::nidx, releaseStaff = muse::nidx;
+    auto* measure = pointerSelectionMeasure(*score, m_view.toLogical(press), pressStaff);
+    if (!measure || measure != pointerSelectionMeasure(*score, m_view.toLogical(release), releaseStaff)
+        || pressStaff != releaseStaff) return false;
+    if (saved && (saved->notation.lock() != notation || saved->revision != score->undoStack()->editRevision())) {
+        if (surfaceQa) LOGI() << "Range QA: surface rejected because the saved target or edit revision changed";
+        return false;
+    }
+    const auto* extent = saved && saved->extent && saved->staff == releaseStaff && saved->measure == measure->tick()
+                         ? &*saved->extent : nullptr;
+    if (surfaceQa) {
+        LOGI() << "Range QA: surface release; snapshot=" << bool(saved) << "; extent=" << bool(extent)
+               << "; partial=" << (saved && saved->partial) << "; stack requested=" << stackWholeMeasure;
+    }
+    if (!extent) return selectMeasureAt(x, y, stackWholeMeasure);
+    if (!saved->partial && extent->first == extent->last) return selectMeasureAt(x, y, stackWholeMeasure);
+    if (!saved->partial || !roundPartialRange) return selectMeasureAt(x, y, false);
+
+    auto* first = score->tick2measure(extent->first);
+    auto* last = score->tick2measure(extent->last);
+    if (!first || !last || first->tick() != extent->first || last->tick() != extent->last
+        || first->coveringMMRestOrThis() != first || last->coveringMMRestOrThis() != last
+        || !first->first(mu::engraving::SegmentType::ChordRest) || !last->last()) return false;
+    const auto interaction = notation->interaction();
+    using mu::engraving::SelectType;
+    if (!interaction->select({first}, SelectType::SINGLE, extent->firstStaff).success()) return false;
+    return (first == last && extent->firstStaff + 1 == extent->endStaff)
+           || interaction->select({last}, SelectType::RANGE, extent->endStaff - 1).success();
+}
+
+bool GestureHost::startNoteInputAtNotehead(qreal x, qreal y)
+{
+    if (m_phase != Phase::Release) return false;
+    const auto notation = m_notation.lock();
+    auto* hit = pointerSelectionItem(notation, m_view, QPointF(x, y));
+    if (!hit || !hit->isNote() || !hit->part() || hit->part()->isSharedPart()) return false;
+    const auto interaction = notation->interaction();
+    const auto input = interaction->noteInput();
+    if (!input || input->isNoteInputMode()
+        || !interaction->select({hit}, mu::engraving::SelectType::SINGLE, 0).success()) return false;
+    input->startNoteInput(mu::notation::NoteInputMethod::BY_NOTE_NAME, true);
+    return input->isNoteInputMode();
+}
+
+bool GestureHost::rememberScoreRangeAt(qreal x, qreal y)
+{
+    if ((m_phase != Phase::Press && m_phase != Phase::Release) || !qIsFinite(x) || !qIsFinite(y)) return false;
+    const auto notation = m_notation.lock();
+    auto* score = liveSelectionScore(notation, m_view);
+    if (!score) return false;
+    const auto selection = notation->interaction()->selection();
+    const auto range = selection && selection->isRange() ? selection->range() : nullptr;
+    if (!range) {
+        if (!hasRememberedScoreRange() || !m_rememberedRange->projection) {
+            m_rememberedRange.reset();
+            return false;
+        }
+        const auto anchor = m_anchors.hitOnset(QPointF(x, y));
+        const auto& saved = *m_rememberedRange;
+        if (anchor && anchor->staff() >= saved.firstStaff && anchor->staff() < saved.endStaff
+            && anchor->tick() >= saved.start.tick && (!saved.end || anchor->tick() < saved.end->tick)) return true;
+        m_rememberedRange.reset();
+        return false;
+    }
+    m_rememberedRange.reset();
+    if (range->rangeStartBox() || range->rangeEndBox() || !range->rangeStartSegment()
+        || range->startStaffIndex() >= range->endStaffIndex() || range->endStaffIndex() > score->nstaves()) return false;
+    if (!range->containsPoint(m_view.toLogical(QPointF(x, y)))) {
+        const auto anchor = m_anchors.hitOnset(QPointF(x, y));
+        if (!anchor || anchor->staff() < range->startStaffIndex() || anchor->staff() >= range->endStaffIndex()
+            || anchor->tick() < range->startTick() || anchor->tick() >= range->endTick()) return false;
+    }
+    const auto* start = range->rangeStartSegment();
+    const auto* end = range->rangeEndSegment();
+    if (start->measure()->isMMRest() || (end && end->measure()->isMMRest())) return false;
+    m_rememberedRange = RememberedScoreRange{notation, {start->measure()->tick(), start->tick(), start->segmentType()},
+        end ? std::optional(ScoreSegmentAddress{end->measure()->tick(), end->tick(), end->segmentType()}) : std::nullopt,
+        range->startStaffIndex(), range->endStaffIndex(), score->undoStack()->editRevision()};
+    return true;
+}
+
+bool GestureHost::hasRememberedScoreRange() const
+{
+    const auto notation = m_notation.lock();
+    const auto* score = liveSelectionScore(notation, m_view);
+    return score && m_rememberedRange && m_rememberedRange->notation.lock() == notation
+        && score->undoStack()->editRevision() == m_rememberedRange->revision
+        && (m_immediateRangeContinuation || !m_rememberedRange->projection || (!score->selection().isRange()
+            && score->selection().elements() == *m_rememberedRange->projection));
+}
+
+bool GestureHost::restoreRememberedScoreRange()
+{
+    if (m_phase != Phase::Release || !hasRememberedScoreRange()) return false;
+    const auto saved = std::exchange(m_rememberedRange, std::nullopt);
+    const auto notation = m_notation.lock();
+    auto* score = liveSelectionScore(notation, m_view);
+    if (!score || !saved || saved->endStaff > score->nstaves()) return false;
+    // A selected bar may end on its own right barline, which shares its
+    // timestamp with the following bar's opening elements. Resolve by the
+    // original owning measure, not by the endpoint tick alone.
+    const auto matches = [](const mu::engraving::Segment* s, const ScoreSegmentAddress& address) {
+        return s && s->measure() && !s->measure()->isMMRest() && s->measure()->tick() == address.barTick
+            && s->tick() == address.tick && s->segmentType() == address.type;
+    };
+    auto& selection = score->selection();
+    if (selection.isRange() && selection.staffStart() == saved->firstStaff && selection.staffEnd() == saved->endStaff
+        && matches(selection.startSegment(), saved->start)
+        && (saved->end ? matches(selection.endSegment(), *saved->end) : !selection.endSegment())) return true;
+    const auto resolve = [score, &matches](const ScoreSegmentAddress& address) -> mu::engraving::Segment* {
+        auto* measure = score->tick2measure(address.barTick);
+        if (!measure || measure->tick() != address.barTick || measure->isMMRest()) return nullptr;
+        for (auto* s = measure->first(); s; s = s->next()) {
+            if (matches(s, address)) return s;
+        }
+        return nullptr;
+    };
+    auto* start = resolve(saved->start);
+    auto* end = saved->end ? resolve(*saved->end) : nullptr;
+    if (!start || (saved->end && !end)) return false;
+    if (!selection.isRange() || selection.startSegment() != start || selection.endSegment() != end
+        || selection.staffStart() != saved->firstStaff || selection.staffEnd() != saved->endStaff) {
+        selection.deselectAll();
+        selection.setRange(start, end, saved->firstStaff, saved->endStaff);
+        selection.updateSelectedElements();
+        score->setUpdateAll();
+        score->update();
+        score->setSelectionChanged(false);
+        notation->interaction()->selectionChanged().notify();
+        m_view.scheduleRedraw();
+    }
+    return true;
+}
+
+bool GestureHost::beginElementRectangle(qreal x, qreal y, const QStringList& types)
+{
+    if (m_phase != Phase::Press || !qIsFinite(x) || !qIsFinite(y) || !rectangleTypesValid(types)) return false;
+    const auto notation = m_notation.lock();
+    if (!liveSelectionScore(notation, m_view) || m_view.currentScaling() <= 0) return false;
+    const auto pos = m_view.toLogical(QPointF(x, y));
+    // A blank-area drag belongs to the tool; an existing score item or handle
+    // remains available for the native click and the plug-in double click.
+    const auto* item = notation->interaction()->hitElement(pos, float(3 / m_view.currentScaling()));
+    if (item && !item->isMeasure() && !item->isStaffLines()) return false;
+    if (!notation->interaction()->hitStaff(pos)) return false;
+    m_rectangleStart = pos;
+    m_rectangleEnd.reset();
+    m_rectangleTypes = types;
+    m_phase = Phase::Move;
+    return true;
+}
+
+bool GestureHost::beginMarkMarquee(qreal x, qreal y, const QStringList& types, bool additiveClick)
+{
+    if (m_phase != Phase::Press || !qIsFinite(x) || !qIsFinite(y) || !rectangleTypesValid(types)) return false;
+    const auto notation = m_notation.lock();
+    const auto* score = liveSelectionScore(notation, m_view);
+    if (!score || m_view.currentScaling() <= 0) return false;
+    const auto pos = m_view.toLogical(QPointF(x, y));
+    const auto& pages = score->pages();
+    if (std::none_of(pages.begin(), pages.end(), [&](const auto* page) {
+        return page && page->ldata()->bbox().contains(pos - page->pos());
+    })) return false;
+    // Let the view's standard drag edit an already selected movable mark.
+    const auto* hit = notation->interaction()->hitElement(pos, float(3 / m_view.currentScaling()));
+    if (!additiveClick && matchesRectangleType(hit, types) && hit->selected() && hit->isMovable()) return false;
+    m_rectangleStart = pos;
+    m_rectangleEnd.reset();
+    m_rectangleTypes = m_outlineTypes = types;
+    m_phase = Phase::Move;
+    m_view.scheduleRedraw();
+    return true;
+}
+
+bool GestureHost::selectedItemOverlay(const EngravingItem& item) const
+{
+    return !m_outlineTypes.isEmpty() && matchesRectangleType(&item, m_outlineTypes);
+}
+
+QString GestureHost::selectMarkMarquee(qreal x, qreal y, bool allowEntries, bool preferEntries, bool firstEntryPerStaff)
+{
+    if (m_phase != Phase::Release || !m_rectangleStart || !rectangleTypesValid(m_rectangleTypes)
+        || !qIsFinite(x) || !qIsFinite(y)) return {};
+    const auto notation = m_notation.lock();
+    const auto* score = liveSelectionScore(notation, m_view);
+    if (!score) return {};
+    const auto canvas = muse::RectF(*m_rectangleStart, m_view.toLogical(QPointF(x, y))).normalized();
+    std::vector<EngravingItem*> marks;
+    std::vector<EngravingItem*> entries;
+    std::unordered_set<EngravingItem*> seenMarks;
+    std::unordered_set<EngravingItem*> seenEntries;
+    std::unordered_map<mu::engraving::staff_idx_t, std::size_t> firstEntryIndices;
+    for (auto* page : score->pages()) {
+        const auto local = canvas.translated(-page->pos());
+        if (!local.intersects(page->ldata()->bbox())) continue;
+        for (auto* item : page->items(local)) {
+            if (!item || item->score() != score || !item->visible() || !item->selectable() || item->generated()) continue;
+            const auto hit = classifyMarkMarqueeHit(local, matchesRectangleKind(item, m_rectangleTypes),
+                                                    allowEntries && (item->isNote() || (item->isRest() && !item->isMMRest())),
+                                                    [item]() { return item->pageBoundingRect(); });
+            if (hit == MarkMarqueeHit::None) continue;
+            const bool mark = hit == MarkMarqueeHit::Mark;
+            if (!mark && firstEntryPerStaff) {
+                // A chooser that targets staves needs the earliest eligible
+                // onset per staff, regardless of spatial index iteration order.
+                const auto staff = item->staffIdx();
+                if (staff >= score->nstaves()) continue;
+                const auto [it, inserted] = firstEntryIndices.try_emplace(staff, entries.size());
+                if (inserted) {
+                    if (entries.size() == 512) return {};
+                    entries.push_back(item);
+                } else {
+                    auto*& first = entries[it->second];
+                    if (item->tick() < first->tick() || (item->tick() == first->tick() && item->track() < first->track())) {
+                        first = item;
+                    }
+                }
+                continue;
+            }
+            auto& target = mark ? marks : entries;
+            if ((mark ? seenMarks : seenEntries).insert(item).second) {
+                if (target.size() == 512) return {};
+                target.push_back(item);
+            }
+        }
+    }
+    const bool chooseEntries = !entries.empty() && (preferEntries || marks.empty());
+    const auto& selected = chooseEntries ? entries : marks;
+    const auto interaction = notation->interaction();
+    if (selected.empty()) {
+        interaction->clearSelection();
+        return {};
+    }
+    if (!interaction->select(selected, mu::engraving::SelectType::REPLACE, 0).success()) return {};
+    m_marqueeSelectionSucceeded = chooseEntries;
+    m_view.scheduleRedraw();
+    return chooseEntries ? QStringLiteral("entries") : QStringLiteral("marks");
+}
+
+bool GestureHost::previewElementRectangle(qreal x, qreal y)
+{
+    if (m_phase != Phase::Move || !m_rectangleStart || !qIsFinite(x) || !qIsFinite(y)) return false;
+    m_rectangleEnd = m_view.toLogical(QPointF(x, y));
+    if (!m_preview) m_preview = std::make_unique<SpanPreview>(m_view);
+    m_preview->showRectangle(*m_rectangleStart, *m_rectangleEnd);
+    return true;
+}
+
+bool GestureHost::selectRectangleElements(const muse::PointF& end)
+{
+    if (!m_rectangleStart || !rectangleTypesValid(m_rectangleTypes)) return false;
+    const auto notation = m_notation.lock();
+    auto* score = liveSelectionScore(notation, m_view);
+    if (!score) return false;
+    const auto canvas = muse::RectF(*m_rectangleStart, end).normalized();
+    std::vector<EngravingItem*> marks;
+    std::unordered_set<EngravingItem*> seen;
+    for (auto* page : score->pages()) {
+        const auto local = canvas.translated(-page->pos());
+        if (!local.intersects(page->ldata()->bbox())) continue;
+        for (auto* item : page->items(local)) {
+            if (matchesRectangleType(item, m_rectangleTypes)
+                && local.contains(item->pageBoundingRect())
+                && seen.insert(item).second) {
+                if (marks.size() == 4096) return false;
+                marks.push_back(item);
+            }
+        }
+    }
+    const auto interaction = notation->interaction();
+    if (marks.empty()) {
+        interaction->clearSelection();
+        return true;
+    }
+    return interaction->select(marks, mu::engraving::SelectType::REPLACE, 0).success();
+}
+
+bool GestureHost::selectElementRectangle(qreal x, qreal y)
+{
+    return m_phase == Phase::Release && qIsFinite(x) && qIsFinite(y)
+        && selectRectangleElements(m_view.toLogical(QPointF(x, y)));
+}
+
+namespace {
+bool projectMarkSelection(const mu::notation::INotationPtr& notation, const QStringList& types)
+{
+    const auto interaction = notation->interaction();
+    const auto selection = interaction->selection();
+    if (!selection) return false;
+    std::vector<EngravingItem*> marks;
+    const auto range = selection->isRange() ? selection->range() : nullptr;
+    for (auto* item : selection->elements()) {
+        if (!matchesRectangleType(item, types)) continue;
+        if (range && item->isSpannerSegment()) {
+            using namespace mu::engraving;
+            const auto* span = toSpannerSegment(item)->spanner();
+            if (!span || span->tick() < range->startTick() || span->tick2() > range->endTick()
+                || span->staffIdx() < range->startStaffIndex() || span->staffIdx() >= range->endStaffIndex()
+                || track2staff(span->effectiveTrack2()) < range->startStaffIndex()
+                || track2staff(span->effectiveTrack2()) >= range->endStaffIndex()) continue;
+        }
+        if (marks.size() == 4096) return false;
+        marks.push_back(item);
+    }
+    if (marks.empty()) {
+        interaction->clearSelection();
+        return true;
+    }
+    return interaction->select(marks, mu::engraving::SelectType::REPLACE, 0).success();
+}
+}
+
+bool GestureHost::selectMarkMarqueeClick(qreal x, qreal y, bool additive)
+{
+    if (m_phase != Phase::Release || !rectangleTypesValid(m_rectangleTypes) || !qIsFinite(x) || !qIsFinite(y)) return false;
+    const auto notation = m_notation.lock();
+    if (!liveSelectionScore(notation, m_view)) return false;
+    const auto interaction = notation->interaction();
+    auto* hit = interaction->hitElement(m_view.toLogical(QPointF(x, y)), float(3 / m_view.currentScaling()));
+    const bool isMark = matchesRectangleType(hit, m_rectangleTypes);
+    if (additive) {
+        // Modified clicks add a tool-owned mark, never a note or rest.
+        // On an empty/nonmatching hit preserve the current selection.
+        if (!isMark) return true;
+        const auto selection = interaction->selection();
+        std::vector<EngravingItem*> marks;
+        if (selection && !selection->isRange()) {
+            for (auto* item : selection->elements()) {
+                if (matchesRectangleType(item, m_rectangleTypes) && item != hit) {
+                    if (marks.size() == 4095) return true;
+                    marks.push_back(item);
+                }
+            }
+        }
+        marks.push_back(hit);
+        return interaction->select(marks, mu::engraving::SelectType::REPLACE, hit->staffIdx()).success();
+    }
+    if (isMark || (hit && (hit->isNote() || (hit->isRest() && !hit->isMMRest())))) {
+        const auto selection = interaction->selection();
+        if (selection && !selection->isRange() && selection->elements().size() == 1
+            && selection->elements().front() == hit) return true;
+        // A click is either a selectable mark or an individual entry. The
+        // subsequent Qt double-click decides whether to open the editor.
+        return interaction->select({hit}, mu::engraving::SelectType::REPLACE, hit->staffIdx()).success();
+    }
+    return selectFilteredMeasureAt(x, y, m_rectangleTypes);
+}
+
+bool GestureHost::selectUnmarkedRhythmAt(qreal x, qreal y, qreal radius)
+{
+    if (m_phase != Phase::Release || !rectangleTypesValid(m_rectangleTypes) || !qIsFinite(x) || !qIsFinite(y)) return false;
+    const auto notation = m_notation.lock();
+    if (!liveSelectionScore(notation, m_view)) return false;
+    const auto interaction = notation->interaction();
+    auto* hit = interaction->hitElement(m_view.toLogical(QPointF(x, y)), float(3 / m_view.currentScaling()));
+    if (matchesRectangleType(hit, m_rectangleTypes)) return false;
+    const auto anchor = m_anchors.hitRhythm(QPointF(x, y), radius, true);
+    auto* entry = anchor ? m_anchors.resolveRhythm(*anchor) : nullptr;
+    if (!entry || !entry->visible() || entry->generated()) return false;
+    const auto hasMark = [this](const auto& range) {
+        return std::any_of(range.begin(), range.end(), [this](const auto* mark) {
+            return matchesRectangleType(mark, m_rectangleTypes);
+        });
+    };
+    if (hasMark(entry->el())) return false;
+    if (entry->isChord()) {
+        const auto* chord = mu::engraving::toChord(entry);
+        if (hasMark(chord->articulations())) return false;
+        for (const auto* note : chord->notes()) if (hasMark(note->el())) return false;
+    }
+    EngravingItem* target = entry;
+    if (entry->isChord()) {
+        target = hit && hit->isNote() && mu::engraving::toNote(hit)->chord() == entry
+                 ? hit : mu::engraving::toChord(entry)->upNote();
+    }
+    if (!target) return false;
+    m_marqueeSelectionSucceeded = interaction->select({target}, mu::engraving::SelectType::REPLACE, entry->staffIdx()).success();
+    return m_marqueeSelectionSucceeded;
+}
+
+bool GestureHost::applyMarqueeMark(const QString& kind, const QString& code, bool oncePerStaff)
+{
+    if (m_phase != Phase::Release || !std::exchange(m_marqueeSelectionSucceeded, false)) return false;
+    const auto mark = AnchoredMark::parse(kind, code);
+    const auto notation = m_notation.lock();
+    if (!mark || !liveSelectionScore(notation, m_view)) return false;
+    return applyMarqueeAnchoredMark(notation, *mark, oncePerStaff);
+}
+
+bool GestureHost::projectRememberedScoreRange(const QStringList& types)
+{
+    if (m_phase != Phase::Release || !rectangleTypesValid(types) || !hasRememberedScoreRange()) return false;
+    const auto notation = m_notation.lock();
+    auto* score = liveSelectionScore(notation, m_view);
+    if (!score) return false;
+    if (m_rememberedRange->projection) return true;
+    if (!score->selection().isRange() || !projectMarkSelection(notation, types) || score->selection().isRange()) return false;
+    // Keep an exact musical target for a later double-click even though only
+    // the actual markings are selected and drawn, including an empty match.
+    if (!m_rememberedRange) return false;
+    m_rememberedRange->projection = score->selection().elements();
+    return true;
+}
+
+bool GestureHost::selectFilteredMeasureAt(qreal x, qreal y, const QStringList& types)
+{
+    if (m_phase != Phase::Release || !rectangleTypesValid(types) || !qIsFinite(x) || !qIsFinite(y)) return false;
+    const auto notation = m_notation.lock();
+    auto* score = liveSelectionScore(notation, m_view);
+    if (!score) return false;
+    const auto anchor = m_anchors.hitStaffMeasureRhythm(QPointF(x, y));
+    auto* rhythm = anchor ? m_anchors.resolveRhythm(*anchor) : nullptr;
+    auto* measure = rhythm ? rhythm->findMeasure() : nullptr;
+    if (!measure || measure->isMMRest() || rhythm->staffIdx() >= score->nstaves()) return false;
+    if (!notation->interaction()->select({measure}, mu::engraving::SelectType::SINGLE, rhythm->staffIdx()).success()) return false;
+    return rememberScoreRangeAt(x, y) && projectRememberedScoreRange(types);
+}
+
+void GestureHost::deleteFilteredSelection(const QStringList& types)
+{
+    if (!m_deleteKeyCommit || !rectangleTypesValid(types)) return;
+    const auto project = m_project.lock();
+    const auto notation = project ? project->currentNotation() : nullptr;
+    if (!liveSelectionScore(notation, m_view)) return;
+    if (m_rectangleEnd) {
+        if (m_rectangleTypes != types || m_notation.lock() != notation || !selectRectangleElements(*m_rectangleEnd)) return;
+        m_rectangleEnd.reset();
+        m_rectangleStart.reset();
+        clearPreview();
+    }
+    const auto interaction = notation->interaction();
+    const auto selection = interaction->selection();
+    if (!selection || !projectMarkSelection(notation, types) || selection->isRange()) return;
+    const auto items = selection->elements();
+    if (items.empty() || !std::all_of(items.begin(), items.end(), [&](const auto* item) {
+        return matchesRectangleType(item, types);
+    })) return;
+    interaction->deleteSelection();
+    interaction->clearSelection();
+}
+
 bool GestureHost::hasSelectedRepeatEnding() const
 {
     const auto notation = m_notation.lock();
@@ -520,6 +1246,13 @@ bool GestureHost::hasSelectedRepeatEnding() const
     const auto* item = selection && !selection->isRange() ? selection->element() : nullptr;
     return item && (item->isVoltaSegment() || item->isVolta())
            && !m_view.isNoteEnterMode() && !interaction->isTextEditingStarted() && !interaction->isDragStarted();
+}
+
+bool GestureHost::hasLiveRangeSelection() const
+{
+    const auto notation = m_notation.lock();
+    const auto score = liveSelectionScore(notation, m_view);
+    return score && score->selection().isRange();
 }
 
 bool GestureHost::selectCapturedRhythm()
@@ -628,6 +1361,7 @@ QVariantMap GestureHost::sampleOnset(qreal x, qreal y)
         m_phase = Phase::Move;
     }
     return { { "onset", QString::number(m_sampledOnset->tick().ticks()) },
+             { "staff", QString::number(qulonglong(m_sampledOnset->staff())) },
              { "sameStaff", m_sampledOnset->staff() == m_onsetOrigin->staff() } };
 }
 
@@ -737,14 +1471,26 @@ bool GestureHost::commitSpan(const QString& kind)
     m_phase = Phase::Idle;
     return m_anchors.addSpan(*type, *m_start, *m_target);
 }
+bool GestureHost::commitSpanToNextEntry(const QString& kind, bool includeRests)
+{
+    if (m_phase != Phase::Release || !m_start) return false;
+    m_target = m_anchors.nextRhythm(*m_start, includeRests);
+    return commitSpan(kind);
+}
+
 void GestureHost::clear()
 {
     m_measureEdits.reset();
     m_measureEditsIssued = false;
+    m_rectangleStart.reset();
+    m_rectangleEnd.reset();
+    m_rectangleTypes.clear();
+    m_marqueeSelectionSucceeded = false;
     clearPreview();
     m_anchors.clear();
     m_copySource.reset();
     m_copyTarget.reset();
+    m_copyRevision.reset();
     m_passageEditorRequest.reset();
     m_onsetOrigin.reset();
     m_sampledOnset.reset();
@@ -753,6 +1499,7 @@ void GestureHost::clear()
     m_crossSystem = false;
     m_notation.reset();
     m_phase = Phase::Idle;
+    m_immediateRangeContinuation = false;
 }
 
 ScriptedPointerTool::ScriptedPointerTool(IControlledView& view, const INotationConfiguration& config,
@@ -763,7 +1510,7 @@ ScriptedPointerTool::ScriptedPointerTool(IControlledView& view, const INotationC
     : m_view(view), m_host(view, config, project), m_project(std::move(project)), m_extensions(std::move(extensions)),
     m_uri(std::move(uri)), m_script(std::move(script)), m_toolOption(std::move(toolOption)), m_inputSource(inputSource)
 {
-    m_host.configureStorage(scopedBundleSettingsPath(storageScope));
+    m_host.configureStorage(scopedBundleSettingsPath(storageScope), scopedBundleSettingsPath(m_uri.toString()));
 }
 
 bool ScriptedPointerTool::ensureSession()
@@ -821,7 +1568,10 @@ bool ScriptedPointerTool::key(const QKeyEvent& event)
     if (!callback.isCallable()) {
         return false;
     }
+    m_host.setDeleteKeyCommit(event.type() == QEvent::KeyPress && event.key() == Qt::Key_Delete
+                              && value->plain && !value->repeat);
     const QJSValue response = callback.call({ value->phase, value->key, value->plain, value->keypad, value->repeat, m_hostApi });
+    m_host.setDeleteKeyCommit(false);
     if (response.isError()) {
         LOGE() << "Notation gesture key callback failed: " << response.toString();
         resetInputState();
@@ -846,6 +1596,76 @@ QString profileModifiers(Qt::KeyboardModifiers mods)
 
 // A named-profile script supplies the binding; the host checks the exact
 // active score, selected entry and applicable operation.
+bool ScriptedPointerTool::profileNoteInputPointer(const QEvent& event, bool allowStart)
+{
+#ifdef MUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW
+    using namespace mu::engraving;
+    const auto type = event.type();
+    if (type == QEvent::FocusOut || type == QEvent::WindowDeactivate || type == QEvent::UngrabMouse) {
+        m_entryPressConsumed = false;
+        return false;
+    }
+    if (type == QEvent::MouseMove) return m_entryPressConsumed;
+    if (type != QEvent::MouseButtonPress && type != QEvent::MouseButtonDblClick && type != QEvent::MouseButtonRelease)
+        return false;
+    const auto& mouse = static_cast<const QMouseEvent&>(event);
+    if (mouse.button() != Qt::LeftButton) return false;
+    if (type == QEvent::MouseButtonRelease) return std::exchange(m_entryPressConsumed, false);
+    m_entryPressConsumed = false;
+    if (!allowStart || mouse.modifiers() != Qt::NoModifier || mouse.source() != Qt::MouseEventNotSynthesized
+        || !m_pointerLease || !m_pointerLease()) return false;
+    const auto notation = m_project->currentNotation();
+    const auto interaction = m_view.notationInteraction();
+    if (!notation || !interaction || notation->interaction() != interaction || !notation->isMaster()
+        || interaction->isTextEditingStarted() || interaction->isEditingElement()
+        || interaction->isGripEditStarted() || interaction->isDragStarted()) return false;
+    const auto undo = notation->undoStack();
+    auto* score = notation->elements()->msScore();
+    if (!score || !undo || undo->isLocked() || score->readOnly() || !score->undoStack()
+        || score->undoStack()->hasActiveTransaction() || score->selection().isRange() || score->selection().isLocked())
+        return false;
+    const auto& cursor = score->inputState();
+    if (!cursor.noteEntryMode() || !cursor.isValid() || cursor.rest() || !cursor.duration().isValid()
+        || cursor.duration().isMeasure() || cursor.staffGroup() != StaffGroup::STANDARD) return false;
+
+    const auto scale = m_view.currentScaling();
+    if (!qIsFinite(scale) || scale <= 0.0) return false;
+    const auto pos = m_view.toLogical(mouse.position());
+    const auto hits = interaction->hitElements(pos, static_cast<float>(std::min(qreal(1.0) / scale, qreal(64.0))));
+    Note* note = nullptr;
+    for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
+        if (*it && (*it)->isNote() && (*it)->canvasBoundingRect().contains(pos)) {
+            note = toNote(*it);
+            break;
+        }
+    }
+    auto* chord = note ? note->chord() : nullptr;
+    if (!chord || chord->score() != score || !chord->staff() || chord->isGrace()
+        || chord->staff()->staffType(chord->tick())->group() != StaffGroup::STANDARD
+        || cursor.duration().fraction() >= chord->durationType().fraction()) return false;
+    // Do not infer the profile's edit policy from the pressed key or the
+    // selected entry; pass the actual hit and prepared-duration relationship.
+    if (!ensureSession()) return false;
+    auto callback = m_callbacks.property(QStringLiteral("profileNoteInputPointer"));
+    if (!callback.isCallable()) return false;
+    const auto inputMethod = cursor.noteEntryMethod() == NoteEntryMethod::BY_NOTE_NAME
+                             ? QStringLiteral("by-note-name") : QStringLiteral("other");
+    const QVariantMap facts{{"inputMethod", inputMethod}, {"staffGroup", QStringLiteral("standard")},
+                            {"target", QStringLiteral("notehead")}, {"preparedIsShorter", true}, {"settings", m_profileSettings}};
+    const auto choice = callback.call({m_session->toScriptValue(facts)});
+    if (!choice.isString() || choice.toString() != QStringLiteral("retime-to-prepared-duration")) return false;
+    // A refused in-place edit must not fall through to native chord splitting.
+    m_entryPressConsumed = true;
+    if (type == QEvent::MouseButtonPress)
+        retimeExplicitEntry(*chord, *undo, cursor.duration(), false, ExplicitEntryTarget::VerifiedPointer);
+    return true;
+#else
+    Q_UNUSED(event)
+    Q_UNUSED(allowStart)
+    return false;
+#endif
+}
+
 bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event)
 {
 #ifdef MUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW
@@ -862,7 +1682,9 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event)
     const auto nativePadDigit = windowsKeypadDigit(event.nativeVirtualKey());
     const bool nativeDivide = windowsKeypadDivide(event.nativeVirtualKey());
     const bool nativeAdd = windowsKeypadAdd(event.nativeVirtualKey());
-    const auto rawMods = nativePadDigit || nativeDivide || nativeAdd ? reportedMods | Qt::KeypadModifier : reportedMods;
+    const bool nativeDecimal = windowsKeypadDecimal(event.nativeVirtualKey());
+    const bool knownPadKey = nativePadDigit || nativeDivide || nativeAdd || nativeDecimal;
+    const auto rawMods = knownPadKey ? reportedMods | Qt::KeypadModifier : reportedMods;
     const bool keypad = rawMods.testFlag(Qt::KeypadModifier);
     const auto mods = rawMods & ~Qt::KeyboardModifiers(Qt::KeypadModifier);
     // Optionally expose a non-text-producing Windows chord. Right Alt
@@ -880,8 +1702,9 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event)
         && (mods == ctrlAlt || (!keypad && mods == (ctrlAlt | Qt::ShiftModifier)))
         && ((physicalDigit >= Qt::Key_0 && physicalDigit <= Qt::Key_9)
             || (!keypad && (event.key() == Qt::Key_QuoteLeft || event.key() == Qt::Key_Apostrophe)));
-    const auto normalizedKey = nativeDivide ? Qt::Key_Slash : nativeAdd ? Qt::Key_Plus : static_cast<Qt::Key>(physicalDigit);
-    const auto sequence = (leftAltChord || nativePadDigit || nativeDivide || nativeAdd) ? QKeySequence(QKeyCombination(rawMods, normalizedKey))
+    const auto normalizedKey = nativeDivide ? Qt::Key_Slash : nativeAdd ? Qt::Key_Plus
+                               : nativeDecimal ? Qt::Key_Period : static_cast<Qt::Key>(physicalDigit);
+    const auto sequence = (leftAltChord || knownPadKey) ? QKeySequence(QKeyCombination(rawMods, normalizedKey))
                                              .toString(QKeySequence::PortableText)
                                        : portableScopedShortcut(event.key(), rawMods);
     if (sequence.isEmpty()) return false;
@@ -988,6 +1811,9 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event)
     const QKeySequence canonical(QKeyCombination(rawMods, static_cast<Qt::Key>(key)));
     for (const auto& shortcut : registry->shortcuts()) {
         for (const auto& sequence : shortcut.sequences) {
+            // PortableText separates strokes with a comma. A single-stroke
+            // binding cannot partially match this one-stroke event.
+            if (sequence.find(',') == std::string::npos) continue;
             const auto native = QKeySequence::fromString(QString::fromStdString(sequence), QKeySequence::PortableText);
             if (physical.matches(native) == QKeySequence::PartialMatch
                 || canonical.matches(native) == QKeySequence::PartialMatch) return false;
@@ -1006,8 +1832,10 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event)
         if (commit) m_selectedTabFretting.editDigit(*toNote(element), *undo, digit, timeout, cursor.cursorRevision());
         return true;
     }
-    if (kind == QStringLiteral("toggle-selected-dot") && value.isUndefined() && entry && entry->isChord()
-        && cursor.staffGroup() == StaffGroup::TAB) {
+    if (kind == QStringLiteral("toggle-selected-dot") && value.isUndefined() && entry
+        && !entry->isFullMeasureRest()
+        && (cursor.staffGroup() == StaffGroup::STANDARD
+            || (cursor.staffGroup() == StaffGroup::TAB && entry->isChord()))) {
         auto duration = entry->durationType();
         if (duration.dots() > 1 || duration.isMeasure()) return true;
         duration.setDots(duration.dots() ? 0 : 1);
@@ -1524,9 +2352,63 @@ bool ScriptedPointerTool::profileNoteKey(const QKeyEvent& event, bool allowCurso
 #endif
 }
 
+bool ScriptedPointerTool::profileSelectionActivation(const QKeyEvent& event)
+{
+#ifdef MUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW
+    if ((event.type() != QEvent::ShortcutOverride && event.type() != QEvent::KeyPress)
+        || (event.modifiers() & ~Qt::KeyboardModifiers(Qt::KeypadModifier)) != Qt::NoModifier
+        || !m_pointerLease || !m_pointerLease() || QGuiApplication::modalWindow()) return false;
+    const auto* view = m_view.asItem();
+    const auto notation = m_project ? m_project->currentNotation() : nullptr;
+    auto* score = pointerSelectionScore(notation, m_view);
+    if (!view || !view->hasActiveFocus() || !score || !score->selection().isSingle()) return false;
+    const auto interaction = notation->interaction();
+    if (interaction->isEditingElement()) return false;
+    auto* selected = score->selection().elements().front();
+    if (!selected || !selected->visible() || !selected->selectable() || selected->score() != score) return false;
+
+    const auto registry = muse::modularity::globalIoc()->resolve<muse::shortcuts::ICommandShortcutsRegister>("reprise_bridge");
+    if (!registry) return false;
+    const auto key = static_cast<Qt::Key>(event.key());
+    const QKeySequence physical(event.keyCombination());
+    const QKeySequence base(key);
+    const auto sequence = physical.toString(QKeySequence::PortableText);
+    const auto plainSequence = base.toString(QKeySequence::PortableText);
+    auto exact = registry->shortcutsForSequence(plainSequence.toStdString());
+    if (physical != base) {
+        const auto keypad = registry->shortcutsForSequence(sequence.toStdString());
+        exact.insert(exact.end(), keypad.begin(), keypad.end());
+    }
+    if (!scopedSelectionActivationBinding(exact, registry->shortcuts(), physical, base) || !ensureSession()) return false;
+    auto callback = m_callbacks.property(QStringLiteral("profileSelectionActivation"));
+    if (!callback.isCallable()) return false;
+    const QVariantMap input{{"type", QString::fromLatin1(selected->typeName())},
+                            {"physical", sequence}, {"base", plainSequence}, {"settings", m_profileSettings}};
+    const auto answer = callback.call({m_session->toScriptValue(input)});
+    if (!answer.isObject() || answer.isError()) return false;
+    const auto kind = answer.property(QStringLiteral("kind")).toString();
+    const bool execute = event.type() == QEvent::KeyPress && !event.isAutoRepeat();
+    if (kind == QStringLiteral("dispatch-selection"))
+        return deferProfileSelectionAction(answer.property(QStringLiteral("code")).toString(), execute);
+    if (kind != QStringLiteral("start-note-input")) return false;
+    using namespace mu::engraving;
+    auto* note = selected->isNote() ? toNote(selected) : selected->isChord() ? toChord(selected)->upNote() : nullptr;
+    const auto inputMethod = interaction->noteInput();
+    if (!note || !note->part() || note->part()->isSharedPart() || !inputMethod || inputMethod->isNoteInputMode()) return false;
+    if (execute && interaction->select({note}, SelectType::SINGLE, 0).success()) {
+        inputMethod->startNoteInput(mu::notation::NoteInputMethod::BY_NOTE_NAME, true);
+    }
+    return true;
+#else
+    Q_UNUSED(event)
+    return false;
+#endif
+}
+
 bool ScriptedPointerTool::profileKey(const QKeyEvent& event)
 {
 #ifdef MUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW
+    if (event.key() == Qt::Key_Return || event.key() == Qt::Key_Enter) return profileSelectionActivation(event);
     if (event.key() != Qt::Key_Space && event.key() != Qt::Key_Escape) return false;
     if (!m_pointerLease || !m_pointerLease()) { resetInputState(); return false; }
     const auto notation = m_project->currentNotation();
@@ -1571,6 +2453,22 @@ bool ScriptedPointerTool::profileKey(const QKeyEvent& event)
     if (answer.isError()) { resetInputState(); m_loadFailed = true; return false; }
     const auto consume = answer.property(QStringLiteral("consume"));
     if (!consume.isBool() || !consume.toBool()) return false;
+    if (event.type() != QEvent::ShortcutOverride) {
+        const auto trackPointer = answer.property(QStringLiteral("trackPointer"));
+        if (trackPointer.isBool() && trackPointer.toBool()) {
+            if (!m_profilePointerTimer.isActive()) {
+                if (!m_profilePointerTimerConnected) {
+                    QObject::connect(&m_profilePointerTimer, &QTimer::timeout, &m_profilePointerTimer,
+                                     [this]() { sampleProfilePointer(); });
+                    m_profilePointerTimerConnected = true;
+                }
+                m_profilePointerTimer.start(32);
+                sampleProfilePointer();
+            }
+        } else {
+            m_profilePointerTimer.stop();
+        }
+    }
     const auto request = answer.property(QStringLiteral("fallback"));
     if (event.key() == Qt::Key_Space && release && request.isString() && !nativeBinding.isEmpty()
         && request.toString() == nativeBinding && m_pointerLease()
@@ -1584,6 +2482,42 @@ bool ScriptedPointerTool::profileKey(const QKeyEvent& event)
     Q_UNUSED(event)
     return false;
 #endif
+}
+
+void ScriptedPointerTool::sampleProfilePointer()
+{
+    const auto notation = m_project ? m_project->currentNotation() : nullptr;
+    const auto interaction = m_view.notationInteraction();
+    const auto* item = m_view.asItem();
+    if (!m_profilePointerTimer.isActive() || !m_pointerLease || !m_pointerLease() || !m_session
+        || !notation || notation->interaction() != interaction || !interaction || !item
+        || !item->hasActiveFocus() || !item->isVisible() || m_view.isNoteEnterMode()
+        || interaction->isTextEditingStarted() || interaction->isEditingElement()
+        || interaction->isGripEditStarted() || interaction->isDragStarted()) {
+        resetInputState();
+        return;
+    }
+    auto callback = m_callbacks.property(QStringLiteral("profilePointerPosition"));
+    if (!callback.isCallable()) {
+        m_profilePointerTimer.stop();
+        return;
+    }
+    // A profile may observe an otherwise idle pointer without intercepting
+    // native hover or overlapping a captured mouse gesture.
+    if (QGuiApplication::mouseButtons() != Qt::NoButton) return;
+    const auto global = QCursor::pos();
+    const auto position = item->mapFromGlobal(global);
+    const bool inside = item->window() && QGuiApplication::topLevelAt(global) == item->window()
+                        && item->contains(position);
+    const QVariantMap sample{{"inside", inside}, {"x", position.x()}, {"y", position.y()},
+                             {"modifiers", profileModifiers(QGuiApplication::queryKeyboardModifiers())}};
+    if (inside) m_host.open(notation);
+    const auto result = callback.call({m_hostApi, m_session->toScriptValue(sample)});
+    if (inside) m_host.clear();
+    if (result.isError()) {
+        resetInputState();
+        m_loadFailed = true;
+    }
 }
 
 std::vector<muse::RectF> ScriptedPointerTool::renderInputOverlay(const mu::notation::NoteInputOverlayGeometry& g)
@@ -1736,6 +2670,39 @@ bool ScriptedPointerTool::rhythmicKey(const QKeyEvent& event)
                 snapshot.insert(QStringLiteral("shiftedSlashRowDigit"), QString(QChar(static_cast<ushort>(*digit))));
             }
         }
+#ifdef MUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW
+        // A bundled rhythmic policy can request displacement of one specific
+        // stock command. Recompute the decision for each dispatched phase.
+        const auto portable = portableScopedShortcut(event.key(), event.modifiers());
+        const auto claims = m_callbacks.property(QStringLiteral("scopedRhythmicNativeOverrides"));
+        const auto claim = !value.keypad && !portable.isEmpty() && claims.isObject() && !claims.isArray()
+                           ? claims.property(portable) : QJSValue();
+        if (claim.isString()) {
+            const auto stock = claim.toString().toStdString();
+            const auto key = QKeySequence::fromString(portable, QKeySequence::PortableText);
+            const auto registry = muse::modularity::globalIoc()->resolve<muse::shortcuts::ICommandShortcutsRegister>("reprise_bridge");
+            if (registry && !stock.empty() && key.count() == 1) {
+                unsigned matches = 0;
+                bool blocked = false;
+                for (const auto& shortcut : registry->shortcutsForSequence(portable.toStdString())) {
+                    if (shortcut.scope == "NOTATION_TEXT_EDITING") continue; // Excluded by resolve().
+                    if (shortcut.scope != "NOTATION_SELECTION" || shortcut.command.toString() != stock) blocked = true;
+                    else ++matches;
+                }
+                if (!blocked && matches == 1) {
+                    for (const auto& shortcut : registry->shortcuts()) {
+                        if (shortcut.scope == "NOTATION_TEXT_EDITING") continue;
+                        for (const auto& binding : shortcut.sequences) {
+                            if (binding.find(',') != std::string::npos
+                                && key.matches(QKeySequence::fromString(QString::fromStdString(binding), QKeySequence::PortableText))
+                                   == QKeySequence::PartialMatch) blocked = true;
+                        }
+                    }
+                    if (!blocked) snapshot.insert(QStringLiteral("nativeRhythmicOverride"), portable);
+                }
+            }
+        }
+#endif
         snapshot.insert(QStringLiteral("generation"), generationFor(target));
 #ifdef MUE_INSTALL_REPRISE_HELD_MIDI_REVIEW
         snapshot.insert(QStringLiteral("heldMidiMode"), heldMode);
@@ -1801,8 +2768,11 @@ bool ScriptedPointerTool::rhythmicKey(const QKeyEvent& event)
             }
             if (const auto note = parseScopedCursorNoteChange(response)) {
                 if (note->token != token) return false;
-                const auto result = note->kind == ScopedCursorNoteChange::Kind::CycleSpelling
-                                    ? scope.cycleCursorNoteSpelling(note->token, note->enabled)
+                using Kind = ScopedCursorNoteChange::Kind;
+                if (note->kind == Kind::CycleAlignedSpelling
+                    && !snapshot.value(QStringLiteral("nativeRhythmicOverride")).isValid()) return false;
+                const auto result = note->kind == Kind::CycleSpelling ? scope.cycleCursorNoteSpelling(note->token, note->enabled)
+                                    : note->kind == Kind::CycleAlignedSpelling ? scope.cycleAlignedCursorNoteSpelling(note->token, note->displayedStep)
                                     : scope.setNextCursorNoteTie(note->token, note->enabled);
                 if (result == RhythmicInputScope::EntryResult::Applied) stopFixedMidi();
                 return true;
@@ -2088,6 +3058,9 @@ void ScriptedPointerTool::pollFixedMidi()
 
 void ScriptedPointerTool::resetInputState()
 {
+    m_completedFilteredClick = false;
+    m_filteredClickContinuation = false;
+    m_profilePointerTimer.stop();
     m_inputArticulationChooserLifetime.reset();
     m_rhythmicOfferLifetime.reset();
     m_rhythmicDialogActive = false;
@@ -2126,37 +3099,67 @@ void ScriptedPointerTool::enableProfileGestures(std::function<bool()> live)
 bool ScriptedPointerTool::begin(const QMouseEvent& event)
 {
     m_selectedTabFretting.reset();
-    if ((m_pointerLease ? !m_pointerLease() || profileModifiers(event.modifiers()).isEmpty()
-                        : event.modifiers() != Qt::NoModifier)
+    const bool mayContinue = std::exchange(m_completedFilteredClick, false);
+    m_filteredClickContinuation = false;
+    const auto modifiers = event.modifiers();
+    if ((m_pointerLease ? !m_pointerLease() || profileModifiers(modifiers).isEmpty()
+                        : (modifiers != Qt::NoModifier && modifiers != Qt::ShiftModifier))
         || !ensureSession()) {
         return false;
     }
+    if (!m_pointerLease && modifiers == Qt::ShiftModifier) {
+        const auto accepts = m_callbacks.property(QStringLiteral("acceptsModifiedPointer"));
+        if (!accepts.isCallable() || !accepts.call({m_hostApi, QStringLiteral("shift")}).equals(QJSValue(true))) return false;
+    }
     m_host.open(m_project->currentNotation());
     m_actionTicket.reset();
-    m_doublePress = event.type() == QEvent::MouseButtonDblClick;
+    const auto* hints = QGuiApplication::styleHints();
+    const auto position = event.position();
+    const bool adjacent = m_lastPlainPress && m_plainPressClock.isValid()
+        && m_plainPressClock.elapsed() <= hints->mouseDoubleClickInterval()
+        && std::abs(position.x() - m_lastPlainPress->x()) <= hints->mouseDoubleClickDistance()
+        && std::abs(position.y() - m_lastPlainPress->y()) <= hints->mouseDoubleClickDistance();
+    // A shifted selection click and a plain click are separate tool gestures,
+    // even if Qt supplies them as one double click.
+    const bool sameModifiers = modifiers == m_lastPressModifiers;
+    const auto click = classifyPointerClick(event.type() == QEvent::MouseButtonDblClick, mayContinue, adjacent, sameModifiers);
+    m_filteredClickContinuation = click.mayReuseSelection;
+    m_doublePress = click.isDoublePress;
+    m_host.allowImmediateRangeContinuation(m_filteredClickContinuation);
+    m_host.prepareMeasureSurfacePress(adjacent && sameModifiers, m_doublePress);
+    if (qEnvironmentVariableIsSet("REPRISE_RANGE_QA") && m_script.toQString().startsWith(QStringLiteral("metatools/"))) {
+        LOGI() << "Range QA: mark press; native event=" << int(event.type()) << "; continuation=" << m_filteredClickContinuation;
+    }
     if (qEnvironmentVariableIsSet("REPRISE_RANGE_QA") && m_script.toQString().endsWith(QStringLiteral("measure-gesture.js"))) {
         LOGI() << "Range QA: editor press; double=" << m_doublePress;
     }
     if (!m_doublePress) {
-        const auto* hints = QGuiApplication::styleHints();
-        const auto position = event.position();
-        const bool adjacent = m_lastPlainPress && m_plainPressClock.isValid()
-            && m_plainPressClock.elapsed() <= hints->mouseDoubleClickInterval()
-            && std::abs(position.x() - m_lastPlainPress->x()) <= hints->mouseDoubleClickDistance()
-            && std::abs(position.y() - m_lastPlainPress->y()) <= hints->mouseDoubleClickDistance();
-        m_host.prepareMeasureIntervalPress(adjacent);
+        m_host.prepareMeasureIntervalPress(adjacent && sameModifiers);
         m_lastPlainPress = position;
+        m_lastPressModifiers = modifiers;
         m_plainPressClock.start();
     } else {
         m_lastPlainPress.reset();
     }
     m_moveFailed = false;
     QJSValue result;
-    if (call(QStringLiteral("begin"), event, &result) && result.isBool() && result.toBool()) {
+    const bool captured = call(QStringLiteral("begin"), event, &result) && result.isBool() && result.toBool();
+    static const bool pointerQa = qEnvironmentVariableIsSet("REPRISE_RANGE_QA")
+                                   || QCoreApplication::arguments().contains(QStringLiteral("--debug"));
+    if (pointerQa && m_pointerLease) {
+        LOGI() << "Range QA: profile press; event=" << int(event.type()) << "; adjacent=" << adjacent
+               << "; double=" << m_doublePress << "; captured=" << captured;
+    }
+    if (captured) {
         return true;
     }
     m_host.clear();
     return false;
+}
+
+bool ScriptedPointerTool::selectedItemOverlay(const EngravingItem& item) const
+{
+    return !m_loadFailed && m_extensions->isEnabled(m_uri) && m_host.selectedItemOverlay(item);
 }
 
 void ScriptedPointerTool::move(const QMouseEvent& event)
@@ -2173,7 +3176,13 @@ void ScriptedPointerTool::finish(const QMouseEvent& event)
         m_host.setReleasePhase();
         QJSValue result;
         if (call(QStringLiteral("finish"), event, &result)) {
-            if (m_doublePress && result.isString()) deferOwnAction(result.toString());
+            if (qEnvironmentVariableIsSet("REPRISE_RANGE_QA")
+                && m_script.toQString().startsWith(QStringLiteral("metatools/"))) {
+                LOGI() << "Range QA: mark release; double=" << m_doublePress << "; result=" << result.toString();
+            }
+            if (m_doublePress && m_pointerLease && result.isString()) deferProfileSelectionAction(result.toString());
+            else if ((m_doublePress || m_host.mayDeferMarqueeEditor()) && result.isString()) deferOwnAction(result.toString());
+            m_completedFilteredClick = !m_doublePress && result.isBool() && result.toBool();
             if (m_pointerLease) {
                 if (const auto request = m_host.takePassageEditorRequest()) deferPassageEditor(*request);
             }
@@ -2188,6 +3197,8 @@ void ScriptedPointerTool::cancel()
     m_rhythmicDialogActive = false;
     m_actionTicket.reset();
     m_doublePress = false;
+    m_completedFilteredClick = false;
+    m_filteredClickContinuation = false;
     m_lastPlainPress.reset();
     m_host.discardRememberedMeasureInterval();
     m_host.clearChordAnchor();
@@ -2227,6 +3238,60 @@ void ScriptedPointerTool::deferPassageEditor(const PassageEditorRequest& request
         interactive->openSync(query);
         ScopedEditorOffer::revoke(offered);
     });
+}
+
+bool ScriptedPointerTool::deferProfileSelectionAction(const QString& codeText, bool dispatch)
+{
+    static const QRegularExpression safeCode(QStringLiteral("^[a-z][a-z0-9-]{0,63}$"));
+    if (!m_pointerLease || !m_pointerLease() || !safeCode.match(codeText).hasMatch()) return false;
+    const auto code = codeText.toStdString();
+    const auto manifest = m_extensions->manifest(m_uri);
+    if (!manifest.isValid() || !m_extensions->isEnabled(m_uri)) return false;
+    const auto offer = manifest.contributes.find("pointerDispatch");
+    if (offer == manifest.contributes.end() || offer->second.size() > 32
+        || !std::any_of(offer->second.begin(), offer->second.end(), [&](const auto& row) {
+            return row.size() == 2 && row.contains("code") && row.contains("source")
+                   && row.at("code").toString() == code && row.at("source").toQString() == m_script.toQString();
+        })) return false;
+    const auto action = manifest.action(code);
+    if (!action.isValid() || action.showOnToolbar || action.showOnAppmenu || action.context != "ProjectOpened"
+        || action.type != muse::extensions::ExtensionType::Macros) return false;
+    const QFileInfo mf(manifest.path.toQString());
+    const auto base = mf.dir().canonicalPath();
+    if (base.isEmpty() || canonicalManifestBundle(manifest.path.toQString(), {base}) != base
+        || !containedInstalledAction(base, action.path.toQString(), installedProductModules)) return false;
+    const auto notation = m_project->currentNotation();
+    auto* score = pointerSelectionScore(notation, m_view, true);
+    if (!score || score->selection().isRange() || score->selection().elements().size() != 1) return false;
+    auto* selected = score->selection().elements().front();
+    if (!dispatch) return true;
+    const auto revision = score->undoStack()->editRevision();
+    const auto live = m_pointerLease;
+    const auto uri = m_uri;
+    const auto manifestPath = manifest.path;
+    const auto actionPath = action.path;
+    const std::weak_ptr<mu::project::IProjectSession> project = m_project;
+    const std::weak_ptr<mu::notation::INotation> target = notation;
+    const std::weak_ptr<muse::extensions::IExtensionsProvider> registry = m_extensions;
+    m_actionTicket = std::make_shared<bool>(true);
+    const std::weak_ptr<bool> ticket = m_actionTicket;
+    QTimer::singleShot(0, m_view.asItem(), [ticket, registry, project, target, live, uri, manifestPath,
+                                            actionPath, code, selected, revision, view = &m_view]() {
+        const auto pending = ticket.lock();
+        const auto source = registry.lock();
+        const auto session = project.lock();
+        const auto notation = target.lock();
+        if (!pending || !*pending || !source || !session || !notation || !live() || !view->asItem()->hasActiveFocus()
+            || session->currentNotation() != notation || !source->isEnabled(uri)) return;
+        const auto current = source->manifest(uri);
+        if (!current.isValid() || current.path != manifestPath || current.action(code).path != actionPath) return;
+        auto* score = pointerSelectionScore(notation, *view, true);
+        if (!score || score->undoStack()->editRevision() != revision || score->selection().isRange()
+            || score->selection().elements().size() != 1 || score->selection().elements().front() != selected) return;
+        *pending = false;
+        source->perform(uri, code);
+    });
+    return true;
 }
 
 void ScriptedPointerTool::deferOwnAction(const QString& localCode)
@@ -2285,7 +3350,8 @@ bool ScriptedPointerTool::call(const QString& function, const QMouseEvent& event
         return false;
     }
     const QPointF position = event.position();
-    const bool doublePress = event.type() == QEvent::MouseButtonDblClick;
+    const bool doublePress = function == QStringLiteral("begin")
+                             ? m_doublePress : event.type() == QEvent::MouseButtonDblClick;
     const QJSValue value = m_callbacks.property(function).call({m_hostApi, position.x(), position.y(), doublePress,
                                                                  m_toolOption, profileModifiers(event.modifiers())});
     if (value.isError()) {

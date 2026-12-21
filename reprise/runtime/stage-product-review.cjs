@@ -11,7 +11,7 @@ const {composePlan} = require("./compose-product-manifest.cjs");
 // reference sources, reader prototypes, alternate MIDI policies and images.
 const runtimeFiles = Object.freeze({
     "shared-ui": ["ActionButton.qml", "CheckToggle.qml", "PreferenceTable.qml", "ChoiceAssignmentDialog.qml", "PaletteTile.qml", "PaletteOrder.js", "PaletteReorderDrag.qml", "PalettePreviewShift.qml", "MeasureMetaPolicy.js"],
-    "product-info": ["About.qml", "ProductPreferences.qml", "IntegratedPreferences.qml", "normal-mode.js", "normal-mode.png",
+    "product-info": ["About.qml", "ProductPreferences.qml", "IntegratedPreferences.qml", "score-display-colors.js", "normal-mode.js", "normal-mode.png",
         "finale-pointer.js", "finale-pointer-policy.js", "score-shortcuts.js", "selected-tab-edit.js", "PassageCopy.qml", "finale-beam-policy.js", "backward-tie.js", "tie-direction.js",
         "sticky-articulation-policy.js", "sticky-articulation-routing.js", "StickyArticulationPicker.qml"],
     "clef-picker": ["arm.js", "measure-gesture.js", "choose.js", "Picker.qml", "NativeCellProperties.qml"],
@@ -123,6 +123,15 @@ function stageProduct(sourceModules, stagingParent, {namedPresets = false, relea
         plan.manifest.contributes["reprise.profile-pointer.v1"] = [plan.profilePointer];
     }
     if (readerPilot) addReaderPilot(source, plan.manifest, files);
+    // The audited extension loader inherits these properties from the bundle.
+    // Avoid repeating them per action without changing defaults or trust limits.
+    plan.manifest.ui_context = "ProjectOpened";
+    plan.manifest.modal = false;
+    for (const action of plan.manifest.actions) {
+        for (const key of ["type", "ui_context", "modal"]) {
+            if (action[key] === plan.manifest[key]) delete action[key];
+        }
+    }
     // Keep the installed manifest within the native reader trust budget.
     // The source manifests remain formatted for maintenance.
     const manifestBytes = Buffer.from(JSON.stringify(plan.manifest) + "\n");

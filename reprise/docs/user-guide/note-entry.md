@@ -23,6 +23,12 @@ Turn on **Laptop keys for Finale 27 Simple Entry** in Reprise preferences if you
 
 
 
+**Change a written duration without splitting the note:** In Simple Entry, choose a shorter duration and click directly on a written notehead. For example, choose an eighth note and click a quarter-note chord. The entire chord is shortened in place without adding a second chord. Click at a different pitch to use the usual insertion. Reprise can decline changes that would cut an unsupported tuplet, linked entry or other complex rhythm.
+
+With a written quarter note selected after input, press **.** or the keypad decimal key to make it a dotted quarter, even if the toolbar shows an eighth note. **Ctrl+keypad decimal** changes the pending dot for the next entry instead. An edit that cannot fit safely without replacing neighbouring music is not replayed as a native rhythm change.
+
+Selecting an ordinary Reprise tool such as **Meter** while entering notes leaves note input and activates that tool. Now double-click a measure to edit it without entering another note.
+
 ### Speed Entry: use the cursor to choose where to write
 
 Activate **Speed Entry** on the Reprise toolbar and click the entry position on a pitched staff. The click positions the cursor; it does not enter a note. In the computer-keyboard workflow, **A S D F G H J** select C through B in the diatonic pitch rows, with neighboring rows supplying adjacent registers. Use the keyboard's Caps Lock state as indicated by the tool. Then choose a duration. Check the first written pitch before continuing on a transposing staff.
@@ -32,6 +38,8 @@ Activate **Speed Entry** on the Reprise toolbar and click the entry position on 
 | **1–8** on the number row or keypad | 64th, 32nd, 16th, eighth, quarter, half, whole and double whole. |
 | **Ctrl+Shift+1–7** on the number row | Enter an explicit rest of the corresponding duration in Speed Entry. |
 | **Shift+Num+0** | Switch Speed Entry insert mode on or off. |
+| **Up** and **Down** | Move the active pitch crossbar by one staff step in computer-keyboard entry. Hold an arrow to keep moving; this does not write notes. |
+| **Ctrl+9** on the number row | In computer-keyboard Speed Entry, align the pitch crossbar with a single written note to cycle its enharmonic spelling without changing its sounding pitch, duration or surrounding notes. This does not change **Num+9**. |
 | **[** and **]** | Move to the adjacent measure. This is not a command to move just beyond the final entry while remaining in the same measure. |
 
 An edit that would displace existing material or pass a barline may be refused or require a confirmation. Read the indicated outcome before accepting; cancel if it is not what you intend. Use **Esc** to leave the tool and **Ctrl+Z** to undo.

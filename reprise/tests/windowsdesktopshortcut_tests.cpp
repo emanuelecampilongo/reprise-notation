@@ -69,3 +69,19 @@ TEST(RepriseDesktopShortcut, RefusesAnUnrelatedCanonicalShortcutWithoutMakingCop
     ASSERT_TRUE(untouched.open(QIODevice::ReadOnly));
     EXPECT_EQ(untouched.readAll(), QByteArray("do not overwrite"));
 }
+
+TEST(RepriseDesktopShortcut, RecognizesOnlyTheCanonicalExecutableOfItsOwnStoreFamily)
+{
+    using reprise::desktopshortcut::isLegacyPackageTarget;
+    const auto root = QStringLiteral("C:/Program Files/WindowsApps");
+    const auto family = QStringLiteral("EmanueleCampilongo.RepriseNotation_testpublisher");
+    const auto base = root + QStringLiteral("/EmanueleCampilongo.RepriseNotation_1.2.34.0_x64__testpublisher");
+    EXPECT_TRUE(isLegacyPackageTarget(base + QStringLiteral("/bin/Reprise Notation.exe"), root, family));
+    EXPECT_TRUE(isLegacyPackageTarget(base + QStringLiteral("/bin/RepriseNotation5.exe"), root, family));
+    EXPECT_FALSE(isLegacyPackageTarget(base + QStringLiteral("/bin/Other.exe"), root, family));
+    EXPECT_FALSE(isLegacyPackageTarget(base + QStringLiteral("/bin/../RepriseNotation5.exe"), root, family));
+    EXPECT_FALSE(isLegacyPackageTarget(base + QStringLiteral("/bin/Reprise Notation.exe"), root,
+                                       QStringLiteral("EmanueleCampilongo.RepriseNotation_otherpublisher")));
+    EXPECT_FALSE(isLegacyPackageTarget(base + QStringLiteral("/bin/RepriseNotation5.exe"),
+                                       QStringLiteral("D:/Program Files/WindowsApps"), family));
+}

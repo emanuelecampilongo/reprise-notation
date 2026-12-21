@@ -2,7 +2,10 @@
 function toggleEntry(tools, source, option) {
     if (!tools) return false;
     if (typeof tools.toggleRhythmicToolWithCursor === "function") {
-        return tools.toggleRhythmicToolWithCursor("computer-keyboard.js", source, option, "plugin-overlay");
+        const preferences = typeof tools.scopedToolPreferences === "function"
+            ? tools.scopedToolPreferences("computer-keyboard.js") : null;
+        const cursor = preferences?.pitchCursorOverlay === false ? "native" : "plugin-overlay";
+        return tools.toggleRhythmicToolWithCursor("computer-keyboard.js", source, option, cursor);
     }
     return tools.toggleRhythmicTool("computer-keyboard.js", source, option);
 }

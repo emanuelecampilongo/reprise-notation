@@ -7,6 +7,18 @@ class QKeyEvent;
 class QMouseEvent;
 
 namespace reprise {
+struct PointerClickContinuation {
+    bool mayReuseSelection;
+    bool isDoublePress;
+};
+
+constexpr PointerClickContinuation classifyPointerClick(bool nativeDouble, bool previousClickAllowsContinuation,
+                                                       bool adjacent, bool sameModifiers)
+{
+    const bool mayReuseSelection = previousClickAllowsContinuation && adjacent && sameModifiers;
+    return {mayReuseSelection, (nativeDouble && (!adjacent || sameModifiers)) || mayReuseSelection};
+}
+
 class PointerTool
 {
 public:
@@ -17,6 +29,8 @@ public:
     virtual void cancel() = 0;
     virtual bool key(const QKeyEvent&) { return false; }
     virtual void resetInputState() {}
+    virtual bool completedClickAllowsDoublePress() const { return false; }
+    virtual bool selectedItemOverlay(const mu::engraving::EngravingItem&) const { return false; }
 };
 
 class PointerToolRouter final : public mu::notation::INotationViewInputHook
@@ -27,6 +41,7 @@ public:
     void cancelGesture() override;
     void mouseUngrabbed() override;
     void suspend();
+    bool selectedItemOverlay(const mu::engraving::EngravingItem& item) const { return m_tool && m_tool->selectedItemOverlay(item); }
 
 private:
     bool press(const QMouseEvent& event, bool canStartGesture);

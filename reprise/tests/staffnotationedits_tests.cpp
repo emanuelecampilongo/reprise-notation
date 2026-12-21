@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <gmock/gmock.h>
+#include <chrono>
+#include <algorithm>
+#include <map>
+#include <QDir>
 
 #include "engraving/dom/chord.h"
+#include "engraving/dom/excerpt.h"
 #include "engraving/dom/input.h"
 #include "engraving/editing/transaction/undostack.h"
 #include "engraving/editing/editclef.h"
+#include "engraving/editing/edittuplet.h"
 #include "engraving/editing/editkeysig.h"
 #include "engraving/dom/dynamic.h"
 #include "engraving/dom/expression.h"
@@ -15,6 +21,7 @@
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
+#include "engraving/dom/part.h"
 #include "engraving/dom/rest.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/staff.h"
@@ -28,12 +35,14 @@
 #include "notation/tests/mocks/notationselectionrangemock.h"
 #include "project/tests/mocks/projectsessionmock.h"
 #include "staffnotationedits.h"
+#include "anchoredmark.h"
 #include "durationreflow.h"
 #include "boundedstaffcopy.h"
 #include "engraving/dom/articulation.h"
 #include "engraving/dom/noteval.h"
 #include "engraving/dom/tie.h"
 #include "boundedkeyedit.h"
+#include "boundedmeteredit.h"
 #include "typedtempo.h"
 #include "engraving/dom/factory.h"
 #include "repeatendingedits.h"
@@ -91,6 +100,54 @@ protected:
     std::shared_ptr<NiceMock<NotationInteractionMock> > interaction = std::make_shared<NiceMock<NotationInteractionMock> >();
     std::shared_ptr<NiceMock<NotationSelectionMock> > selection = std::make_shared<NiceMock<NotationSelectionMock> >();
 };
+
+TEST_F(StaffNotationEditsTests, PartialMeasureCopyPreservesBeatOffsetAndUndoIntoAnUnsplitRest)
+{
+    auto* a = score->firstMeasure();
+    auto* b = a ? a->nextMeasure() : nullptr;
+    ASSERT_TRUE(a && b);
+    const auto offset = Fraction(5, 8);
+    const auto length = Fraction(1, 8);
+    const CopyArea src{a->tick() + offset, length, 0, 1};
+    const CopyArea dst{b->tick() + offset, length, 0, 1};
+    const auto undoBefore = undo->currentStateIndex();
+    auto* srcStart = score->tick2segment(src.tick, false, SegmentType::ChordRest);
+    auto* srcEnd = score->tick2segment(src.tick + length, false, SegmentType::ChordRest);
+    ASSERT_TRUE(srcStart && srcEnd && srcStart->element(0) && srcStart->element(0)->isChord());
+    const int expectedPitch = toChord(srcStart->element(0))->upNote()->pitch();
+    auto* destFirst = b->first(SegmentType::ChordRest);
+    ASSERT_TRUE(destFirst && destFirst->element(0) && destFirst->element(0)->isChord());
+    const auto oldEntry = destFirst->element(0);
+    const auto oldLength = toChord(oldEntry)->ticks();
+
+    EXPECT_FALSE(measureAlignedCopyTarget(*score, src, b->tick(), 0));
+    EXPECT_FALSE(measureAlignedCopyTarget(*score, src, a->tick(), 0, CopyAlignment::PreserveBeatOffsets));
+    EXPECT_FALSE(measureAlignedCopyTarget(*score, src, dst.tick, 0, CopyAlignment::PreserveBeatOffsets));
+    EXPECT_FALSE(measureAlignedCopyTarget(*score, {a->tick() + Fraction(1, 4), length, 0, 1},
+                                                 b->tick(), 0, CopyAlignment::PreserveBeatOffsets));
+    EXPECT_EQ(measureAlignedCopyTarget(*score, src, b->tick(), 0, CopyAlignment::PreserveBeatOffsets), std::optional(dst));
+    EXPECT_FALSE(score->tick2segment(dst.tick, false, SegmentType::ChordRest));
+    EXPECT_EQ(undo->currentStateIndex(), undoBefore); // Preview wrote nothing.
+
+    score->selection().setRange(srcStart, srcEnd, 0, 1);
+    score->selection().updateSelectedElements();
+    const auto data = score->selection().mimeData();
+    ASSERT_FALSE(data.empty());
+    EXPECT_FALSE(pasteMeasureAlignedCopy(*score, *undo, src, {dst.tick + length, length, 0, 1}, data));
+    ASSERT_TRUE(pasteMeasureAlignedCopy(*score, *undo, src, dst, data));
+    auto* pasted = score->tick2segment(dst.tick, false, SegmentType::ChordRest);
+    ASSERT_TRUE(pasted && pasted->element(0) && pasted->element(0)->isChord());
+    EXPECT_EQ(toChord(pasted->element(0))->upNote()->pitch(), expectedPitch);
+    EXPECT_EQ(toChord(pasted->element(0))->ticks(), length);
+    EXPECT_EQ(destFirst->element(0), oldEntry);
+    EXPECT_EQ(toChord(oldEntry)->ticks(), oldLength);
+    EXPECT_EQ(toChord(srcStart->element(0))->upNote()->pitch(), expectedPitch);
+    EXPECT_EQ(undo->currentStateIndex(), undoBefore + 1);
+    undo->undo(nullptr);
+    EXPECT_FALSE(score->tick2segment(dst.tick, false, SegmentType::ChordRest));
+    EXPECT_EQ(destFirst->element(0), oldEntry);
+    EXPECT_EQ(undo->currentStateIndex(), undoBefore);
+}
 
 TEST_F(StaffNotationEditsTests, FilteredPassageCopiesMatchingMarksInOneUndo)
 {
@@ -595,6 +652,92 @@ TEST_F(StaffNotationEditsTests, RangeKeySignatureWithoutTransposePreservesNotePi
     EXPECT_EQ(score->staff(0)->concertKey(start->tick()), Key::C);
 }
 
+TEST_F(StaffNotationEditsTests, BoundedSignatureCanFollowADistantInstrumentChangeButNotIncludeIt)
+{
+    auto* a = score->firstMeasure();
+    auto* b = a ? a->nextMeasure() : nullptr;
+    auto* c = b ? b->nextMeasure() : nullptr;
+    auto* d = c ? c->nextMeasure() : nullptr;
+    ASSERT_TRUE(a && b && c && d);
+    auto* staff = score->staff(0);
+    auto* part = staff->part();
+    ASSERT_NE(part->instrument(), nullptr);
+    part->setInstrument(*part->instrument(), b->tick());
+    ASSERT_EQ(part->instruments().size(), 2u);
+
+    const auto old = staff->keySigEvent(c->tick());
+    const auto after = staff->keySigEvent(d->tick());
+    const auto past = staff->keySigEvent(b->tick());
+    EXPECT_EQ(changeBoundedConcertKey(*undo, *score, a->tick(), b->tick(), Key::D, false), KeyRangeResult::Unsupported);
+    EXPECT_EQ(changeBoundedConcertKey(*undo, *score, b->tick(), c->tick(), Key::D, false), KeyRangeResult::Unsupported);
+    EXPECT_EQ(undo->currentStateIndex(), 0u);
+    EXPECT_EQ(staff->keySigEvent(b->tick()), past);
+    ASSERT_EQ(changeBoundedConcertKey(*undo, *score, c->tick(), d->tick(), Key::D, false), KeyRangeResult::Applied);
+    EXPECT_EQ(staff->concertKey(c->tick()), Key::D);
+    EXPECT_EQ(staff->keySigEvent(d->tick()), after);
+    EXPECT_EQ(staff->keySigEvent(d->tick()).key(), after.key());
+    EXPECT_EQ(staff->keySigEvent(b->tick()), past);
+    EXPECT_EQ(undo->currentStateIndex(), 1u);
+    undo->undo(nullptr);
+    EXPECT_EQ(staff->keySigEvent(c->tick()), old);
+    EXPECT_EQ(undo->currentStateIndex(), 0u);
+}
+
+TEST_F(StaffNotationEditsTests, BoundedSignatureRefusesToRewriteFutureInstrumentKey)
+{
+    auto* a = score->firstMeasure();
+    auto* b = a ? a->nextMeasure() : nullptr;
+    auto* c = b ? b->nextMeasure() : nullptr;
+    auto* d = c ? c->nextMeasure() : nullptr;
+    ASSERT_TRUE(a && b && c && d);
+    auto* staff = score->staff(0);
+    auto* part = staff->part();
+    ASSERT_NE(part->instrument(), nullptr);
+    part->setInstrument(*part->instrument(), d->tick());
+
+    // A native restore at c would otherwise rewrite this derived event at d.
+    const auto present = staff->keySigEvent(b->tick());
+    KeySigEvent derived;
+    derived.setConcertKey(Key::D);
+    derived.setForInstrumentChange(true);
+    undo->prepareChanges(muse::TranslatableString("undoableAction", "Fixture instrument key"));
+    auto* tx = score->transactionManager()->currentTransaction();
+    ASSERT_TRUE(tx);
+    EditKeySig::undoChangeKeySig(*tx, score.get(), staff, d->tick(), derived);
+    undo->commitChanges();
+    const auto before = undo->currentStateIndex();
+    const auto existing = staff->keySigEvent(d->tick());
+    ASSERT_TRUE(existing.forInstrumentChange());
+    EXPECT_EQ(changeBoundedConcertKey(*undo, *score, b->tick(), c->tick(), Key::G, false), KeyRangeResult::Unsupported);
+    EXPECT_EQ(undo->currentStateIndex(), before);
+    EXPECT_EQ(staff->keySigEvent(b->tick()), present);
+    EXPECT_EQ(staff->keySigEvent(d->tick()), existing);
+    EXPECT_EQ(staff->keySigEvent(d->tick()).key(), existing.key());
+
+    // An ordinary signature exactly at c avoids a restore write and stops the
+    // earlier signature from propagating into the future instrument key.
+    undo->prepareChanges(muse::TranslatableString("undoableAction", "Fixture explicit boundary"));
+    tx = score->transactionManager()->currentTransaction();
+    ASSERT_TRUE(tx);
+    KeySigEvent explicitKey;
+    explicitKey.setConcertKey(Key::C);
+    EditKeySig::undoChangeKeySig(*tx, score.get(), staff, c->tick(), explicitKey);
+    undo->commitChanges();
+    ASSERT_EQ(staff->currentKeyTick(c->tick()), c->tick());
+    const auto baseline = staff->keySigEvent(d->tick());
+    const auto revision = undo->currentStateIndex();
+    ASSERT_EQ(changeBoundedConcertKey(*undo, *score, b->tick(), c->tick(), Key::G, false), KeyRangeResult::Applied);
+    EXPECT_EQ(staff->concertKey(b->tick()), Key::G);
+    EXPECT_EQ(staff->concertKey(c->tick()), Key::C);
+    EXPECT_EQ(staff->keySigEvent(d->tick()), baseline);
+    EXPECT_EQ(staff->keySigEvent(d->tick()).key(), baseline.key());
+    EXPECT_EQ(undo->currentStateIndex(), revision + 1);
+    undo->undo(nullptr);
+    EXPECT_EQ(staff->keySigEvent(b->tick()), present);
+    EXPECT_EQ(staff->keySigEvent(d->tick()), baseline);
+    EXPECT_EQ(undo->currentStateIndex(), revision);
+}
+
 TEST_F(StaffNotationEditsTests, NativeCodaRequiresUniqueMarkersAndKeepsMeasureAnchors)
 {
     auto* a = score->firstMeasure();
@@ -942,6 +1085,116 @@ TEST_F(StaffNotationEditsTests, WholeMeasureRangeMeterRevalidatesAndUndoesOneNat
     EXPECT_TRUE(score->tick2measure(start)->timesig().identical(oldMeter));
     EXPECT_EQ(score->tick2measure(end)->timesig(), following);
     EXPECT_EQ(score->endTick(), scoreEnd);
+}
+
+TEST_F(StaffNotationEditsTests, BoundedMeterSplitsAndTiesLinkedGuitarNotesAcrossNewBarline)
+{
+    ON_CALL(*selection, element()).WillByDefault(Return(nullptr));
+    score.reset(ScoreRW::readScore(muse::String::fromUtf8(engraving_tests_DATA_ROOT
+        "/../../../reprise/tests/fixtures/bounded-meter-linked-guitar.mscx"), true));
+    ASSERT_TRUE(score);
+    source.value = score.get();
+    ON_CALL(*elements, msScore()).WillByDefault(Return(score.get()));
+    ASSERT_EQ(score->parts().size(), 1u);
+    ASSERT_EQ(score->nstaves(), 2u);
+    ASSERT_TRUE(score->staff(1)->isTabStaff(Fraction(0, 1)));
+    ASSERT_NE(score->staff(0)->links(), nullptr);
+    ASSERT_EQ(score->staff(0)->links(), score->staff(1)->links());
+
+    auto excerpt = std::make_unique<Excerpt>(score.get());
+    auto* partScore = score->createScore();
+    ASSERT_TRUE(partScore);
+    excerpt->setExcerptScore(partScore);
+    excerpt->setParts({score->parts().front()});
+    excerpt->setName(u"Guitar");
+    Excerpt::createExcerpt(excerpt.get());
+    score->excerpts().push_back(excerpt.release());
+    score->setExcerptsChanged(true);
+    ASSERT_EQ(partScore->nstaves(), 2u);
+
+    const Fraction oldMeter(3, 4);
+    const Fraction newMeter(3, 8);
+    const Fraction start(3, 4);
+    const Fraction end(9, 4);
+    const Fraction splitNoteTick = start + Fraction(1, 4);
+    const Fraction newBarline = start + newMeter;
+    auto chordAt = [](Score* view, const Fraction& tick, track_idx_t track) -> Chord* {
+        auto* segment = view->tick2segment(tick, false, SegmentType::ChordRest);
+        auto* item = segment ? segment->element(track) : nullptr;
+        return item && item->isChord() ? toChord(item) : nullptr;
+    };
+    auto verify = [&](bool split) {
+        for (auto* view : {static_cast<Score*>(score.get()), partScore}) {
+            ASSERT_EQ(view->endTick(), Fraction(3, 1));
+            auto* measure = view->tick2measure(start);
+            const auto meter = split ? newMeter : oldMeter;
+            for (int i = 0; i < (split ? 4 : 2); ++i) {
+                ASSERT_NE(measure, nullptr);
+                EXPECT_EQ(measure->timesig(), meter);
+                EXPECT_EQ(measure->ticks(), meter);
+                measure = measure->nextMeasure();
+            }
+            ASSERT_NE(measure, nullptr);
+            EXPECT_EQ(measure->tick(), end);
+            EXPECT_EQ(measure->timesig(), oldMeter);
+            EXPECT_EQ(view->firstMeasure()->timesig(), oldMeter);
+            for (const track_idx_t track : {track_idx_t(0), track_idx_t(4)}) {
+                auto* before = chordAt(view, Fraction(0, 1), track);
+                auto* after = chordAt(view, end, track);
+                auto* first = chordAt(view, splitNoteTick, track);
+                ASSERT_TRUE(before && after && first);
+                EXPECT_EQ(before->upNote()->pitch(), 64);
+                EXPECT_EQ(after->upNote()->pitch(), 65);
+                EXPECT_EQ(first->upNote()->pitch(), 67);
+                auto* second = chordAt(view, newBarline, track);
+                if (!split) {
+                    EXPECT_EQ(first->ticks(), Fraction(1, 4));
+                    EXPECT_EQ(first->upNote()->tieFor(), nullptr);
+                    EXPECT_EQ(second, nullptr);
+                    continue;
+                }
+                ASSERT_NE(second, nullptr);
+                EXPECT_EQ(first->ticks(), Fraction(1, 8));
+                EXPECT_EQ(second->ticks(), Fraction(1, 8));
+                EXPECT_EQ(second->upNote()->pitch(), 67);
+                auto* tie = first->upNote()->tieFor();
+                ASSERT_NE(tie, nullptr);
+                EXPECT_EQ(tie->endNote(), second->upNote());
+                EXPECT_EQ(second->upNote()->tieBack(), tie);
+            }
+        }
+    };
+    ASSERT_NO_FATAL_FAILURE(verify(false));
+
+    auto range = std::make_shared<NiceMock<NotationSelectionRangeMock>>();
+    ON_CALL(*selection, isRange()).WillByDefault(Return(true));
+    ON_CALL(*selection, range()).WillByDefault(Return(range));
+    ON_CALL(*range, startTick()).WillByDefault(Return(start));
+    ON_CALL(*range, endTick()).WillByDefault(Return(end));
+    ON_CALL(*range, startStaffIndex()).WillByDefault(Return(staff_idx_t(0)));
+    ON_CALL(*range, endStaffIndex()).WillByDefault(Return(staff_idx_t(2)));
+    StaffNotationEdits edit(project, StaffSelectionScope::MeasureInterval);
+
+    const auto index = undo->currentStateIndex();
+    // The public pointer/range admission still rejects scores with excerpts.
+    EXPECT_EQ(edit.meterMeasureCount(), 0);
+    EXPECT_EQ(undo->currentStateIndex(), index);
+    ASSERT_NO_FATAL_FAILURE(verify(false));
+
+    auto* a = score->tick2measure(start);
+    auto* b = a ? a->nextMeasure() : nullptr;
+    ASSERT_TRUE(a && b);
+    auto signature = Factory::makeTimeSig(score->dummy());
+    signature->setSig(newMeter, TimeSigType::NORMAL);
+    ASSERT_EQ(applyBoundedMeter(*undo, *a, *b, *signature), MeterEditResult::Applied);
+    EXPECT_EQ(undo->currentStateIndex(), index + 1);
+    ASSERT_NO_FATAL_FAILURE(verify(true));
+    undo->undo(nullptr);
+    EXPECT_EQ(undo->currentStateIndex(), index);
+    ASSERT_NO_FATAL_FAILURE(verify(false));
+    undo->redo(nullptr);
+    EXPECT_EQ(undo->currentStateIndex(), index + 1);
+    verify(true);
 }
 
 TEST_F(StaffNotationEditsTests, MeterAppearancePreservesBoundaryAndUndoesNativeGlyphChanges)
@@ -1307,6 +1560,14 @@ TEST_F(StaffNotationEditsTests, ExpressionsInMeasureRangeApplyOncePerStaffAndUnd
     StaffNotationEdits scoped(project, StaffSelectionScope::AnnotationAnchor);
     ASSERT_TRUE(scoped.canApplySelectedMark());
     const auto rev = undo->currentStateIndex();
+    EXPECT_CALL(*interaction, select(::testing::_, SelectType::REPLACE, staff_idx_t(0)))
+        .WillOnce([&](const std::vector<EngravingItem*>& marks, SelectType, staff_idx_t) {
+            EXPECT_EQ(marks, (std::vector<EngravingItem*> {
+                start->findAnnotation(ElementType::EXPRESSION, 0, 0),
+                start->findAnnotation(ElementType::EXPRESSION, VOICES, VOICES)
+            }));
+            return muse::make_ok();
+        });
     ASSERT_TRUE(scoped.applySelectedMark(QStringLiteral("expressionText"), QStringLiteral("cantabile")));
     EXPECT_TRUE(start->findAnnotation(ElementType::EXPRESSION, 0, 0));
     EXPECT_TRUE(start->findAnnotation(ElementType::EXPRESSION, VOICES, VOICES));
@@ -1317,6 +1578,80 @@ TEST_F(StaffNotationEditsTests, ExpressionsInMeasureRangeApplyOncePerStaffAndUnd
     EXPECT_EQ(undo->currentStateIndex(), rev + 1);
     undo->undo(nullptr);
     EXPECT_FALSE(start->findAnnotation(ElementType::EXPRESSION, 0, 2 * VOICES - 1));
+}
+
+
+TEST_F(StaffNotationEditsTests, GroupArticulationSelectsOnlyNewMarksAndReportsElapsedTime)
+{
+    score.reset(ScoreRW::readScore(muse::String(u"all_elements_data/moonlight.mscx")));
+    ASSERT_TRUE(score);
+    source.value = score.get();
+    ON_CALL(*elements, msScore()).WillByDefault(Return(score.get()));
+
+    constexpr size_t targetCount = 96;
+    std::vector<EngravingItem*> notes;
+    auto* sample = Factory::createArticulation(score->dummy());
+    sample->setSymId(SymId::articStaccatoAbove);
+    for (auto* segment = score->firstMeasure()->first(SegmentType::ChordRest); segment && notes.size() < targetCount;
+         segment = segment->next1(SegmentType::ChordRest)) {
+        auto* entry = segment->element(0);
+        if (!entry || !entry->isChord()) continue;
+        auto* chord = toChord(entry);
+        if (!chord->hasArticulation(sample)) notes.push_back(chord->upNote());
+    }
+    ASSERT_EQ(notes.size(), targetCount);
+    auto* seeded = toNote(notes.front())->chord();
+    sample->setTrack(seeded->track());
+    sample->setOwnershipParent(seeded);
+    undo->prepareChanges(muse::TranslatableString("undoableAction", "Fixture existing articulation"));
+    score->undoAddElement(sample);
+    undo->commitChanges();
+    ASSERT_EQ(seeded->hasArticulation(sample), sample);
+
+    ON_CALL(*selection, elements()).WillByDefault(::testing::ReturnRef(notes));
+    // Keep the real chord-drop method with one real undo transaction, while
+    // substituting only the surrounding notation-view palette wiring.
+    EXPECT_CALL(*interaction, applyPaletteElement(::testing::_, ::testing::_))
+        .WillOnce([&](EngravingItem* paletteMark, Qt::KeyboardModifiers) {
+            undo->prepareChanges(muse::TranslatableString("undoableAction", "Articulation batch fixture"));
+            auto* tx = score->transactionManager()->currentTransaction();
+            if (!tx) {
+                undo->rollbackChanges();
+                return false;
+            }
+            for (auto* note : notes) {
+                auto* chord = toNote(note)->chord();
+                EditData drop;
+                drop.dropElement = paletteMark->clone();
+                drop.track = chord->track();
+                drop.pos = chord->pageBoundingRect().topLeft();
+                chord->drop(*tx, drop);
+            }
+            undo->commitChanges();
+            return true;
+        });
+    EXPECT_CALL(*interaction, select(::testing::_, SelectType::REPLACE, staff_idx_t(0)))
+        .WillOnce([&](const std::vector<EngravingItem*>& marks, SelectType, staff_idx_t) {
+            EXPECT_EQ(marks.size(), targetCount - 1);
+            for (size_t i = 0; i < marks.size(); ++i) {
+                EXPECT_NE(marks[i], sample);
+                EXPECT_EQ(marks[i], toNote(notes[i + 1])->chord()->hasArticulation(sample));
+            }
+            return muse::make_ok();
+        });
+
+    const auto revision = undo->currentStateIndex();
+    const auto mark = AnchoredMark::parse(QStringLiteral("articulation"), QStringLiteral("articStaccatoAbove"));
+    ASSERT_TRUE(mark);
+    const auto start = std::chrono::steady_clock::now();
+    ASSERT_TRUE(applySelectedAnchoredMark(notation, *mark, true));
+    const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - start);
+    RecordProperty("selection_targets", static_cast<int>(targetCount));
+    RecordProperty("apply_and_select_us", std::to_string(elapsed.count()));
+    EXPECT_EQ(undo->currentStateIndex(), revision + 1);
+    undo->undo(nullptr);
+    EXPECT_EQ(seeded->hasArticulation(sample), sample);
+    for (size_t i = 1; i < notes.size(); ++i) EXPECT_FALSE(toNote(notes[i])->chord()->hasArticulation(sample));
 }
 
 TEST_F(StaffNotationEditsTests, FermataCanAttachToWholeMeasureRest)
@@ -1611,6 +1946,415 @@ TEST_F(StaffNotationEditsTests, ExistingVoltaEditsPassesAndHookWithOneUndo)
     EXPECT_EQ(ending->text(), text);
     source.value = score.get();
 }
+TEST_F(StaffNotationEditsTests, DenseScoreExpressionReportsPreparationAndCommitSeparately)
+{
+    const auto file = qEnvironmentVariable("REPRISE_QA_DENSE_SCORE");
+    if (file.isEmpty()) GTEST_SKIP() << "Set REPRISE_QA_DENSE_SCORE to the generated dense .mscz/.mscx";
+    score.reset(ScoreRW::readScore(muse::String::fromQString(file), true));
+    ASSERT_TRUE(score);
+    ASSERT_GE(score->parts().size(), 7u);
+    ASSERT_GE(score->npages(), 10u);
+    source.value = score.get();
+    ON_CALL(*elements, msScore()).WillByDefault(Return(score.get()));
+    auto range = std::make_shared<NiceMock<NotationSelectionRangeMock>>();
+    ON_CALL(*selection, isRange()).WillByDefault(Return(true));
+    ON_CALL(*selection, range()).WillByDefault(Return(range));
+    ON_CALL(*range, startStaffIndex()).WillByDefault(Return(staff_idx_t(0)));
+    ON_CALL(*range, endStaffIndex()).WillByDefault(Return(score->nstaves()));
+    auto elapsed = [](auto a, auto b) {
+        return std::chrono::duration_cast<std::chrono::microseconds>(b - a).count();
+    };
+    using Clock = std::chrono::steady_clock;
+    const auto endTick = score->endTick();
+    auto* first = score->firstMeasure();
+    ASSERT_TRUE(first);
+    std::vector<std::pair<Fraction, Fraction>> ranges;
+    for (int position : { 1, 3, 5, 7, 9 }) {
+        auto* begin = score->tick2measure(endTick * Fraction(position, 10));
+        ASSERT_TRUE(begin);
+        auto* finish = begin;
+        for (int n = 0; n < 32 && finish->nextMeasure(); ++n) finish = finish->nextMeasure();
+        ranges.emplace_back(begin->tick(), finish->endTick());
+    }
+
+    std::vector<long long> prepare, apply;
+    size_t selected = 0;
+    ON_CALL(*interaction, select(::testing::_, SelectType::REPLACE, staff_idx_t(0)))
+        .WillByDefault([&](const std::vector<EngravingItem*>& objects, SelectType, staff_idx_t) {
+        selected = objects.size();
+        for (auto* object : objects) EXPECT_TRUE(object && object->isExpression());
+        return muse::make_ok();
+    });
+    for (const auto& [start, end] : ranges) {
+        ON_CALL(*range, startTick()).WillByDefault(Return(start));
+        ON_CALL(*range, endTick()).WillByDefault(Return(end));
+        selected = 0;
+        const auto revision = undo->currentStateIndex();
+        const auto begin = Clock::now();
+        StaffNotationEdits edit(project, StaffSelectionScope::AnnotationAnchor);
+        auto ready = Clock::now();
+        ASSERT_TRUE(edit.available());
+        ASSERT_TRUE(edit.applySelectedMark(QStringLiteral("expressionText"), QStringLiteral("reprise perf cantabile")));
+        auto finished = Clock::now();
+        ASSERT_EQ(selected, score->nstaves());
+        EXPECT_EQ(undo->currentStateIndex(), revision + 1);
+        undo->undo(nullptr);
+        EXPECT_EQ(undo->currentStateIndex(), revision);
+        prepare.push_back(elapsed(begin, ready));
+        apply.push_back(elapsed(ready, finished));
+    }
+    std::sort(prepare.begin(), prepare.end());
+    std::sort(apply.begin(), apply.end());
+    RecordProperty("dense_pages", std::to_string(score->npages()));
+    RecordProperty("dense_parts", std::to_string(score->parts().size()));
+    RecordProperty("dense_expression_prepare_median_us", std::to_string(prepare[prepare.size() / 2]));
+    RecordProperty("dense_expression_apply_median_us", std::to_string(apply[apply.size() / 2]));
+    RecordProperty("dense_expression_apply_max_us", std::to_string(apply.back()));
+}
+
+TEST_F(StaffNotationEditsTests, SelectedDurationTripletKeepsSpanAndReportsEditAndCommitTime)
+{
+    const auto file = qEnvironmentVariable("REPRISE_QA_DENSE_SCORE");
+    score.reset(file.isEmpty() ? ScoreRW::readScore(muse::String(u"all_elements_data/moonlight.mscx"))
+                               : ScoreRW::readScore(muse::String::fromQString(file), true));
+    ASSERT_TRUE(score);
+    source.value = score.get();
+
+    struct Target {
+        Fraction tick;
+        track_idx_t track;
+    };
+    std::vector<Target> targets;
+    // Spread the samples across the score, not just the first page.
+    size_t measures = 0;
+    for (auto* m = score->firstMeasure(); m; m = m->nextMeasure()) ++measures;
+    const auto sampleSpacing = std::max<size_t>(1, measures / 16);
+    size_t sinceSample = sampleSpacing;
+    for (auto* measure = score->firstMeasure(); measure && targets.size() < 15; measure = measure->nextMeasure()) {
+        if (++sinceSample < sampleSpacing) continue;
+        for (auto* segment = measure->first(SegmentType::ChordRest); segment && segment->measure() == measure;
+             segment = segment->next(SegmentType::ChordRest)) {
+            const size_t count = targets.size();
+            for (track_idx_t track = 0; track < score->ntracks(); ++track) {
+                auto* entry = segment->cr(track);
+                if (entry && entry->isChord() && !entry->tuplet() && !entry->isGrace()
+                    && (entry->ticks() == Fraction(1, 8) || entry->ticks() == Fraction(1, 4)
+                        || entry->ticks() == Fraction(1, 2) || entry->ticks() == Fraction(1, 1))) {
+                    targets.push_back({entry->tick(), entry->track()});
+                    sinceSample = 0;
+                    break;
+                }
+            }
+            if (targets.size() != count) break;
+        }
+    }
+    ASSERT_GE(targets.size(), 8u);
+    using Clock = std::chrono::steady_clock;
+    auto elapsed = [](auto a, auto b) { return std::chrono::duration_cast<std::chrono::microseconds>(b - a).count(); };
+    std::vector<long long> editTimes, commitTimes, totalTimes;
+    std::vector<long long> relayoutTimes;
+    long long maxInvalidatedTicks = 0;
+    long long maxExtraBefore = 0;
+    for (const auto& target : targets) {
+        auto* entry = score->findCR(target.tick, target.track);
+        ASSERT_TRUE(entry && entry->isChord());
+        auto* original = toChord(entry);
+        const auto pitch = original->upNote()->pitch();
+        const auto nextTick = original->endTick();
+        auto* next = score->findCR(nextTick, target.track);
+        score->select(original->upNote(), SelectType::SINGLE);
+        const auto revision = undo->currentStateIndex();
+
+        const auto begin = Clock::now();
+        undo->prepareChanges(muse::TranslatableString("undoableAction", "Add tuplet"));
+        auto* tx = score->transactionManager()->currentTransaction();
+        ASSERT_TRUE(tx);
+        const auto tuplets = EditTuplet::addTuplets(*tx, score.get(), Fraction(3, 2),
+                                                   TupletNumberType::SHOW_NUMBER, TupletBracketType::AUTO_BRACKET,
+                                                   true, TupletSelectedDuration::TUPLET_LENGTH);
+        const auto edited = Clock::now();
+        const auto layoutStart = score->cmdState().startTick();
+        const auto layoutEnd = score->cmdState().endTick();
+        undo->commitChanges();
+        const auto committed = Clock::now();
+        editTimes.push_back(elapsed(begin, edited));
+        commitTimes.push_back(elapsed(edited, committed));
+        totalTimes.push_back(elapsed(begin, committed));
+        ASSERT_GE(layoutStart, Fraction(0, 1));
+        ASSERT_GE(layoutEnd, layoutStart);
+        maxInvalidatedTicks = std::max(maxInvalidatedTicks, static_cast<long long>((layoutEnd - layoutStart).ticks()));
+        maxExtraBefore = std::max(maxExtraBefore, static_cast<long long>((target.tick - layoutStart).ticks()));
+        // Optional diagnostic: repeat the same layout in isolation after the
+        // real command has completed. Never put this in the command's timing.
+        if (qEnvironmentVariableIsSet("REPRISE_QA_RELAYOUT")) {
+            const auto render = Clock::now();
+            score->doLayoutRange(layoutStart, layoutEnd);
+            relayoutTimes.push_back(elapsed(render, Clock::now()));
+        }
+
+        ASSERT_EQ(tuplets.size(), 1u);
+        auto* tuplet = tuplets.front();
+        EXPECT_EQ(tuplet->ratio(), Fraction(3, 2));
+        EXPECT_EQ(tuplet->ticks(), original->ticks());
+        EXPECT_EQ(tuplet->endTick(), nextTick);
+        ASSERT_EQ(tuplet->elements().size(), 3u);
+        const auto& group = tuplet->elements();
+        ASSERT_TRUE(group.front()->isChord() && group[1]->isRest() && group[2]->isRest());
+        EXPECT_EQ(toChord(group.front())->upNote()->pitch(), pitch);
+        EXPECT_EQ(score->findCR(nextTick, target.track), next);
+        EXPECT_EQ(undo->currentStateIndex(), revision + 1);
+        undo->undo(nullptr);
+        EXPECT_EQ(score->findCR(target.tick, target.track), original);
+        EXPECT_EQ(undo->currentStateIndex(), revision);
+    }
+    auto report = [&](const char* medianKey, const char* maxKey, auto& times) {
+        // Discard the first observation while the layout caches are warming up.
+        std::sort(times.begin() + 1, times.end());
+        RecordProperty(medianKey, std::to_string(times[1 + (times.size() - 1) / 2]));
+        RecordProperty(maxKey, std::to_string(times.back()));
+    };
+    report("triplet_edit_median_us", "triplet_edit_max_us", editTimes);
+    report("triplet_commit_median_us", "triplet_commit_max_us", commitTimes);
+    report("triplet_total_median_us", "triplet_total_max_us", totalTimes);
+    RecordProperty("triplet_max_invalidated_ticks", std::to_string(maxInvalidatedTicks));
+    RecordProperty("triplet_max_lookback_ticks", std::to_string(maxExtraBefore));
+    if (!relayoutTimes.empty()) {
+        report("triplet_repeat_layout_median_us", "triplet_repeat_layout_max_us", relayoutTimes);
+    }
+    RecordProperty("triplet_samples", std::to_string(targets.size() - 1));
+}
+
+
+TEST_F(StaffNotationEditsTests, DenseScoreBridgeOperationsReportCommitAndUndo)
+{
+    const auto file = qEnvironmentVariable("REPRISE_QA_DENSE_SCORE");
+    if (file.isEmpty()) GTEST_SKIP() << "Set REPRISE_QA_DENSE_SCORE to the final generated .mscz";
+    score.reset(ScoreRW::readScore(muse::String::fromQString(QDir::fromNativeSeparators(file)), true));
+    ASSERT_TRUE(score) << file.toStdString();
+    ASSERT_GE(score->parts().size(), 7u);
+    ASSERT_GE(score->npages(), 10u);
+    source.value = score.get();
+    ON_CALL(*elements, msScore()).WillByDefault(Return(score.get()));
+
+    std::vector<Fraction> starts;
+    // The generator reserves measures 14 through 17 of each 24-bar cycle:
+    // after the meter and instrument return, outside the existing endings.
+    for (auto* measure = score->firstMeasure(); measure; measure = measure->nextMeasure()) {
+        if (measure->measureIndex() % 24 == 13 && measure->nextMeasure()
+            && measure->nextMeasure()->nextMeasure() && measure->nextMeasure()->nextMeasure()->nextMeasure()) {
+            starts.push_back(measure->tick());
+        }
+    }
+    ASSERT_GE(starts.size(), 3u);
+    std::vector<Fraction> samples;
+    for (int fraction : {0, 1, 2, 3, 4}) {
+        const auto start = starts[(starts.size() - 1) * fraction / 4];
+        if (samples.empty() || samples.back() != start) samples.push_back(start);
+    }
+
+    auto range = std::make_shared<NiceMock<NotationSelectionRangeMock>>();
+    ON_CALL(*selection, isRange()).WillByDefault(Return(true));
+    ON_CALL(*selection, range()).WillByDefault(Return(range));
+    ON_CALL(*range, startStaffIndex()).WillByDefault(Return(staff_idx_t(1)));  // oboe, not the switched percussion staff
+    ON_CALL(*range, endStaffIndex()).WillByDefault(Return(staff_idx_t(2)));
+    using Clock = std::chrono::steady_clock;
+    const auto elapsed = [](auto a, auto b) {
+        return std::chrono::duration_cast<std::chrono::microseconds>(b - a).count();
+    };
+    struct Timings {
+        std::vector<long long> prepare, apply, undo;
+        std::string rejected;
+        size_t rejections = 0;
+    };
+    std::map<std::string, Timings> timings;
+
+    const auto run = [&](const char* name, StaffSelectionScope scope, const auto& apply,
+                         const auto& verify, const auto& restored) {
+        auto& observations = timings[name];
+        const auto revision = undo->currentStateIndex();
+        const auto begin = Clock::now();
+        StaffNotationEdits edit(project, scope);
+        const auto ready = Clock::now();
+        const auto result = apply(edit);
+        const auto finished = Clock::now();
+        if (result != QStringLiteral("applied")) {
+            EXPECT_EQ(undo->currentStateIndex(), revision) << name << ": " << result.toStdString();
+            restored();
+            if (!observations.rejected.empty()) observations.rejected += ",";
+            observations.rejected += result.toStdString();
+            ++observations.rejections;
+            return;
+        }
+
+        EXPECT_EQ(undo->currentStateIndex(), revision + 1) << name;
+        verify();
+        const auto undoStart = Clock::now();
+        undo->undo(nullptr);
+        const auto undoFinish = Clock::now();
+        EXPECT_EQ(undo->currentStateIndex(), revision) << name;
+        restored();
+        observations.prepare.push_back(elapsed(begin, ready));
+        observations.apply.push_back(elapsed(ready, finished));
+        observations.undo.push_back(elapsed(undoStart, undoFinish));
+    };
+    const auto boolResult = [](bool ok) {
+        return ok ? QStringLiteral("applied") : QStringLiteral("rejected");
+    };
+
+    for (const auto& start : samples) {
+        auto* first = score->tick2measure(start);
+        ASSERT_TRUE(first);
+        auto* second = first->nextMeasure();
+        auto* after = second ? second->nextMeasure() : nullptr;
+        ASSERT_TRUE(after && after->nextMeasure() && after->nextMeasure()->nextMeasure());
+        const auto secondTick = second->tick();
+        const auto end = after->tick();
+        const auto scoreEnd = score->endTick();
+        ON_CALL(*range, startTick()).WillByDefault(Return(start));
+        ON_CALL(*range, endTick()).WillByDefault(Return(end));
+
+        auto* staff = score->staff(1);
+        ASSERT_TRUE(staff);
+        const auto clef = staff->clefType(start);
+        const auto followingClef = staff->clefType(end);
+        const auto adjacentClef = score->staff(2)->clefType(start);
+        ASSERT_NE(clef, ClefTypeList(ClefType::F));
+        run("clef", StaffSelectionScope::MeasureInterval,
+            [](auto& edit) { return edit.changeSelectedClef(QStringLiteral("F")); },
+            [&] {
+                EXPECT_EQ(staff->clefType(start), ClefTypeList(ClefType::F));
+                EXPECT_EQ(staff->clefType(end), followingClef);
+                EXPECT_EQ(score->staff(2)->clefType(start), adjacentClef);
+            },
+            [&] { EXPECT_EQ(staff->clefType(start), clef); });
+
+        const auto key = staff->keySigEvent(start).concertKey();
+        const auto followingKey = staff->keySigEvent(end).concertKey();
+        const Key targetKey = key == Key::D ? Key::G : Key::D;
+        run("key", StaffSelectionScope::MeasureInterval,
+            [&](auto& edit) { return edit.changeSelectedConcertKey(static_cast<int>(targetKey), false); },
+            [&] {
+                EXPECT_EQ(staff->keySigEvent(start).concertKey(), targetKey);
+                EXPECT_EQ(staff->keySigEvent(end).concertKey(), followingKey);
+            },
+            [&] { EXPECT_EQ(staff->keySigEvent(start).concertKey(), key); });
+
+        const auto oldMeter = score->tick2measure(start)->timesig();
+        const auto followingMeter = score->tick2measure(end)->timesig();
+        const auto restoreMeter = [&] {
+            auto* restored = score->tick2measure(start);
+            ASSERT_TRUE(restored);
+            EXPECT_TRUE(restored->timesig().identical(oldMeter));
+            EXPECT_EQ(score->endTick(), scoreEnd);
+        };
+        ASSERT_TRUE(oldMeter.identical(Fraction(4, 4)));
+        run("meter_appearance", StaffSelectionScope::MeasureInterval,
+            [](auto& edit) { return edit.changeSelectedMeterWithAppearance(4, 4, QStringLiteral("common")); },
+            [&] {
+                const auto* sig = staff->timeSig(start);
+                ASSERT_TRUE(sig);
+                EXPECT_EQ(sig->timeSigType(), TimeSigType::FOUR_FOUR);
+                EXPECT_EQ(score->tick2measure(end)->timesig(), followingMeter);
+            }, restoreMeter);
+        run("meter_rebar", StaffSelectionScope::MeasureInterval,
+            [](auto& edit) { return edit.changeSelectedMeter(2, 4); },
+            [&] {
+                auto* changed = score->tick2measure(start);
+                ASSERT_TRUE(changed);
+                EXPECT_TRUE(changed->timesig().identical(Fraction(2, 4)));
+                EXPECT_EQ(score->tick2measure(end)->timesig(), followingMeter);
+                EXPECT_EQ(score->endTick(), scoreEnd);
+            }, restoreMeter);
+
+        const auto originalFlags = [&] {
+            return std::make_pair(score->tick2measure(start)->repeatStart(), score->tick2measure(secondTick)->repeatEnd());
+        };
+        ASSERT_EQ(originalFlags(), std::make_pair(false, false));
+        run("repeat_boundaries", StaffSelectionScope::CompleteMeasureSpan,
+            [&](auto& edit) { return boolResult(edit.setSelectedRepeatSpanBoundaries(true, true, false)); },
+            [&] { EXPECT_EQ(originalFlags(), std::make_pair(true, true)); },
+            [&] { EXPECT_EQ(originalFlags(), std::make_pair(false, false)); });
+
+        const auto exactVoltas = [&] {
+            const auto& spans = score->spannerMap().map();
+            return std::count_if(spans.begin(), spans.end(), [&](const auto& pair) {
+                const auto* span = pair.second;
+                return span && span->isVolta() && span->tick() == start && span->tick2() == end;
+            });
+        };
+        ASSERT_EQ(exactVoltas(), 0);
+        run("volta", StaffSelectionScope::MeasureInterval,
+            [&](auto& edit) {
+                const auto placement = edit.selectedVoltaPlacement();
+                return placement == QStringLiteral("available")
+                       ? boolResult(edit.insertSelectedVolta({1, 2}, true, QStringLiteral("1., 2."))) : placement;
+            },
+            [&] { EXPECT_EQ(exactVoltas(), 1); },
+            [&] { EXPECT_EQ(exactVoltas(), 0); });
+
+        const auto tempo = score->tempo(start);
+        constexpr double bpm = 137.0;
+        ASSERT_NE(tempo.val, bpm / 60.0);
+        run("tempo", StaffSelectionScope::AnnotationAnchor,
+            [&](auto& edit) { return boolResult(edit.insertSelectedTempo(QStringLiteral("quarter"), bpm, {}, {})); },
+            [&] { EXPECT_NEAR(score->tempo(start).val, bpm / 60.0, 0.001); },
+            [&] { EXPECT_NEAR(score->tempo(start).val, tempo.val, 0.001); });
+
+        constexpr track_idx_t track = VOICES;
+        const auto pitchAt = [&](const Fraction& tick) {
+            const auto* m = score->tick2measure(tick);
+            const auto* segment = m ? m->first(SegmentType::ChordRest) : nullptr;
+            const auto* item = segment ? segment->element(track) : nullptr;
+            return item && item->isChord() ? toChord(item)->upNote()->pitch() : -1;
+        };
+        const auto sourcePitch = pitchAt(start);
+        const auto oldDestinationPitch = pitchAt(end);
+        ASSERT_GE(sourcePitch, 0);
+        ASSERT_GE(oldDestinationPitch, 0);
+        ASSERT_NE(sourcePitch, oldDestinationPitch);
+        auto* copyStart = score->tick2measure(start)->first(SegmentType::ChordRest);
+        auto* copyEnd = score->tick2measure(end)->first(SegmentType::ChordRest);
+        ASSERT_TRUE(copyStart && copyEnd);
+        score->selection().setRange(copyStart, copyEnd, 1, 2);
+        score->selection().updateSelectedElements();
+        ON_CALL(*selection, mimeData()).WillByDefault([&] { return score->selection().mimeData(); });
+        run("copy_following", StaffSelectionScope::MeasureInterval,
+            [](auto& edit) { return edit.copySelectedRange(QStringLiteral("following"), 1); },
+            [&] {
+                EXPECT_EQ(pitchAt(start), sourcePitch);
+                EXPECT_EQ(pitchAt(end), sourcePitch);
+            },
+            [&] { EXPECT_EQ(pitchAt(end), oldDestinationPitch); });
+        score->deselectAll();
+    }
+
+    RecordProperty("dense_pages", std::to_string(score->npages()));
+    RecordProperty("dense_parts", std::to_string(score->parts().size()));
+    RecordProperty("dense_positions", std::to_string(samples.size()));
+    const auto series = [&](const std::string& base, std::vector<long long> times) {
+        if (times.empty()) return;
+        if (times.size() >= 3) times.erase(times.begin());  // first successful sample is a warm-up
+        std::sort(times.begin(), times.end());
+        RecordProperty(base + "_median_us", std::to_string(times[times.size() / 2]));
+        RecordProperty(base + "_max_us", std::to_string(times.back()));
+    };
+    for (const auto& [operation, observation] : timings) {
+        const auto key = "dense_" + operation;
+        RecordProperty(key + "_applied", std::to_string(observation.apply.size()));
+        RecordProperty(key + "_rejected", std::to_string(observation.rejections));
+        if (!observation.rejected.empty()) RecordProperty(key + "_rejected_reason", observation.rejected);
+        series(key + "_prepare", observation.prepare);
+        series(key + "_apply", observation.apply);
+        series(key + "_undo", observation.undo);
+    }
+    // A total rejection is not a successful benchmark. Surface it instead
+    // of presenting fallback or validation as mutation timings.
+    for (const auto* operation : {"clef", "key", "meter_appearance", "repeat_boundaries", "volta", "tempo"}) {
+        EXPECT_FALSE(timings.at(operation).apply.empty()) << operation << ": " << timings.at(operation).rejected;
+    }
+}
+
+
 TEST_F(StaffNotationEditsTests, ClefReplacesSelectedStaffAtOneUndoBoundary)
 {
     auto* staff = score->staff(0);

@@ -14,6 +14,66 @@ const BeamPolicy = require("./finale-beam-policy.js");
 const { toggleBackwardTie } = require("./backward-tie.js");
 const { editTieDirection } = require("./tie-direction.js");
 
+function behaviorEnabled(settings, id) { return settings?.finaleBehaviors?.[id] !== false; }
+
+function selectionToolFor(type) {
+    const art = ["Articulation", "Ornament", "Fermata", "Fingering"];
+    const expression = ["Dynamic", "Tempo", "StaffText", "Expression", "PlayTechAnnotation"];
+    const shape = ["SlurSegment", "HairpinSegment", "OttavaSegment", "TrillSegment", "LetRingSegment",
+        "VibratoSegment", "PalmMuteSegment", "TextLineSegment", "PedalSegment", "GlissandoSegment", "GradualTempoChangeSegment"];
+    return art.includes(type) ? "metatools-select-articulation-tool"
+        : expression.includes(type) ? "metatools-select-expression-tool"
+        : shape.includes(type) ? "smart-slur-select-tool" : "";
+}
+
+// The bridge only offers a focused, unarmed score with one selected element
+// and no competing native shortcut. Plugin-specific user shortcuts also win.
+function profileSelectionActivation(input) {
+    if (!behaviorEnabled(input.settings, "selectionDoubleClick")
+        || resolveShortcut(input.settings, input.physical, "score")
+        || resolveShortcut(input.settings, input.base, "score")) return null;
+    if (input.type === "Note" || input.type === "Chord") return {kind:"start-note-input"};
+    const code = selectionToolFor(input.type);
+    return code ? {kind:"dispatch-selection", code} : null;
+}
+
+// Selection is the named profile's unarmed pointer state. The first click,
+// unrecognised elements, and native drag/copy gestures keep their own routing.
+function createSelectionPointer() {
+    let press = null;
+    function begin(port, x, y, doublePress, modifiers) {
+        press = null;
+        if (modifiers !== "plain" || typeof port.selectionHitType !== "function"
+            || !behaviorEnabled(port.storedSettings(), "selectionDoubleClick")) return false;
+        if (!doublePress) {
+            port.rememberMeasureSurfaceSelectionAt(x, y);
+            return false; // Read before the view handles or collapses a range.
+        }
+        const type = port.selectionHitType(x, y);
+        const action = selectionToolFor(type);
+        if (!action && type !== "Note" && type !== "Measure") return false;
+        press = {x, y, type, action, cancelled:false};
+        return true;
+    }
+    function move(port, x, y, modifiers) {
+        if (!press) return false;
+        if (modifiers !== "plain" || Math.abs(press.x-x) + Math.abs(press.y-y) >= port.platformDragDistance())
+            press.cancelled = true;
+        return true;
+    }
+    function finish(port, x, y, modifiers) {
+        if (!move(port, x, y, modifiers)) return false;
+        const {x: pressX, y: pressY, type, action, cancelled} = press;
+        press = null;
+        if (cancelled || port.selectionHitType(x, y) !== type) return true;
+        if (action) return port.selectHitElement(x, y, type) ? action : true;
+        if (type === "Note") port.startNoteInputAtNotehead(x, y);
+        if (type === "Measure") port.selectMeasureSurfaceAt(pressX, pressY, x, y, true, true);
+        return true;
+    }
+    return {begin, move, finish, reset() { press = null; }};
+}
+
 function cursorNote(engraving, score, chord) {
     if (!chord || chord.type !== engraving.Element.CHORD) return null;
     const selection = score.selection;
@@ -36,20 +96,28 @@ function profileEntryCommand(input) {
     }
     if (input.inputMethod !== "by-note-name") return null;
     const sequence = input.physical;
+    const onStandard = input.staffGroup === "standard";
+    const onTab = input.staffGroup === "tablature";
+    const toolSequence = onTab && input.modifier === "shift" && !input.keypad && input.key === "0" ? "Shift+0" : sequence;
+    const tool = resolveShortcut(input.settings, toolSequence, "score");
+    // A configured tool takes precedence over built-in edit keys within its
+    // supported context: never delete a note in place of the chosen tool.
+    if (onStandard && tool === "graceEntryTool") return {kind:"toggle-grace-entry", value:"acciaccatura"};
+    if (onStandard && tool === "pointerTuplet")
+        return {kind:"toggle-pointer-tuplet", value:{numerator:3, denominator:2}};
+    if (onTab && input.hasTimedEntry && tool === "tabDefaultTuplet")
+        return {kind:"create-selected-tuplet", value:{numerator:3, denominator:2}};
+    if (onTab && input.hasTimedEntry && tool === "tabCustomTuplet")
+        return {kind:"edit-selected-tuplet"};
     if ((input.staffGroup === "standard" || input.staffGroup === "tablature") &&
         ["Tab", "Alt+Return", "Alt+Enter", "Alt+Num+Enter", "Shift+Return", "Shift+Enter", "Shift+Num+Enter"].includes(sequence))
         return {kind:"insert-rest"};
     if ((input.staffGroup === "standard" || input.staffGroup === "tablature")
         && sequence === "Shift+Backspace") return {kind:"delete-selected-entry"};
-    if (input.staffGroup === "tablature") {
-        const toolSequence = input.modifier === "shift" && !input.keypad && input.key === "0" ? "Shift+0" : sequence;
-        const action = resolveShortcut(input.settings, toolSequence, "score");
-        if (input.hasTimedEntry && action === "tabDefaultTuplet")
-            return {kind:"create-selected-tuplet", value:{numerator:3, denominator:2}};
-        if (input.hasTimedEntry && action === "tabCustomTuplet")
-            return {kind:"edit-selected-tuplet"};
+    if (onTab) {
         const selectedEdit = selectedTabEdit(input);
-        if (selectedEdit) return selectedEdit;
+        if (selectedEdit) return selectedEdit.kind !== "toggle-selected-dot"
+            || behaviorEnabled(input.settings, "writtenDurationDot") ? selectedEdit : null;
         const standard = input.settings?.finaleTabKeypad === true;
         const extended = input.settings?.finaleTabExtendedFrets === true;
         // These are fret-entry aliases. Editing an existing fret is a
@@ -92,10 +160,7 @@ function profileEntryCommand(input) {
         if (input.modifier === "ctrl" && (sequence === "Ctrl+Up" || sequence === "Ctrl+Down"))
             return {kind:"navigate-note-selection", value:sequence === "Ctrl+Up" ? "up" : "down"};
     }
-    const tool = resolveShortcut(input.settings, sequence, "score");
-    if (tool === "graceEntryTool") return {kind:"toggle-grace-entry", value:"acciaccatura"};
-    if (tool === "pointerTuplet")
-        return {kind:"toggle-pointer-tuplet", value:{numerator:3, denominator:2}};
+
     const values = ["128th","64th","32nd","16th","eighth","quarter","half","whole","breve"];
     if (!input.keypad && input.modifier === "plain" && input.key === "9" && sequence === "9"
         && input.hasTimedEntry)
@@ -111,6 +176,10 @@ function profileEntryCommand(input) {
         ? /^Ctrl\+Num\+([1-8])$/.exec(sequence) : null;
     if (restKey) return {kind:"prepare-duration", value:values[Number(restKey[1])], rest:true};
     if (input.hasTimedEntry) {
+        // A plain dot edits the written duration, not the pending entry tool.
+        if (behaviorEnabled(input.settings, "writtenDurationDot")
+            && input.modifier === "plain" && (sequence === "." || sequence === "Num+."))
+            return {kind:"toggle-selected-dot"};
         const durationKey = /^Alt\+(?:Num\+)?([1-8])$/.exec(sequence);
         if (durationKey) {
             return {kind:"retime-selected-entry", value:values[Number(durationKey[1])]};
@@ -298,15 +367,27 @@ function create(host) {
         }
         const spec = Object.prototype.hasOwnProperty.call(spaceModes, input.modifiers)
                      ? spaceModes[input.modifiers] : null;
-        if (!spec || input.blocked || input.playing
+        if (!spec || !behaviorEnabled(input.settings, spec.name.startsWith("scrub") ? "cursorScrub" : "clickPlayback")
+            || input.blocked || input.playing
             || (input.nativeFallback && input.nativeFallback !== spec.fallback)) {
             return false;
         }
         if (input.phase === "override") return true;
         if (input.phase !== "press") return false;
         if (!input.repeat && !held) {
-            held = {mode:spec.name, modifiers:input.modifiers, fallback:input.nativeFallback, used:false};
+            held = {mode:spec.name, modifiers:input.modifiers, fallback:input.nativeFallback,
+                    used:spec.name.startsWith("scrub")};
         }
+        return true;
+    }
+
+    function tracksPointer() {
+        return !!held && held.mode.startsWith("scrub");
+    }
+
+    function hover(input) {
+        if (!tracksPointer() || input.modifiers !== held.modifiers || !input.inside) return false;
+        host.scrub(input.x, input.y, held.mode.endsWith("-staff"), true);
         return true;
     }
 
@@ -357,6 +438,13 @@ function create(host) {
         return true;
     }
 
-    return {key, pointer, reset};
+    return {key, pointer, tracksPointer, hover, reset};
 }
-exports = {create, profileNoteKey, profileEntryCommand};
+function profileNoteInputPointer(input) {
+    return behaviorEnabled(input.settings, "shortenExistingChord")
+        && input.inputMethod === "by-note-name" && input.staffGroup === "standard"
+        && input.target === "notehead" && input.preparedIsShorter === true
+        ? "retime-to-prepared-duration" : "";
+}
+
+exports = {createSelectionPointer, profileSelectionActivation, create, profileNoteKey, profileEntryCommand, profileNoteInputPointer, behaviorEnabled};

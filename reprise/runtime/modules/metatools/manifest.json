@@ -29,6 +29,14 @@
             "func": "expressions"
         },
         {
+            "code": "select-articulation-tool", "title": "Select articulation tool", "ui_context": "ProjectOpened",
+            "path": "actions.js", "func": "selectArticulationTool"
+        },
+        {
+            "code": "select-expression-tool", "title": "Select expression tool", "ui_context": "ProjectOpened",
+            "path": "actions.js", "func": "selectExpressionTool"
+        },
+        {
             "code": "articulation-picker",
             "title": "Articulations",
             "icon": "ARTICULATION",

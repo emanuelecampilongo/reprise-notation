@@ -6,10 +6,16 @@ Follow the [Windows build and distribution instructions](../../../buildscripts/p
 
 When building the optional Finale reader, follow the [packaging workshop](workshops.md#exercise-d-optional-score-reader-from-manifest-to-a-native-score). A reader-enabled engineering build does not verify reader rights or Store inclusion. For a distribution build, check exactly which bundle and helper were packaged; also confirm runtime state, file filter and error handling on a fresh isolated profile.
 
-Nine automated converter test groups passed in the 1.3.174 engineering build. The Windows application opened the supplied *La Danza* MUSX from a copy, saved a separate MSCZ and reopened the MSCZ. That GUI exercise did not verify audible playback, arbitrary scores or every automated converter case end-to-end. For exact capabilities and known gaps, see [Reader scope](concepts.md#reader-scope).
+For the reader, run converter fixtures and report the tested cases. On the packaged Windows host, open a copy of a MUSX file, save and reopen a separate MSCZ, and confirm the source bytes are unchanged. Test a multi-instrument file and compare the result against the original. Run a separate playback check if you need to claim audible fidelity. For exact capabilities and gaps, see [Reader scope](concepts.md#reader-scope).
 
-The extension examples have been checked against the source definitions and call sites, not individually executed on 1.3.174. Test your own enabled bundle with the exact packaged host; check disabled and unauthorized states too. Do not equate computer keyboard input with physical MIDI, optional TAB input, or full Finale shortcut parity.
+The extension examples are checked against source definitions and call sites and are not individually verified on every packaged build. Test your own enabled bundle with the exact packaged host; check disabled and unauthorized states too. Do not equate computer keyboard input with physical MIDI, optional TAB input, or full Finale shortcut parity.
 
+
+## Candidate checks
+
+- Run the JavaScript policy tests and the native Reprise bridge suite. For integrated settings, confirm that visiting all four tabs is a no-op, Cancel preserves the saved store and OK changes only the intended setting.
+- Measure on both a small and a dense score. Separate the cost of the bridge operation from native layout, transaction completion and Undo; record rejected operations separately. Include the score size, instruments, conditions and median timings so a later build can be compared on the same fixtures.
+- On Windows, check that both score-file icon assets are in the actual package and that the app manifest still uses the expected app identity. Use a clean test profile for desktop shortcut and file association checks.
 
 ## Version identifiers
 

@@ -20,6 +20,8 @@ DesktopShortcutStatus createDesktopShortcut();
 namespace desktopshortcut {
 // Internal Windows implementation seam for tests with an isolated fake Desktop.
 // An empty executable denotes an AppsFolder (package identity) target.
-DesktopShortcutStatus save(const QString& desktop, const QString& shellTarget, const QString& executable);
+bool isLegacyPackageTarget(const QString& path, const QString& packageRoot, const QString& packageFamily);
+DesktopShortcutStatus save(const QString& desktop, const QString& shellTarget, const QString& executable,
+                           const QString& packageRoot = {});
 }
 }

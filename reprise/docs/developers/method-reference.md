@@ -2,7 +2,7 @@
 
 [Developer guide contents](README.md)
 
-Source: [Reprise 1.3.174 source](https://github.com/emanuelecampilongo/reprise-notation/tree/08133895951e08629debb5a05c0a3c57ee563a64). The declarations below are exact C++ binding signatures; JavaScript sees corresponding Qt-converted values (arrays/lists, objects/maps, numbers, strings, booleans or injected objects). Examples are **source excerpts**, not stand-alone snippets; execute through the chapter's installed workflow. If no production use is shown, treat it as reference-only for this candidate. See the owning definition for semantic result codes and mutation checks.
+Source: [Reprise source](../../../reprise). The declarations below are exact C++ binding signatures; JavaScript sees corresponding Qt-converted values (arrays/lists, objects/maps, numbers, strings, booleans or injected objects). Examples are **source excerpts**, not stand-alone snippets; execute through the chapter's installed workflow. If no production use is shown, treat it as reference-only for this candidate. See the owning definition for semantic result codes and mutation checks.
 
 ## [passagecopyeditor.h](../../bridge/passagecopyeditor.h)
 
@@ -644,6 +644,49 @@ minimumDrag = host.platformDragDistance();
 intent = filter;
 ```
 
+### GestureHost selection, marquees, and follow-up actions
+
+These methods operate only on the current gesture or authorized tool callback. A point is in view pixels unless specified. The host resolves locations and validates the current score, interaction state, hit type and, where required, score revision. Do not retain a host or its captured target across unrelated gestures.
+
+| Binding | Contract |
+| --- | --- |
+| `bundlePreferenceEnabled(setting)` | Checks a Boolean in the gesture's bundle preference scope. It does not open a configuration editor or change that setting. Do not use this as a general settings-file API. |
+| `previewMeasureAlignedRangeCopyAt(x, y)` | At press, prepares an eligible partial range copy targeting the clicked measure and staff while preserving the original beat offsets. Complete on the corresponding release using `commitRangeCopyAt`; no score edit occurs during preview. |
+| `selectionHitType(x, y)` | On press or release, returns a native type name such as `Note`, `Articulation` or `Measure`, or an empty string when unavailable. The measure category includes eligible empty measure surfaces and full-measure rests. |
+| `selectHitElement(x, y, expectedType)` | On release, revalidates the type and selects an individual existing element. Use the measure methods for surfaces; this does not select or edit a measure. |
+| `selectMeasureAt(x, y, allStaves)` | On release, selects the measure at a valid measure surface on the clicked staff, or across the score's displayed staves if explicitly requested. Unlike `selectMeasureSurfaceAt`, it does not round a remembered partial range. |
+| `startNoteInputAtNotehead(x, y)` | On release, selects an eligible existing notehead and enters by-note-name input without inserting anything. It declines shared-part notes and already-active note input. |
+| `hasLiveRangeSelection()` | Checks whether the currently editable score has a live range selection. This is separate from checking a saved range. |
+| `rememberScoreRangeAt(x, y)` | Saves a musical range for a position inside it. The snapshot records the score, original segment addresses, staff bounds and edit revision. It does not select or edit anything. |
+| `hasRememberedScoreRange()` | Checks that the snapshot still applies to the present score and selection context. A projected selection changed by another action, or a stale edit revision, can invalidate it. |
+| `restoreRememberedScoreRange()` | On release, uses up the valid snapshot to restore a range. This is a selection change, not Undo. |
+| `beginElementRectangle(x, y, types)` | Arms a blank-area drag for the named types when the position resolves to a staff. It deliberately leaves existing score items and handles to ordinary editing. |
+| `previewElementRectangle(x, y)` | During motion, draws the normalized rectangle without editing notation. Use it after an accepted rectangle or marquee press. |
+| `selectElementRectangle(x, y)` | Completes the accepted element rectangle on release; this path selects only the requested types. |
+| `beginMarkMarquee(x, y, types, additiveClick)` | Arms a type-filtered marquee in the score canvas; leaves an ordinary drag of an already selected movable mark to native editing. |
+| `selectMarkMarquee(x, y, allowEntries, preferEntries, firstEntryPerStaff)` | On release, returns `marks` or `entries` according to what it selected, or an empty string on no match or rejection. Marks must be enclosed; an eligible entry's center can be included when entry targeting is allowed. Staff-scoped commands can request only the first entry per staff. |
+| `selectMarkMarqueeClick(x, y, additive)` | Single-click companion to a marquee. Additive mode only adds a matching sign; a nonmatching click preserves the selection. Plain clicks may select an individual entry or filter the clicked staff-measure. |
+| `selectUnmarkedRhythmAt(x, y, radiusInViewPixels)` | On release, selects an eligible entry near the point only if it does not already carry a matching marking. A direct hit on an existing matching mark is not treated as an insertion. |
+| `applyMarqueeMark(kind, code, oncePerStaff)` | Commits a validated marking against a just-authorized selection of entries, consuming that permission for this release. Choose staff-level behavior for staff directions, not per-note annotations. A successful bulk edit selects the newly added signs. |
+| `selectFilteredMeasureAt(x, y, types)` | Selects matching marks within the eligible measure on the clicked staff. It first remembers the underlying region so a valid follow-up can act on its musical range. |
+| `projectRememberedScoreRange(types)` | Replaces the visible range selection with its matching marks while keeping a validated underlying range. For a span, both ends must be within that musical range and its staff bounds. |
+| `deleteFilteredSelection(types)` | Void, usable only within the authorized Delete callback. Filters before deleting and leaves unrelated notes and rests alone. An empty or invalid selection makes no score edit. |
+| `commitSpanToNextEntry(kind, includeRests)` | On release with a capture made by `captureStart`, resolves the next eligible entry and attempts the span. False means it did not commit, for example when there is no suitable next entry. |
+
+[Installed marquee handling](../../runtime/modules/metatools/gesture.js), [selection and copy policy](../../runtime/modules/product-info/finale-pointer-policy.js), and [adjacent span handling](../../runtime/modules/smart-slur/gesture.js) show the complete routing. The following excerpt shows the intended press → move → release order for selection only:
+
+```js
+const types = ["Articulation"];
+// On press:
+if (!host.beginMarkMarquee(x, y, types, shiftHeld)) return false;
+// During motion, once the platform drag threshold has been crossed:
+host.previewElementRectangle(x, y);
+// On release:
+if (dragged) return host.selectMarkMarquee(x, y, false, false, false) === "marks";
+return host.selectMarkMarqueeClick(x, y, shiftHeld);
+```
+
+For a direct held-key insertion, allow and prefer entries on release and check for `entries` before calling `applyMarqueeMark`. For note entry from ordinary Selection, check for `Note` under the matched release and call `startNoteInputAtNotehead`. For an adjacent slur, capture the first note on press and call `commitSpanToNextEntry("slur", false)` on the matched release. Selection-only calls do not write notation; verify any actual edit in the score and with one Undo.
 ### `captureStart`
 
 ```cpp
@@ -748,13 +791,41 @@ Q_INVOKABLE bool rememberSelectedMeasureInterval()
 
 Boolean request/operation result. False means not handled or not available; for an action opener, true is not evidence that the score changed.
 
-[Installed use: MeasureMetaPolicy.js line 121](../../runtime/modules/shared-ui/MeasureMetaPolicy.js)
+Coordinate-independent snapshot. Prefer the position-aware method below for mouse gestures.
+
+### `rememberSelectedMeasureIntervalAt`
+
+```cpp
+Q_INVOKABLE bool rememberSelectedMeasureIntervalAt(qreal x, qreal y)
+```
+
+Saves an eligible interval only if the given position is on a measure and staff inside the selection. It does not change the live selection. An outside gesture can instead target the clicked measure. An invalidated adjacent press still claims the remembered-range path so the release can reject the stale attempt rather than apply a local edit.
+
+[Installed use: MeasureMetaPolicy.js](../../runtime/modules/shared-ui/MeasureMetaPolicy.js)
 
 ```js
 && host.storedSettings().useSelectedMeasures !== false
-&& host.rememberSelectedMeasureInterval();
+&& host.rememberSelectedMeasureIntervalAt(x, y);
 if (!(id && context === "clef")) return false;
 ```
+
+### `hitMarkExactly`
+
+```cpp
+Q_INVOKABLE bool hitMarkExactly(qreal x, qreal y, const QStringList& types)
+```
+
+During a pointer press, checks whether the top visible, selectable hit matches the supplied marking types and its actual hit shape contains the pointer. A nearby snap candidate or bounding box alone does not count. It does not select or edit the mark. An extension can decline the gesture on a match so the view keeps its native editing.
+
+### Measure-surface selection
+
+```cpp
+Q_INVOKABLE bool rememberMeasureSurfaceSelectionAt(qreal x, qreal y)
+Q_INVOKABLE bool selectMeasureSurfaceAt(qreal pressX, qreal pressY, qreal x, qreal y,
+                                      bool roundPartialRange, bool stackWholeMeasure)
+```
+
+The press method records the existing range only for a valid measure surface and does not capture the gesture or change the selection. Call before delegating the ordinary click. The release method accepts only matching measure and staff at both positions, rejects stale snapshots, and selects the clicked measure on the clicked staff by default. Opt into rounding an old partial range to complete measures on the same staves, or selecting the vertical stack when the click is outside the old range, there was no old range, or the old range is exactly one complete measure. These calls act on the currently displayed score or part and do not write notation or create an Undo entry.
 
 ### `selectRememberedMeasureInterval`
 
@@ -874,7 +945,7 @@ host.commitSpan(selectedShape);
 Q_INVOKABLE QVariantMap sampleOnset(qreal x, qreal y)
 ```
 
-A read-only candidate for audition/play; another call can replace the sampled target. Do not retain it as project identity.
+A read-only candidate for audition/play. The transient candidate includes `onset` (tick identifier), `staff` (staff index), and `sameStaff` (relative to the captured origin). Another call can replace the sampled target. Use these values only to distinguish positions during a gesture; do not retain them as project identity.
 
 [Installed use: play-from-point.js line 10](../../runtime/modules/metatools/play-from-point.js)
 

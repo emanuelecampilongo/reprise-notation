@@ -23,6 +23,7 @@
 #include "engraving/dom/segment.h"
 #include "engraving/dom/system.h"
 #include "engraving/editing/editslur.h"
+#include "engraving/editing/navigation.h"
 #include "engraving/editing/editdata.h"
 #include "engraving/editing/editspanner.h"
 #include "engraving/editing/transaction/undostack.h"
@@ -117,6 +118,22 @@ std::optional<NotationAnchors::RhythmAnchor> NotationAnchors::hitRhythm(const QP
         return anchor;
     }
     return {};
+}
+
+std::optional<NotationAnchors::RhythmAnchor> NotationAnchors::nextRhythm(const RhythmAnchor& from, bool includeRests) const
+{
+    const auto* start = resolve(from);
+    if (!start || (!includeRests && !start->isChord())) return {};
+    const auto* next = Navigation::nextChordRest(start, { .skipGrace = true, .skipMeasureRepeatRests = false, .disableOverRepeats = true });
+    if (!next || next->score() != start->score() || next->track() != start->track()
+        || next->tick() <= start->tick() || next->isMMRest() || (!includeRests && !next->isChord())) return {};
+    RhythmAnchor anchor;
+    anchor.m_tick = next->tick();
+    anchor.m_track = next->track();
+    anchor.m_identity = next;
+    anchor.m_position = next->canvasPos();
+    anchor.m_generation = m_generation;
+    return anchor;
 }
 
 std::optional<NotationAnchors::OnsetAnchor> NotationAnchors::hitOnset(const QPointF& viewPosition) const

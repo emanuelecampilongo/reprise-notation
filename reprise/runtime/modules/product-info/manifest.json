@@ -11,7 +11,9 @@
     "profile": "finale27",
     "module": "product-info",
     "script": "finale-pointer.js",
-    "modifiers": "score"
+    "modifiers": "score",
+    "cancelShortcut": "Ctrl+Shift+A",
+    "cancelAction": "normal-mode"
   },
   "shortcutPresets": [
     {
@@ -22,8 +24,10 @@
     }
   ],
   "contributes": {
-    "toolEscape": [{ "behavior": "release-and-clear" }],
-    "pointerOnNoteInput": [{ "behavior": "release" }],
+    "leftRectangleSelection": [{ "behavior": "rectangle", "setting": "finaleBehaviors.leftRectangleSelection" }],
+    "rightRectangleSelection": [{ "behavior": "rectangle", "setting": "finaleBehaviors.rightRectangleSelection" }],
+    "toolEscape": [{ "behavior": "release-and-clear", "setting": "finaleBehaviors.escapeToSelection" }],
+    "pointerOnNoteInput": [{ "behavior": "exclusive", "setting": "finaleBehaviors.exclusiveNoteInput" }],
     "toolbarVisibility": [{"hideAllKey":"hideRepriseToolbar","actionOverridesKey":"toolbarButtonOverrides","moduleHiddenActionsKey":"hiddenToolbarActions"}],
     "toolbarIcons": [
       {

@@ -12,10 +12,12 @@
 #include "engraving/editing/editenharmonicspelling.h"
 #include "engraving/editing/edittie.h"
 #include "engraving/dom/tie.h"
+#include "engraving/dom/spanner.h"
 #include "notation/inotationundostack.h"
 #include "engraving/dom/input.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/part.h"
+#include "engraving/dom/pitchspelling.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/stafftype.h"
@@ -387,6 +389,29 @@ EntryResult RhythmicInputScope::cycleCursorNoteSpelling(const QString& token, bo
     return undo->currentIndex() == index + 1 ? EntryResult::Applied : EntryResult::Unchanged;
 }
 
+EntryResult RhythmicInputScope::cycleAlignedCursorNoteSpelling(const QString& token, int displayedStep)
+{
+    if (m_token.isEmpty() || m_token != token) return EntryResult::Stale;
+    m_token.clear();
+    const auto current = editableTarget(m_resolve, m_method);
+    if (!sameCursor(current, m_expected)) return EntryResult::Stale;
+    auto* entry = appearanceEntry(current);
+    auto* anchor = singularCursorNote(entry);
+    if (!canCycleSpelling(anchor) || !anchor->visible() || !tpcIsValid(anchor->tpc())) return EntryResult::Unsupported;
+
+    if (displayedStep < absStep(0) - absStep(60) || displayedStep > absStep(127) - absStep(60)) {
+        return EntryResult::Invalid;
+    }
+    const auto clef = anchor->staff()->clef(current.tick);
+    if (anchor->line() != relStep(absStep(60) + displayedStep, clef)) return EntryResult::Unsupported;
+    const auto* undo = current.score->undoStack();
+    const auto index = undo->currentIndex();
+    current.notationUndo->transaction(muse::TranslatableString("undoableAction", "Change enharmonic spelling"), [&](Transaction&) {
+        EditEnharmonicSpelling::changeNoteEnharmonicSpelling(anchor, false);
+    });
+    return undo->currentIndex() == index + 1 ? EntryResult::Applied : EntryResult::Unchanged;
+}
+
 EntryResult RhythmicInputScope::setNextCursorNoteTie(const QString& token, bool tied)
 {
     if (m_token.isEmpty() || m_token != token) return EntryResult::Stale;
@@ -646,7 +671,7 @@ EntryResult RhythmicInputScope::retimeEntry(const QString& token, int numerator,
 }
 
 EntryResult retimeExplicitEntry(ChordRest& target, mu::notation::INotationUndoStack& notationUndo,
-                                const TDuration& duration, std::optional<bool> expansion)
+                                const TDuration& duration, std::optional<bool> expansion, ExplicitEntryTarget source)
 {
     if (!target.score() || notationUndo.isLocked() || !duration.isValid() || duration.isMeasure()
         || duration.fraction() <= Fraction(0, 1)) return EntryResult::Unsupported;
@@ -682,15 +707,18 @@ EntryResult retimeExplicitEntry(ChordRest& target, mu::notation::INotationUndoSt
         }
     }
     const auto& selection = score.selection().elements();
-    if (!selection.empty() && (selection.size() != 1 || (selection.front() != entry
-        && (!selection.front()->isNote() || toNote(selection.front())->chord() != entry)))) return EntryResult::Unsupported;
+    if (source == ExplicitEntryTarget::CurrentSelection && !selection.empty()
+        && (selection.size() != 1 || (selection.front() != entry
+            && (!selection.front()->isNote() || toNote(selection.front())->chord() != entry)))) return EntryResult::Unsupported;
     if (entry->durationType() == duration) return EntryResult::Unchanged;
     const auto end = tick + duration.fraction();
     const auto oldEnd = tick + entry->ticks();
     if (end == oldEnd || (expansion && (end > oldEnd) != *expansion)
         || end > measure->endTick() || oldEnd > measure->endTick()) return EntryResult::Unsupported;
+    const bool pointerShortening = source == ExplicitEntryTarget::VerifiedPointer && end < oldEnd;
     for (auto* inner = segment->next(); inner && inner->tick() < oldEnd; inner = inner->next()) {
-        if (inner->segmentType() == SegmentType::ChordRest) return EntryResult::Unsupported;
+        if (inner->segmentType() == SegmentType::ChordRest
+            && (!pointerShortening || inner->element(track))) return EntryResult::Unsupported;
     }
 
     std::vector<Rest*> consumedRests;
@@ -729,8 +757,14 @@ EntryResult retimeExplicitEntry(ChordRest& target, mu::notation::INotationUndoSt
             return EntryResult::Unsupported;
         }
     }
-    if (!score.spannerMap().findOverlapping(tick.ticks(), retainedTailEnd.ticks()).empty()) {
-        return EntryResult::Unsupported;
+    for (const auto& interval : score.spannerMap().findOverlapping(tick.ticks(), retainedTailEnd.ticks())) {
+        if (!pointerShortening || !interval.value) return EntryResult::Unsupported;
+        const auto* span = interval.value;
+        // A shorter pointer-targeted chord retains both its identity and its tick.
+        // Overlapping markings on other tracks and ordinary slur/hairpin anchors
+        // do not occupy a rest slot; do not make those unrelated marks block the edit.
+        if (span->track() != track && span->effectiveTrack2() != track) continue;
+        if (!span->isSlur() && !span->isHairpin()) return EntryResult::Unsupported;
     }
 
     struct Remainder {
@@ -746,8 +780,13 @@ EntryResult retimeExplicitEntry(ChordRest& target, mu::notation::INotationUndoSt
         if (!value.isValid() || value.isMeasure() || value.fraction() <= Fraction(0, 1) || at + value.fraction() > retainedTailEnd) {
             return EntryResult::Unsupported;
         }
-        auto slot = std::unique_ptr<Segment>(Factory::createSegment(measure, SegmentType::ChordRest, at - measure->tick()));
-        auto rest = std::unique_ptr<Rest>(Factory::createRest(slot.get()));
+        // In a polyphonic score the exact slot may already host a shorter note
+        // on another staff/voice. Reuse it without rewriting its other tracks.
+        Segment* existing = pointerShortening ? measure->findSegment(SegmentType::ChordRest, at) : nullptr;
+        if (existing && (!existing->enabled() || existing->element(track))) return EntryResult::Unsupported;
+        auto slot = existing ? std::unique_ptr<Segment>()
+                             : std::unique_ptr<Segment>(Factory::createSegment(measure, SegmentType::ChordRest, at - measure->tick()));
+        auto rest = std::unique_ptr<Rest>(Factory::createRest(existing ? existing : slot.get()));
         rest->setTrack(track);
         rest->setDurationType(value);
         rest->setTicks(value.fraction());
@@ -767,7 +806,7 @@ EntryResult retimeExplicitEntry(ChordRest& target, mu::notation::INotationUndoSt
         }
         score.undoChangeChordRestLen(entry, duration);
         for (auto& remainder : planned) {
-            tx.push(new AddElement(remainder.segment.release()));
+            if (remainder.segment) tx.push(new AddElement(remainder.segment.release()));
             tx.push(new AddElement(remainder.rest.release()));
         }
     });

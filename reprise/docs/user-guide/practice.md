@@ -6,10 +6,10 @@
 
 The Finale-style pointer gestures depend on the enabled Reprise plugin, the **Finale 27** shortcut profile and focus in the score. Exit text editing and other active entry modes before trying them. Use a copy of the score for the first exercise.
 
-- Select a complete source measure and **Ctrl+click** an eligible destination to copy.
+- Select a complete measure or a compatible partial range, then **Ctrl+click** the destination measure. The copy keeps the original beat positions. For example, a range on beats 2–3 still lands on beats 2–3 even if you click near beat 4. The destination still needs compatible rhythm and meter.
 - **Ctrl+Shift+click** opens filtered copy for compatible source and destination measures. Select the marks you mean to transfer. This is the option to try when you want to keep the target pitches and rhythm.
 - **Ctrl+left Alt+click** opens the multiple-copy options. Choose the number and direction with care. Right Alt/AltGr is not the same gesture.
-- With playback stopped, hold **Space** and click a score position to start there, or hold **Shift+Space** for the clicked staff. Hold **Ctrl+Space** and drag to scrub; add **Shift** to scrub the clicked staff. An ordinary playback shortcut without a pointer action keeps its regular purpose.
+- With playback stopped, hold **Space** and click a score position to start there, or hold **Shift+Space** for the clicked staff. Hold **Ctrl+Space** over a beat to hear it without clicking, then move the pointer horizontally to hear the score at your own pace. Hold **Ctrl+Shift+Space** to hear only the staff under the pointer. An ordinary playback shortcut without a pointer action keeps its regular purpose.
 
 **Example:** Put different notes into two compatible measures. Add an articulation to the first, then use filtered copy to transfer the articulation to the second. Inspect the notes, then use Undo to confirm the copy was one operation. If the filter is unavailable for the selection, use standard MuseScore copy and paste rather than assuming any averted gesture made an edit.
 
@@ -17,7 +17,7 @@ The Finale-style pointer gestures depend on the enabled Reprise plugin, the **Fi
 
 | Symptom | First check |
 | --- | --- |
-| The toolbar is missing. | Open a score in Notation, check the toolbar overflow, then check **Preferences > Reprise** and whether the extension is enabled. |
+| The toolbar is missing. | Open a score in Notation, check the toolbar overflow, then check **Preferences > Reprise Notation > Tools** and whether the extension is enabled. |
 | Double-click opens the wrong editor. | Return to **Selection**, activate the intended Reprise tool, and double-click the correct note, measure or marking. |
 | **More** is empty or unavailable. | Check the group and current selection. A catalog action only changes the catalog; confirm in the picker to change a score. |
 | A range edit is refused. | Select complete measures, avoid an unsupported mixed selection, and read the reason in the picker. Try a short region first. |
@@ -32,7 +32,7 @@ These exercises use a disposable score. Save a copy before testing changes to rh
 ### Read the workspace before editing
 
 1. Start with a two-staff score and at least four measures. Open **Notation**. Locate the native note-input bar and the separate Reprise toolbar.
-2. Activate **Selection** before choosing a region. When a tool is active, its button remains highlighted. If the Reprise bar is hidden, check **Preferences > Reprise** and its per-button list before concluding that a tool has been removed. The overflow can hide a button at small window widths.
+2. Activate **Selection** before choosing a region. When a tool is active, its button remains highlighted. If the Reprise bar is hidden, check **Preferences > Reprise Notation > Tools** and its per-button list before concluding that a tool has been removed. The overflow can hide a button at small window widths.
 3. Before testing any key combination, make sure focus is in the score and no score text, search bar, or picker is editing. Then verify **Finale 27** in native **Shortcuts**. Compare the same gesture with the plugin tool active and inactive if you suspect a collision.
 4. Try **Cancel** after selecting a picker tile. Reopen the picker and check that the score did not change. Picker grid reordering is a separate preference operation.
 
@@ -103,11 +103,11 @@ Build a four-measure test with recognizable notes in each measure. Set a start r
 | You want to… | Go to… | It does not change… |
 | --- | --- | --- |
 | Choose Finale 27 or change a native application binding | **Preferences > Shortcuts** | The plugin-specific Reprise shortcut table. |
-| Change a Reprise-only shortcut | **Preferences > Reprise > Reprise Shortcuts** | Native bindings in the active profile. Reprise wins only in its listed context while Finale 27 is active. |
-| Assign a marking to a tool key | **Preferences > Reprise > Configure Metatools** | The matching key assignment in the other marking tool. |
+| Change a Reprise-only shortcut | **Preferences > Reprise Notation > Keyboard > Reprise Shortcuts** | Native bindings in the active profile. Reprise wins only in its listed context while Finale 27 is active. |
+| Assign a marking to a tool key | **Preferences > Reprise Notation > Keyboard > Configure Metatools** | The matching key assignment in the other marking tool. |
 | Select a MIDI device | Native MIDI device preferences | Whether Speed Entry interprets held notes. |
-| Show or hide a Reprise tool | **Preferences > Reprise > Visible buttons** | Which shortcuts are assigned. |
-| Hide duplicates in stock palettes | **Preferences > Reprise > Palettes** | Score elements and custom palettes. |
+| Show or hide a Reprise tool | **Preferences > Reprise Notation > Tools > Visible buttons** | Which shortcuts are assigned. |
+| Hide duplicates in stock palettes | **Preferences > Reprise Notation > Appearance and files > Palettes** | Score elements and custom palettes. |
 
 **Metatool exercise.** Open Configure Metatools and choose Articulations. Double-click an assigned row and choose a different assignment, then cancel. Reopen the section and confirm the old key is unchanged. Repeat and accept, then press **OK** in the main Preferences window; test on a short passage by holding the assigned key with the corresponding tool active and clicking the note. Test the same key with Expressions active and compare its independent assignment. If it does nothing, check whether assigned keys are enabled for that tool before editing the native profile.
 
@@ -149,7 +149,7 @@ Create a custom 7/4 signature through Meter and inspect its tile under **More**.
 
 ### Lesson 5 · Program a Metatool and test its boundaries
 
-1. In **Preferences > Reprise > Configure Metatools**, switch to **Articulations**. With **Only assigned** visible, double-click an existing row; if you need an unused key, open the free-key assignment controls instead.
+1. In **Preferences > Reprise Notation > Keyboard > Configure Metatools**, switch to **Articulations**. With **Only assigned** visible, double-click an existing row; if you need an unused key, open the free-key assignment controls instead.
 2. Choose a compatible target marking and cancel. Reopen the table to verify nothing changed.
 3. Repeat, confirm the editor, press the main Preferences **OK**, then activate the corresponding tool. Hold the assigned key and click one eligible note in measure 2. The assignment should act here, not in unrelated score editing. Undo.
 4. Switch to **Expressions** and inspect the same key. The two tables are independent. If the key remains unavailable, check the tool's assigned-key setting and the score focus; do not overwrite a native shortcut just to make a contextual assignment.

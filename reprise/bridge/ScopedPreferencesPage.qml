@@ -14,6 +14,11 @@ PreferencesPage {
     property var drafts: []
     property string problem: ""
     property string desktopShortcutResult: ""
+    readonly property bool desktopShortcutInEditor: !!editor.item && typeof editor.item.desktopShortcutAvailable === "boolean"
+
+    function createDesktopShortcut() {
+        desktopShortcutResult = offers.createRepriseDesktopShortcut()
+    }
 
     PluginHost.ScopedEditorOffer { id: offers }
 
@@ -102,6 +107,15 @@ PreferencesPage {
             palette.text: ui.theme.fontPrimaryColor
             palette.buttonText: ui.theme.fontPrimaryColor
             palette.highlight: ui.theme.accentColor
+            onLoaded: {
+                if (!root.desktopShortcutInEditor)
+                    return
+                item.desktopShortcutAvailable = Qt.binding(() => offers.repriseDesktopShortcutAvailable)
+                item.desktopShortcutLabel = Qt.binding(() => desktopShortcutButton.text)
+                item.desktopShortcutResult = Qt.binding(() => root.desktopShortcutResult)
+                item.desktopShortcutAction = root.createDesktopShortcut
+                item.desktopShortcutNavigationPanel = desktopShortcutNavigation
+            }
             onStatusChanged: {
                 if (status === Loader.Error)
                     root.problem = qsTr("Could not open extension preferences.")
@@ -111,24 +125,25 @@ PreferencesPage {
         SeparatorLine {
             Layout.fillWidth: true
             Layout.topMargin: 7
-            visible: offers.repriseDesktopShortcutAvailable
+            visible: offers.repriseDesktopShortcutAvailable && !root.desktopShortcutInEditor
         }
 
         FlatButton {
-            objectName: "repriseCreateDesktopShortcut"
+            id: desktopShortcutButton
+            objectName: root.desktopShortcutInEditor ? "" : "repriseCreateDesktopShortcut"
             Layout.alignment: Qt.AlignLeft
-            visible: offers.repriseDesktopShortcutAvailable
+            visible: offers.repriseDesktopShortcutAvailable && !root.desktopShortcutInEditor
             text: qsTrc("reprise/desktop-shortcut", "Create desktop shortcut")
             navigation.name: "CreateRepriseDesktopShortcut"
             navigation.panel: desktopShortcutNavigation
             navigation.row: 0
-            onClicked: root.desktopShortcutResult = offers.createRepriseDesktopShortcut()
+            onClicked: root.createDesktopShortcut()
         }
 
         StyledTextLabel {
-            objectName: "repriseDesktopShortcutResult"
+            objectName: root.desktopShortcutInEditor ? "" : "repriseDesktopShortcutResult"
             Layout.fillWidth: true
-            visible: offers.repriseDesktopShortcutAvailable && text.length > 0
+            visible: offers.repriseDesktopShortcutAvailable && !root.desktopShortcutInEditor && text.length > 0
             text: root.desktopShortcutResult
             horizontalAlignment: Text.AlignLeft
             wrapMode: Text.WordWrap

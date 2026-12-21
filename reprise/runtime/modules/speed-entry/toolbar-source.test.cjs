@@ -51,6 +51,65 @@ test("Speed Entry asks for a plugin-overlay only when the host exposes cursor pr
     ]);
 });
 
+function loadComputerKeyboard(preferences) {
+    const source = fs.readFileSync(path.join(__dirname, "computer-keyboard.js"), "utf8");
+    const ctx = {require: name => {
+        if (name === "MuseApi.NotationGestures") return {scopedToolPreferences: script => {
+            assert.equal(script, "computer-keyboard.js");
+            return preferences;
+        }};
+        const env = {exports:{}};
+        vm.runInNewContext(fs.readFileSync(path.join(__dirname, name), "utf8"), env);
+        return env.exports;
+    }, exports:{}};
+    vm.runInNewContext(source, ctx);
+    return ctx.exports;
+}
+
+test("mouse mode and cursor overlay can be configured independently on activation", () => {
+    const source = fs.readFileSync(path.join(__dirname, "computer-keyboard-toggle.js"), "utf8");
+    const calls = [];
+    let preferences = {};
+    const tools = {
+        scopedToolPreferences: script => {
+            assert.equal(script, "computer-keyboard.js");
+            return preferences;
+        },
+        toggleRhythmicToolWithCursor: (...args) => { calls.push(args); return true; }
+    };
+    const ctx = {require: () => tools, api: {log: {info() {}}}};
+    vm.runInNewContext(source, ctx);
+    for (const stockPointer of [false, true]) {
+        for (const stockOverlay of [false, true]) {
+            preferences = {cursorOnlyPointer: !stockPointer, pitchCursorOverlay: !stockOverlay};
+            const script = loadComputerKeyboard(preferences);
+            assert.equal(script.pointerInNoteInput, !stockPointer);
+            assert.equal(script.noteInputPointerPolicy, stockPointer ? "native" : "cursor-only");
+            ctx.main();
+            ctx.heldMidi();
+            assert.deepEqual(calls.splice(0), [
+                ["computer-keyboard.js", "keyboard", "", stockOverlay ? "native" : "plugin-overlay"],
+                ["computer-keyboard.js", "physical-midi", "held-midi", stockOverlay ? "native" : "plugin-overlay"]
+            ]);
+        }
+    }
+});
+
+test("disabling measure navigation leaves stock keys available without disabling note durations", () => {
+    const tool = loadComputerKeyboard({});
+    const snapshot = {windows:true, generation:"a", rowDigit:"7", shiftedSlashRowDigit:"7"};
+    const key = (symbol, settings, state = snapshot) =>
+        tool.rhythmKey("press", symbol, true, false, false, true, "t", settings, false, state);
+    assert.equal(key("]", {}).kind, "measure-move");
+    assert.equal(key("]", {measureNavigation:false}), false);
+    assert.equal(key("Right", {measureNavigation:false}, {windows:true, shift:true}), false);
+    const host = {captureInputPosition:()=>true, platformDragDistance:()=>5,
+        enterNoteInputAtCapturedPosition:()=>true, displayedStepAt:()=>2};
+    assert.equal(tool.begin(host, 25, 30, false, ""), true);
+    tool.finish(host, 25, 30);
+    assert.equal(key("7", {measureNavigation:false}).duration.denominator, 1);
+});
+
 test("plugin draws one crossbar from the same staged pitch used to enter a note", () => {
     const source = fs.readFileSync(path.join(__dirname, "computer-keyboard.js"), "utf8");
     const ctx = {require: name => { const env = {exports:{}}; vm.runInNewContext(fs.readFileSync(path.join(__dirname, name), "utf8"), env); return env.exports; }, exports: {}};

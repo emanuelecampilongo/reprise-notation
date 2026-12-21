@@ -20,7 +20,14 @@ struct CopyArea {
     bool operator==(const CopyArea&) const = default;
 };
 enum class CopyDirection { AcrossMeasures, DownStaves };
-std::optional<CopyArea> copyableMeasureRange(const mu::notation::INotationPtr& notation);
+enum class CopyAlignment { WholeMeasures, PreserveBeatOffsets };
+std::optional<CopyArea> copyableMeasureRange(const mu::notation::INotationPtr& notation,
+                                             CopyAlignment alignment = CopyAlignment::WholeMeasures);
+std::optional<CopyArea> measureAlignedCopyTarget(const mu::engraving::Score& score, const CopyArea& source,
+                                                 mu::engraving::Fraction measureStart, mu::engraving::staff_idx_t staff,
+                                                 CopyAlignment alignment = CopyAlignment::WholeMeasures);
+bool pasteMeasureAlignedCopy(mu::engraving::Score& score, mu::notation::INotationUndoStack& undo, const CopyArea& source,
+                             const CopyArea& target, const muse::ByteArray& data);
 bool measureBoundariesMatch(const mu::engraving::Score& score, const CopyArea& source, const CopyArea& target);
 size_t copyAreaMarkings(mu::engraving::Score& score, mu::notation::INotationUndoStack& undo,
                        const CopyArea& source, const CopyArea& target, bool articulations, bool dynamics);

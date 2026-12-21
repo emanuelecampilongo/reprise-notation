@@ -37,3 +37,13 @@ Verified candidate SHA-256: app `2ECAC02C2C1B2C243477D6FFE76638051749C7D8F065D6F
 Framework overlay SHA-256: A7A9F4F83226D9CDF9CF50B92B59A5994AD2454B67563273F914B377A1B1893B. Verified tree: 3813c675cb9f7b18a3167b3eead8f7a61293053e.
 
 See also: [developer verification guide](../../../reprise/docs/developers/review-build.md) · [license](../../../LICENSE.txt) · [reader notices](../../../reprise/runtime/modules/finale-reader-pilot/notices/).
+
+
+## Release check: desktop shortcut and score-file icons
+
+Run these checks against the actual candidate package, not just an unpackaged build.
+
+- Keep the package identity and application ID stable across Store updates. On a clean Windows profile, launch from Start and from the desktop shortcut installed with the package. Update from the previous signed Store build and launch again through both entries, including the shortcut that was already present.
+- In Preferences, use **Create desktop shortcut** on a clean desktop, repeat it to check that no duplicate appears, and exercise an old Reprise Store shortcut left from an update. The new link should use the Windows app identity rather than a version-specific executable path. Verify that a different link with the same name or an existing link with launch arguments is not overwritten.
+- Before packing, stage the Reprise document PNGs with [Copy-RepriseDocumentIcons.ps1](Copy-RepriseDocumentIcons.ps1). After packing, run [Test-RepriseDocumentIcons.ps1](Test-RepriseDocumentIcons.ps1) against the actual MSIX. A mismatched embedded icon or manifest reference blocks release. Confirm that the application executable also embeds the Reprise document icons.
+- In Explorer, check both .mscz and .mscx after a Store update and on a clean profile. Repeat with MuseScore installed after Reprise, choosing Reprise as the default. Do not mask a packaging problem by clearing the icon cache or editing associations.

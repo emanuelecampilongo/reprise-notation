@@ -6,7 +6,7 @@
 
 Metatools associate keys with marks while their Reprise tool is active. These are separate from the application shortcut profile.
 
-1. Open **Preferences > Reprise > Configure Metatools**.
+1. Open **Preferences > Reprise Notation > Keyboard > Configure Metatools**.
 2. Select **Articulations** or **Expressions**.
 3. Select a row, or double-click to edit an assignment. Use **Only assigned** to focus on keys that already have a marking.
 4. Accept to save, or cancel to keep your previous assignments.
@@ -16,7 +16,7 @@ Metatools associate keys with marks while their Reprise tool is active. These ar
 
 ## Metatools: assign a key and perform its gesture
 
-Open **Preferences > Reprise > Configure Metatools** and choose a tool. A Metatool is not an ordinary keyboard shortcut: it pairs a held key with a mouse action while its tool is active. The original concept is explained under [Finale Metatools](https://usermanuals.finalemusic.com/FinaleWin/Content/Finale/ht-metatools.htm); use Reprise's table for actual assignments and scope. Smart Shape's fixed override keys are separate from these five tables.
+Open **Preferences > Reprise Notation > Keyboard > Configure Metatools** and choose a tool. A Metatool is not an ordinary keyboard shortcut: it pairs a held key with a mouse action while its tool is active. The original concept is explained under [Finale Metatools](https://usermanuals.finalemusic.com/FinaleWin/Content/Finale/ht-metatools.htm); use Reprise's table for actual assignments and scope. Smart Shape's fixed override keys are separate from these five tables.
 
 | Tool table | Target and action after activating the matching tool | First exercise |
 | --- | --- | --- |

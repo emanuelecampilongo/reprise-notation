@@ -155,14 +155,19 @@ the native tempo type and playback against a score containing a gradual change
 and a distinct first tempo; Undo removes only the inserted mark, and Cancel
 inserts nothing.
 
-The historical Expressions gesture resolves a direct rhythm hit or the nearest
-segment and staff on the unmodified second click. Articulations instead also
-preserves a range or selected notes during the first press and supports a
-lasso. The current chooser remains selection-first: the pointer script cannot
-transfer an immutable hit lease to the editor. A future host handoff needs
-opt-in, dispatch after final button release, and focus/view/notation/revision
-and tool generation checks before consuming a one-use target. A synchronous
-dialog in a pointer callback is not a substitute.
+An ordinary double-click inside an existing rectangular selection preserves
+its exact ticks and staves for Articulations and Expressions. The first
+click continues to use the native selection behavior; the editor only opens
+after release and restores the original rectangle if its score revision
+still matches. A double-click without a captured rectangle still needs a
+rhythm hit. MetaTool hold-and-click retains priority.
+
+With Articulations active, drag from a blank part of the score to select
+only enclosed articulations, ornaments, fermatas, and fingerings. Press
+Delete during the drag or after release to remove only those markings.
+Dragging a note or an existing marking keeps its native gesture. A normal
+score range is never passed to the Delete command while Articulations is
+active. Expressions continue to use normal mouse selection for this release.
 ## Language and toolbar limitations
 
 The preferences and Expressions editors use the plugin's installed strings.js

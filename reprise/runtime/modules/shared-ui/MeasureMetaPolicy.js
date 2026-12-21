@@ -116,9 +116,9 @@ function create(context) {
         }
         const id = boundId(context, held, host.storedSettings());
         if (!doublePress) {
-            remembered = typeof host.rememberSelectedMeasureInterval === "function"
+            remembered = typeof host.rememberSelectedMeasureIntervalAt === "function"
                 && host.storedSettings().useSelectedMeasures !== false
-                && host.rememberSelectedMeasureInterval();
+                && host.rememberSelectedMeasureIntervalAt(x, y);
             if (!(id && context === "clef")) return false;
         }
         if (!host.captureStaffMeasureRhythm(x, y)) return false;

@@ -26,7 +26,14 @@ bool PointerToolRouter::handleEvent(QEvent& event, bool canStartGesture)
     case QEvent::MouseButtonPress:
         return press(static_cast<const QMouseEvent&>(event), canStartGesture);
     case QEvent::MouseButtonDblClick:
+        if (m_ownsPointerSequence && static_cast<const QMouseEvent&>(event).button() == Qt::LeftButton) {
+            // Some Qt delivery paths notify both press and double-click for
+            // the same second button-down. That is not another pointer grab.
+            return true;
+        }
         if (m_previousLeftPressConsumed && static_cast<const QMouseEvent&>(event).button() == Qt::LeftButton) {
+            if (m_tool && m_tool->completedClickAllowsDoublePress()
+                && press(static_cast<const QMouseEvent&>(event), canStartGesture)) return true;
             cancelGesture();
             m_ownsPointerSequence = true;
             return true;

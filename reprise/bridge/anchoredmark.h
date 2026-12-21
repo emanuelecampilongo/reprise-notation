@@ -68,6 +68,7 @@ private:
 // One synchronous hit-and-write operation: no raw engraving pointer escapes the
 // host and no caller can reuse an anchor after a score/context/revision change.
 bool applySelectedTempoMark(const mu::notation::INotationPtr& notation, const tempo::Recipe& recipe, const std::vector<mu::engraving::ChordRest*>& anchors = {});
+bool applyMarqueeAnchoredMark(const mu::notation::INotationPtr& notation, const AnchoredMark& mark, bool oncePerStaff);
 bool applySelectedAnchoredMark(const mu::notation::INotationPtr& notation, const AnchoredMark& mark, bool allowRange = false,
                                const std::vector<mu::engraving::ChordRest*>& anchors = {});
 

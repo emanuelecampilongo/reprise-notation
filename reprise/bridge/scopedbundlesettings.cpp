@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QLockFile>
 #include <QSettings>
+#include <QRegularExpression>
 #include <QUuid>
 
 #include "iglobalconfiguration.h"
@@ -28,6 +29,22 @@ QString scopedBundleSettingsPath(const std::string& uri)
     const auto digest = QCryptographicHash::hash(QByteArray::fromStdString(uri), QCryptographicHash::Sha256).toHex();
     return QDir(config->userAppDataPath().toQString()).filePath(QStringLiteral("extension-preferences/")
                                                                + QString::fromLatin1(digest) + QStringLiteral(".ini"));
+}
+
+bool validScopedBooleanPreference(const QString& setting)
+{
+    static const QRegularExpression nested(QStringLiteral(R"(\A[A-Za-z][A-Za-z0-9]{0,47}(?:\.[A-Za-z][A-Za-z0-9]{0,47})?\z)"));
+    return nested.match(setting).hasMatch();
+}
+
+bool scopedBooleanPreferenceEnabled(const QString& path, const QString& setting)
+{
+    if (!validScopedBooleanPreference(setting)) return false;
+    const auto parts = setting.split(QLatin1Char('.'));
+    const auto stored = ScopedBundleSettings(path).read().value(QStringLiteral("value")).toMap();
+    const auto value = parts.size() == 2 ? stored.value(parts.at(0)).toMap().value(parts.at(1)) : stored.value(parts.at(0));
+    // The preference opts out explicitly. Legacy profiles have no entry.
+    return value.metaType().id() != QMetaType::Bool || value.toBool();
 }
 
 ScopedBundleSettings::ScopedBundleSettings(QString path, QObject* parent)

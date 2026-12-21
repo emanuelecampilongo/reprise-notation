@@ -113,22 +113,30 @@ std::vector<ChordRest*> annotationTargets(const INotationPtr& notation, const st
     auto* score = notation->elements()->msScore();
     if (!selection || !score || !score->isMaster() || !score->masterScore()->excerpts().empty()) return result;
     if (span) {
-        std::set<staff_idx_t> seen;
+        const auto staffCount = span->endStaff - span->firstStaff;
+        result.reserve(staffCount);
+        std::vector<bool> seen(staffCount, false);
         auto* measure = score->tick2measure(span->start);
         for (; measure && measure->tick() < span->end; measure = measure->nextMeasure()) {
             for (auto* seg = measure->first(SegmentType::ChordRest); seg && seg->tick() < span->end;
                  seg = seg->next(SegmentType::ChordRest)) {
                 if (seg->tick() < span->start) continue;
                 for (auto staff = span->firstStaff; staff < span->endStaff; ++staff) {
-                    if (seen.contains(staff)) continue;
+                    const auto index = staff - span->firstStaff;
+                    if (seen[index]) continue;
                     for (track_idx_t voice = 0; voice < VOICES; ++voice) {
-                        auto* item = seg->element(staff * VOICES + voice);
-                        if (!score->selectionFilter().canSelectVoice(staff * VOICES + voice) || !item || !(item->isChord() || (item->isRest() && !item->isMMRest()))) continue;
+                        const auto track = staff * VOICES + voice;
+                        auto* item = seg->element(track);
+                        if (!item || !(item->isChord() || (item->isRest() && !item->isMMRest()))
+                            || !score->selectionFilter().canSelectVoice(track)) continue;
                         result.push_back(toChordRest(item));
-                        seen.insert(staff);
+                        seen[index] = true;
                         break;
                     }
                 }
+                // The scan is already in score and staff order. Once each
+                // staff has its first eligible onset, no later item can win.
+                if (result.size() == staffCount) return result;
             }
         }
         // Do not silently skip a targeted staff.

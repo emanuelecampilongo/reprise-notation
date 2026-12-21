@@ -18,7 +18,7 @@ function fixture(context, preferences = {}, range = false, meterCount = 1) {
     const record = (operation, result) => (...args) => { calls.push([operation, ...args]); return result; };
     const host = {
         storedSettings: () => preferences,
-        rememberSelectedMeasureInterval: record("remember", range),
+        rememberSelectedMeasureIntervalAt: record("remember", range),
         captureStaffMeasureRhythm: record("capture", true),
         selectCapturedRhythm: record("select", true),
         selectRememberedMeasureInterval: record("select-range", true),
@@ -54,7 +54,7 @@ test("clef is applied once on held+click and unmodified double click still opens
     assert.equal(gesture.finish(host, 11, 10), undefined);
     assert.equal(gesture.begin(host, 11, 10, true), true);
     assert.equal(gesture.finish(host, 11, 10), undefined);
-    assert.deepEqual(calls, [["remember"], ["remember"], ["capture", 10, 10], ["open-port", false], ["clef", "G"]]);
+    assert.deepEqual(calls, [["remember", 10, 10], ["remember", 10, 10], ["capture", 10, 10], ["open-port", false], ["clef", "G"]]);
     assert.equal(gesture.key("release", "1", true, false, false, host), true);
     assert.equal(gesture.begin(host, 10, 10, true), true);
     assert.equal(gesture.finish(host, 11, 10), "edit-selection");
@@ -66,7 +66,7 @@ test("meter has distinct common-time appearance and bounded changes preserve the
     assert.equal(gesture.begin(host, 10, 10, false), false);
     assert.equal(gesture.begin(host, 10, 10, true), true);
     assert.equal(gesture.finish(host, 10, 10), undefined);
-    assert.deepEqual(calls, [["remember"], ["capture", 10, 10], ["open-port", true], ["meter-bounded", 4, 4, "common"]]);
+    assert.deepEqual(calls, [["remember", 10, 10], ["capture", 10, 10], ["open-port", true], ["meter-bounded", 4, 4, "common"]]);
 });
 
 test("key uses the configured untransposed signature; native key input outside a valid assignment passes", () => {

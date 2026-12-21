@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <unordered_set>
 
 #include <QPointF>
 
@@ -330,6 +331,56 @@ std::optional<AnchoredMark> AnchoredMark::parse(const QString& kind, const QStri
 }
 
 namespace {
+void selectInsertedMarks(const INotationInteractionPtr& interaction, const std::vector<EngravingItem*>& marks)
+{
+    if (interaction && !marks.empty()) {
+        interaction->select(marks, SelectType::REPLACE, marks.front()->staffIdx());
+    }
+}
+
+std::vector<EngravingItem*> marksAtTargets(const std::vector<ChordRest*>& anchors, ElementType type)
+{
+    std::vector<EngravingItem*> marks;
+    std::unordered_set<EngravingItem*> seen;
+    const auto collect = [&](const auto& items) {
+        for (auto* item : items) {
+            if (item && item->type() == type && seen.insert(item).second) marks.push_back(item);
+        }
+    };
+    std::unordered_set<const Segment*> visitedSegments;
+    for (auto* anchor : anchors) {
+        if (anchor->isChord()) collect(toChord(anchor)->articulations());
+        const auto* segment = anchor->segment();
+        if (segment && visitedSegments.insert(segment).second) collect(segment->annotations());
+    }
+    return marks;
+}
+
+bool applyGroupPaletteMark(const INotationPtr& notation, EngravingItem* mark)
+{
+    const auto interaction = notation->interaction();
+    const auto selection = interaction ? interaction->selection() : nullptr;
+    const auto undo = notation->undoStack();
+    auto* score = notation->elements() ? notation->elements()->msScore() : nullptr;
+    if (!score || score->readOnly() || !selection || !undo || undo->isLocked() || score->undoStack()->hasActiveTransaction()) return false;
+    std::vector<ChordRest*> anchors;
+    std::unordered_set<ChordRest*> seen;
+    for (auto* item : selection->elements()) {
+        if (!item) continue;
+        auto* anchor = item->isNote() ? static_cast<ChordRest*>(toNote(item)->chord())
+                       : item->isChordRest() ? toChordRest(item) : nullptr;
+        if (anchor && anchor->score() == score && seen.insert(anchor).second) anchors.push_back(anchor);
+    }
+    const auto previous = marksAtTargets(anchors, mark->type());
+    const std::unordered_set<EngravingItem*> existing(previous.begin(), previous.end());
+    const auto revision = undo->currentStateIndex();
+    if (!interaction->applyPaletteElement(mark) || undo->currentStateIndex() == revision) return false;
+    auto inserted = marksAtTargets(anchors, mark->type());
+    std::erase_if(inserted, [&](auto* item) { return existing.contains(item); });
+    selectInsertedMarks(interaction, inserted);
+    return true;
+}
+
 template <class MakeItem>
 bool applyFinalizedAnnotationBatch(const INotationPtr& notation, std::vector<ChordRest*> anchors, bool global, const MakeItem& make)
 {
@@ -375,18 +426,24 @@ bool applyFinalizedAnnotationBatch(const INotationPtr& notation, std::vector<Cho
         undo->rollbackChanges();
         return false;
     }
+    std::vector<EngravingItem*> inserted;
+    inserted.reserve(pending.size());
     for (auto& write : pending) {
         EditData drop;
         drop.dropElement = write.item.release();
         drop.track = write.anchor->track();
         drop.pos = write.anchor->pageBoundingRect().topLeft();
-        if (!write.anchor->ChordRest::drop(*tx, drop)) {
+        auto* mark = write.anchor->ChordRest::drop(*tx, drop);
+        if (!mark) {
             undo->rollbackChanges();
             return false;
         }
+        inserted.push_back(mark);
     }
     undo->commitChanges();
-    return undo->currentStateIndex() != revision;
+    if (undo->currentStateIndex() == revision) return false;
+    selectInsertedMarks(notation->interaction(), inserted);
+    return true;
 }
 
 template <class MakeItem>
@@ -468,12 +525,52 @@ bool applySelectedAnchoredMark(const INotationPtr& notation, const AnchoredMark&
         const auto undo = notation ? notation->undoStack() : nullptr;
         if (!mark.supportsRange() || !selection || (!selection->isRange() && selection->elements().size() < 2) || !score || score->readOnly()
             || !undo || undo->isLocked() || score->undoStack()->hasActiveTransaction()) return false;
-        const auto revision = undo->currentStateIndex();
         const auto element = makeMark(*score, mark);
-        return element && interaction->applyPaletteElement(element.get()) && undo->currentStateIndex() != revision;
+        return element && applyGroupPaletteMark(notation, element.get());
     }
     return applySelectedPaletteMark(notation, mark.acceptsRest(), [&mark](Score& score) { return makeMark(score, mark); },
                                     mark.selectionOnly() || mark.kind() == AnchoredMark::Kind::Dynamic || mark.kind() == AnchoredMark::Kind::Fermata);
+}
+
+bool applyMarqueeAnchoredMark(const INotationPtr& notation, const AnchoredMark& mark, bool oncePerStaff)
+{
+    const auto interaction = notation ? notation->interaction() : nullptr;
+    const auto selection = interaction ? interaction->selection() : nullptr;
+    auto* score = notation && notation->elements() ? notation->elements()->msScore() : nullptr;
+    if (!score || !selection || selection->isRange() || selection->elements().empty() || selection->elements().size() > 512) return false;
+    std::vector<EngravingItem*> targets;
+    std::vector<ChordRest*> anchors;
+    auto candidate = makeMark(*score, mark);
+    if (!candidate) return false;
+    for (auto* item : selection->elements()) {
+        if (!item || item->score() != score) return false;
+        ChordRest* entry = item->isNote() ? static_cast<ChordRest*>(toNote(item)->chord())
+                           : item->isRest() && !item->isMMRest() ? toRest(item) : nullptr;
+        if (!entry || !entry->segment()) return false;
+        if (item->isRest() && !mark.acceptsRest()) continue;
+        if (std::find(anchors.begin(), anchors.end(), entry) != anchors.end()) continue;
+        if (!oncePerStaff && candidate->isArticulation() && entry->isChord()
+            && toChord(entry)->hasArticulation(toArticulation(candidate.get()))) continue;
+        anchors.push_back(entry);
+        targets.push_back(item);
+    }
+    if (targets.empty()) return true; // Idempotent, including previously applied articulations.
+    if (oncePerStaff) {
+        std::sort(anchors.begin(), anchors.end(), [](const auto* a, const auto* b) {
+            return a->tick() == b->tick() ? a->track() < b->track() : a->tick() < b->tick();
+        });
+        std::vector<staff_idx_t> seen;
+        std::erase_if(anchors, [&](const auto* entry) {
+            if (std::find(seen.begin(), seen.end(), entry->staffIdx()) != seen.end()) return true;
+            seen.push_back(entry->staffIdx());
+            return false;
+        });
+        return applySelectedAnchoredMark(notation, mark, false, anchors);
+    }
+    if (!mark.supportsRange() && targets.size() != 1) return false;
+    if (!interaction->select(targets, SelectType::REPLACE, targets.front()->staffIdx()).success()) return false;
+    return mark.supportsRange() ? applyGroupPaletteMark(notation, candidate.get())
+                                : applySelectedAnchoredMark(notation, mark);
 }
 
 bool applySelectedTempoMark(const INotationPtr& notation, const tempo::Recipe& recipe, const std::vector<ChordRest*>& anchors)

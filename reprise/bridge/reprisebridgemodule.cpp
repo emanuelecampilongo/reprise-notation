@@ -20,6 +20,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
+#include <QGuiApplication>
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QMouseEvent>
@@ -49,6 +50,7 @@
 #include "scopededitoroffer.h"
 #include "trustedbundlepaths.h"
 #include "staffnotationedits.h"
+#include "declaredscoredisplaycolors.h"
 #ifdef MUE_INSTALL_REPRISE_CONSOLIDATED_REVIEW
 #include "installedpaletteviewfilter.h"
 #endif
@@ -97,6 +99,9 @@ public:
         std::shared_ptr<ScriptedPointerTool> profile;
         std::function<void()> releasePointerOnNoteEntry;
         bool ordinaryPointer = false;
+        mu::engraving::rendering::PaintOptions::DefaultItemColorOverride displayColors;
+        Qt::MouseButtons rectangleButtons;
+        std::function<bool(const QKeyEvent&)> profileCancel;
     };
 
     explicit ViewRouter(std::shared_ptr<State> state)
@@ -107,7 +112,10 @@ public:
     bool handleEvent(QEvent& event, bool eligible) override
     {
         if (eligible && (event.type() == QEvent::ShortcutOverride || event.type() == QEvent::KeyPress)
-            && handleToolEscape(static_cast<const QKeyEvent&>(event))) return true;
+            && (handleProfileCancel(static_cast<const QKeyEvent&>(event))
+                || handleToolEscape(static_cast<const QKeyEvent&>(event)))) return true;
+        if (m_state->profile
+            && m_state->profile->profileNoteInputPointer(event, m_noteEntryContext && !m_state->rhythmic)) return true;
         if (m_noteEntryContext) {
             const auto type = event.type();
             if (m_state->rhythmic && m_state->rhythmic->allowsPointerInNoteInput()
@@ -133,6 +141,11 @@ public:
                && (m_state->profile->profileNoteKey(static_cast<const QKeyEvent&>(event), false)
                    || m_state->profile->profileEntryCommand(static_cast<const QKeyEvent&>(event)));
     }
+    mu::engraving::rendering::PaintOptions::DefaultItemColorOverride scoreDisplayColors() const override
+    {
+        return m_state->displayColors;
+    }
+
     void setNoteEntryContext(bool active) override
     {
         if (m_noteEntryContext && !active && m_state->rhythmic) m_state->rhythmic->resetInputState();
@@ -155,7 +168,7 @@ public:
     }
     bool handleNoteEntryKey(const QKeyEvent& event) override
     {
-        if (handleToolEscape(event)) return true;
+        if (handleProfileCancel(event) || handleToolEscape(event)) return true;
         const auto tool = m_state->rhythmic;
         if (tool && tool->rhythmicKey(event)) return true;
         return m_state->profile && (m_state->profile->profileNoteKey(event, bool(tool))
@@ -172,10 +185,39 @@ public:
         const auto tool = m_state->rhythmic;
         return tool && m_state->customInputOverlay ? tool->renderInputOverlay(geometry) : std::vector<muse::RectF>{};
     }
+    Qt::MouseButtons rectangleSelectionButtons() const override { return m_state->rectangleButtons; }
+    bool selectedItemOverlay(const mu::engraving::EngravingItem& item) const override
+    {
+        return m_state->ordinaryPointer && !m_noteEntryContext && m_state->router.selectedItemOverlay(item);
+    }
     void cancelGesture() override { m_state->router.cancelGesture(); }
     void mouseUngrabbed() override { m_state->router.mouseUngrabbed(); }
 
 private:
+    bool handleProfileCancel(const QKeyEvent& event)
+    {
+        static const bool keyQa = QCoreApplication::arguments().contains(QStringLiteral("--debug"));
+        const bool trace = keyQa && event.keyCombination() == QKeyCombination(Qt::ControlModifier | Qt::ShiftModifier, Qt::Key_A);
+        const bool focused = m_state->view.asItem()->hasActiveFocus();
+        const bool modal = QGuiApplication::modalWindow() != nullptr;
+        if (!m_state->profileCancel || !focused || modal) {
+            if (trace) LOGI() << "Range QA: profile cancel unavailable; callback=" << bool(m_state->profileCancel)
+                              << "; focus=" << focused << "; modal=" << modal;
+            return false;
+        }
+        const auto interaction = m_state->view.notationInteraction();
+        if (!interaction || interaction->isTextEditingStarted() || interaction->isEditingElement()
+            || interaction->isGripEditStarted() || interaction->isDragStarted()) {
+            if (trace) LOGI() << "Range QA: profile cancel blocked during editing";
+            return false;
+        }
+        // The authorized macro can synchronously exit note entry or disarm the active lease.
+        const auto cancel = m_state->profileCancel;
+        const bool handled = cancel && cancel(event);
+        if (trace) LOGI() << "Range QA: profile cancel; event=" << int(event.type()) << "; handled=" << handled;
+        return handled;
+    }
+
     bool handleToolEscape(const QKeyEvent& event)
     {
         if ((m_nativeNoteEntry && m_state->ordinaryPointer)
@@ -224,12 +266,14 @@ public:
             refreshProfileViews();
         });
 #endif
+        scopedBundleSettingsChanged().onNotify(this, [this]() { refreshScoreDisplayColors(); });
         if (m_project) {
             m_project->currentNotationChanged().onNotify(this, [this]() { closeInlinePanel(); });
         }
         if (m_extensions) {
             m_extensions->enabledChanged().onReceive(this, [this](const muse::Uri& uri) {
                 m_preferenceLeases.remove(QString::fromStdString(uri.toString()));
+                if (uri.toString() == installedProduct.uri) refreshScoreDisplayColors();
                 if (uri == m_inlineUri && !m_extensions->isEnabled(uri)) closeInlinePanel();
                 if (uri == m_activeUri && !m_extensions->isEnabled(uri)) {
                     disarm();
@@ -239,6 +283,7 @@ public:
             });
             m_extensions->manifestListChanged().onNotify(this, [this]() {
                 m_preferenceLeases.clear();
+                refreshScoreDisplayColors();
                 closeInlinePanel();
                 disarm();
                 if (!m_activeUri.isValid()) refreshViews();
@@ -248,11 +293,37 @@ public:
 
     std::unique_ptr<mu::notation::INotationViewInputHook> create(mu::notation::IControlledView& view) override
     {
-        auto state = std::make_shared<ViewRouter::State>(ViewRouter::State { view, {}, {}, false, {}, {}, {}, false });
+        auto state = std::make_shared<ViewRouter::State>(ViewRouter::State { view, {}, {}, false, {}, {}, {}, false, scoreDisplayColors(), rectangleSelectionButtons(), {} });
         std::erase_if(m_views, [](const auto& weak) { return weak.expired(); });
         m_views.push_back(state);
         apply(*state);
         return std::make_unique<ViewRouter>(std::move(state));
+    }
+
+    enum class PointerNoteInputPolicy { Native, Release, Exclusive };
+
+    static bool contributionPreferenceEnabled(const muse::extensions::Manifest& manifest, const char* contribution,
+                                               const muse::Uri& owner)
+    {
+        const auto rule = manifest.contributes.find(contribution);
+        if (rule == manifest.contributes.end() || rule->second.size() != 1) return false;
+        const auto& row = rule->second.front();
+        if (row.size() == 1) return row.contains("behavior"); // Legacy unconditional declaration.
+        if (row.size() != 2 || !row.contains("behavior") || !row.contains("setting")) return false;
+        return scopedBooleanPreferenceEnabled(scopedBundleSettingsPath(owner.toString()), row.at("setting").toQString());
+    }
+
+    static PointerNoteInputPolicy pointerNoteInputPolicy(const muse::extensions::Manifest& manifest)
+    {
+        const auto transition = manifest.contributes.find("pointerOnNoteInput");
+        if (transition == manifest.contributes.end() || transition->second.size() != 1) return PointerNoteInputPolicy::Native;
+        const auto& row = transition->second.front();
+        if (!row.contains("behavior") || row.size() > 2 || (row.size() == 2 && !row.contains("setting")))
+            return PointerNoteInputPolicy::Native;
+        const auto behavior = row.at("behavior").toQString();
+        if (behavior == QStringLiteral("release")) return PointerNoteInputPolicy::Release;
+        if (behavior == QStringLiteral("exclusive")) return PointerNoteInputPolicy::Exclusive;
+        return PointerNoteInputPolicy::Native;
     }
 
     bool activate(const muse::api::ApiContext& caller, const QString& script, const QString& toolOption, bool toggle,
@@ -269,6 +340,19 @@ public:
             && m_inputSource == inputSource && m_customInputOverlay == customInputOverlay) {
             if (toggle) disarm();
             return !toggle;
+        }
+        if (inputSource == ScriptInputSource::Pointer
+            && pointerNoteInputPolicy(m_extensions->manifest(uri)) == PointerNoteInputPolicy::Exclusive
+            && contributionPreferenceEnabled(m_extensions->manifest(uri), "pointerOnNoteInput", uri)) {
+            // End native entry only for an authorized, newly armed ordinary pointer tool.
+            // Unlike dispatching repeated Escape, this preserves the score selection.
+            const auto notation = m_project->currentNotation();
+            const auto interaction = notation ? notation->interaction() : nullptr;
+            const auto input = interaction ? interaction->noteInput() : nullptr;
+            if (input && input->isNoteInputMode()) {
+                input->endNoteInput();
+                if (input->isNoteInputMode()) return false;
+            }
         }
         m_activeUri = uri;
         m_script = muse::io::path_t(asset->relative);
@@ -390,6 +474,8 @@ public:
                 scoreEdits = std::make_unique<StaffNotationEdits>(m_project, selectedEnding, std::move(playback));
             }
             if (!scoreEdits->available()) {
+                if (qEnvironmentVariableIsSet("REPRISE_RANGE_QA") && (selectedMarkRange || selectedAnnotationAnchor))
+                    LOGI() << "Range QA: marking editor rejected its selection scope";
                 return false;
             }
             scoreEdits->setStockPaletteContext(context);
@@ -734,6 +820,42 @@ private:
     }
     muse::async::Notification activeToolChanged() const override { return m_activeToolChanged; }
 
+    mu::engraving::rendering::PaintOptions::DefaultItemColorOverride scoreDisplayColors()
+    {
+        const auto owner = installedPreferenceAuthority(installedProduct);
+        if (!owner.check || !owner.check() || !m_extensions) return {};
+        const auto uri = muse::Uri(installedProduct.uri);
+        const auto settings = ScopedBundleSettings(scopedBundleSettingsPath(installedProduct.uri)).read()
+                              .value(QStringLiteral("value")).toMap();
+        return DeclaredScoreDisplayColors::from(m_extensions->manifest(uri), settings.value(QStringLiteral("scoreDisplayColors")).toMap());
+    }
+
+    Qt::MouseButtons rectangleSelectionButtons()
+    {
+        const auto owner = installedPreferenceAuthority(installedProduct);
+        if (!owner.check || !owner.check() || !m_extensions) return {};
+        const muse::Uri uri(installedProduct.uri);
+        const auto& manifest = m_extensions->manifest(uri);
+        Qt::MouseButtons buttons;
+        if (contributionPreferenceEnabled(manifest, "leftRectangleSelection", uri)) buttons |= Qt::LeftButton;
+        if (contributionPreferenceEnabled(manifest, "rightRectangleSelection", uri)) buttons |= Qt::RightButton;
+        return buttons;
+    }
+
+    void refreshScoreDisplayColors()
+    {
+        const auto colors = scoreDisplayColors();
+        const auto rectangleButtons = rectangleSelectionButtons();
+        for (const auto& weak : m_views) {
+            if (const auto state = weak.lock()) {
+                state->rectangleButtons = rectangleButtons;
+                if (!colors && !state->displayColors) continue;
+                state->displayColors = colors;
+                state->view.scheduleRedraw();
+            }
+        }
+    }
+
     void refreshViews()
     {
         m_activeToolChanged.notify();
@@ -756,6 +878,7 @@ private:
 
     std::shared_ptr<ScriptedPointerTool> profilePointer(ViewRouter::State& state)
     {
+        state.profileCancel = {};
         if (!m_shortcuts || !m_profiles || !m_configuration || !m_project) return {};
         const auto authority = installedPreferenceAuthority(installedProduct);
         if (!authority.check || !authority.check()) return {};
@@ -764,7 +887,9 @@ private:
         const auto it = winner.contributes.find("reprise.profile-pointer.v1");
         if (it == winner.contributes.end() || it->second.size() != 1) return {};
         const auto& row = it->second.front();
-        if (row.size() != 3 || !row.contains("profile") || !row.contains("script") || !row.contains("modifiers")) return {};
+        const bool hasCancel = row.contains("cancelShortcut") && row.contains("cancelAction");
+        if (row.size() != (hasCancel ? 5 : 3)
+            || !row.contains("profile") || !row.contains("script") || !row.contains("modifiers")) return {};
         const auto profile = row.at("profile").toQString();
         const auto script = row.at("script").toQString();
         if (row.at("modifiers").toQString() != QStringLiteral("score")) return {};
@@ -776,10 +901,52 @@ private:
         auto tool = std::make_shared<ScriptedPointerTool>(state.view, *m_configuration, m_project, m_extensions,
             uri, muse::io::path_t(script), QString(), asset->storageId.toStdString(), ScriptInputSource::Pointer);
         const std::weak_ptr<muse::shortcuts::ICommandShortcutsRegister> shortcuts = m_shortcuts;
-        tool->enableProfileGestures([live = authority.check, shortcuts, token]() {
+        const auto live = [check = authority.check, shortcuts, token]() {
             const auto binding = shortcuts.lock();
-            return binding && binding->currentPresetName() == token && live();
-        });
+            return binding && binding->currentPresetName() == token && check();
+        };
+        tool->enableProfileGestures(live);
+        static const bool keyInstallQa = QCoreApplication::arguments().contains(QStringLiteral("--debug"));
+        if (keyInstallQa) LOGI() << "Range QA: profile registration; cancel declared=" << hasCancel;
+        if (hasCancel) {
+            const auto text = row.at("cancelShortcut").toQString();
+            const auto key = QKeySequence::fromString(text, QKeySequence::PortableText);
+            const auto action = row.at("cancelAction").toQString().toStdString();
+            const auto target = winner.action(action);
+            const bool validKey = key.count() == 1 && key.toString(QKeySequence::PortableText) == text
+                                  && key != QKeySequence(Qt::Key_Escape);
+            const bool macro = target.isValid() && target.type == muse::extensions::ExtensionType::Macros && !target.modal;
+            const auto actionAsset = containedInstalledAction(authority.root, target.path.toQString(), installedProductModules);
+            if (keyInstallQa) {
+                LOGI() << "Range QA: profile cancel registration; shortcut=" << validKey << "; macro=" << macro
+                       << "; installed script=" << bool(actionAsset)
+                       << "; relative script=" << QDir(authority.root).relativeFilePath(target.path.toQString());
+            }
+            if (validKey && macro && actionAsset) {
+                state.profileCancel = [live, shortcuts, key, sequence = text.toStdString(),
+                                       weak = weak_from_this(), uri, action, manifestPath = winner.path,
+                                       actionPath = target.path](const QKeyEvent& event) {
+                    if (QKeySequence(event.keyCombination()) != key || !live()) return false;
+                    const auto binding = shortcuts.lock();
+                    const auto self = weak.lock();
+                    if (!binding || !self) return false;
+                    // Do not register this chord globally: native Cancel also acts in text editing.
+                    // A live (including user-defined) shortcut or multi-stroke prefix wins.
+                    if (!binding->shortcutsForSequence(sequence).empty()) return false;
+                    for (const auto& shortcut : binding->shortcuts()) {
+                        for (const auto& registered : shortcut.sequences) {
+                            const auto candidate = QKeySequence::fromString(QString::fromStdString(registered), QKeySequence::PortableText);
+                            if (key.matches(candidate) == QKeySequence::PartialMatch
+                                || candidate.matches(key) == QKeySequence::PartialMatch) return false;
+                        }
+                    }
+                    const auto& active = self->m_extensions->manifest(uri);
+                    if (!active.isValid() || active.path != manifestPath || active.action(action).path != actionPath) return false;
+                    if (event.type() == QEvent::KeyPress && !event.isAutoRepeat()) self->m_extensions->perform(uri, action);
+                    return true;
+                };
+            }
+        }
         return tool;
     }
 #endif
@@ -798,15 +965,13 @@ private:
         if (m_activeUri.isValid()) {
             const auto& manifest = m_extensions->manifest(m_activeUri);
             state.ordinaryPointer = m_inputSource == ScriptInputSource::Pointer;
-            const auto transition = manifest.contributes.find("pointerOnNoteInput");
             // Only the already-authorized active lease may request release.
-            if (state.ordinaryPointer && transition != manifest.contributes.end() && transition->second.size() == 1
-                && transition->second.front().size() == 1 && transition->second.front().contains("behavior")
-                && transition->second.front().at("behavior").toQString() == QStringLiteral("release")) {
+            if (state.ordinaryPointer && pointerNoteInputPolicy(manifest) != PointerNoteInputPolicy::Native) {
                 state.releasePointerOnNoteEntry = [weak = weak_from_this(), owner = m_activeUri, script = m_script]() {
                     const auto self = weak.lock();
                     if (!self || self->m_activeUri != owner || self->m_script != script
-                        || self->m_inputSource != ScriptInputSource::Pointer || !self->m_extensions->isEnabled(owner)) return;
+                        || self->m_inputSource != ScriptInputSource::Pointer || !self->m_extensions->isEnabled(owner)
+                        || !contributionPreferenceEnabled(self->m_extensions->manifest(owner), "pointerOnNoteInput", owner)) return;
                     // Closing a corresponding inline dock is distinct from touching a modal editor.
                     if (self->m_inlineUri == self->m_activeUri && self->m_inlineStorageScope == self->m_storageScope) {
                         self->closeInlinePanel();
@@ -819,10 +984,12 @@ private:
             if (m_commands && offer != manifest.contributes.end() && offer->second.size() == 1) {
                 const auto& policy = offer->second.front();
                 const auto behavior = policy.find("behavior");
-                if (policy.size() == 1 && behavior != policy.end() && behavior->second.toQString() == QStringLiteral("release-and-clear")) {
+                if ((policy.size() == 1 || (policy.size() == 2 && policy.contains("setting")))
+                    && behavior != policy.end() && behavior->second.toQString() == QStringLiteral("release-and-clear")) {
                     state.escape = [weak = weak_from_this(), owner = m_activeUri](bool pressed) {
                         const auto self = weak.lock();
-                        if (!self || self->m_activeUri != owner) return false;
+                        if (!self || self->m_activeUri != owner
+                            || !contributionPreferenceEnabled(self->m_extensions->manifest(owner), "toolEscape", owner)) return false;
                         if (pressed) {
                             if (self->m_inlineUri == owner && self->m_inlineStorageScope == self->m_storageScope) self->closeInlinePanel();
                             else self->disarm();

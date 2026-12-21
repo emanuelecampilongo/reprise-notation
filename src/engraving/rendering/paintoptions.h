@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include <functional>
 #include "types/color.h"
 
 namespace mu::engraving {
@@ -38,5 +39,9 @@ struct PaintOptions
     bool ignoreDisplayedDefaultColor = false;
 
     std::function<muse::Color(const EngravingItem* item, muse::Color defaultColor)> overrideItemColor;
+
+    // Editing-view substitution, only for visible unselected items using their default ink.
+    using DefaultItemColorOverride = std::function<muse::Color(const EngravingItem&, muse::Color, bool inverted)>;
+    DefaultItemColorOverride overrideDefaultItemColor;
 };
 }

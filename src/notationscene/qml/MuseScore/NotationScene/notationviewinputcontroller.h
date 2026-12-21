@@ -153,7 +153,8 @@ public:
 
     void pinchToZoom(qreal scaleFactor, const QPointF& pos);
     void wheelEvent(QWheelEvent* event);
-    void mousePressEvent(QMouseEvent* event);
+    void mousePressEvent(QMouseEvent* event, Qt::MouseButtons rectangleButtons = {});
+    void finishRightRectangle();
     void mouseMoveEvent(QMouseEvent* event);
     void mouseReleaseEvent(QMouseEvent* event);
     void mouseDoubleClickEvent(QMouseEvent* event);
@@ -246,6 +247,8 @@ private:
             DragOutgoingElement,
             DragOutgoingRange,
             PasteRangeOnRelease,
+            LeftRectangle,
+            RightRectangle,
             Other,
             Nothing
         } dragAction = Other;

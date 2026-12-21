@@ -57,6 +57,24 @@ Item {
             tile.clicked(null)
         }
 
+        function test_collapsedSectionReleasesTilesAndKeepsOtherSections() {
+            const header = findChild(picker, "expressionSection_dynamic")
+            const tiles = findChild(picker, "expressionPrimaryTiles_dynamic")
+            const tempo = findChild(picker, "expressionPrimaryTiles_tempo")
+            verify(header && tiles && tempo && tiles.count > 0 && tempo.count > 0)
+            const beforeWrites = port.writes
+            const tempoCount = tempo.count
+            const order = Array.from({length: tiles.count}, (_, i) => tiles.itemAt(i).objectName)
+            header.clicked(null)
+            tryCompare(tiles, "count", 0)
+            verify(!tiles.itemAt(0))
+            compare(tempo.count, tempoCount)
+            header.clicked(null)
+            tryCompare(tiles, "count", order.length)
+            compare(Array.from({length: tiles.count}, (_, i) => tiles.itemAt(i).objectName), order)
+            compare(port.writes, beforeWrites)
+        }
+
         function test_sectionsStartOpenAndMoreDoesNotReplaceGrid() {
             verify(findChild(picker, "dynamic_sfz").visible)
             verify(findChild(picker, "expression_cantabile").visible)

@@ -6,6 +6,20 @@ const policy = createTransientEntryPolicy(createAlphabeticPitchPolicy());
 let midiLatch = null;
 let midiGroups = [];
 
+// A checked preference is the default. The script session captures its own
+// setting before Qt asks whether this tool intercepts native pointer input.
+function prefersCursorOnlyPointer() {
+    try {
+        const tools = require("MuseApi.NotationGestures");
+        if (tools && typeof tools.scopedToolPreferences === "function")
+            return tools.scopedToolPreferences("computer-keyboard.js")?.cursorOnlyPointer !== false;
+    } catch (error) {
+        // Keep the installed default when the optional host API is unavailable.
+    }
+    return true;
+}
+const cursorOnlyPointer = prefersCursorOnlyPointer();
+
 function cursorEditKey(phase, key, plain, keypad, repeat, eligible, token, snapshot) {
     if (!eligible || !snapshot || snapshot.windows !== true || snapshot.alternateModifier
         || (phase !== "override" && phase !== "press")) return false;
@@ -27,6 +41,13 @@ function cursorEditKey(phase, key, plain, keypad, repeat, eligible, token, snaps
     } else if (plain && ((key === "R" && !pitchRegister) || (snapshot.heldMidiMode && key === "Backspace"))) {
         kind = "replace-cursor-chord-with-rest";
         if (snapshot.entryIsChord === true) edit = {mode:key === "R" ? "entire-chord" : "singleton-chord"};
+    } else if (key === "9" && snapshot.ctrl === true && !snapshot.shift
+               && snapshot.nativeRhythmicOverride === "Ctrl+9") {
+        // Only displace the live stock nonuplet in this lease. An unsupported
+        // cursor is a no-op, never an unrelated rhythm edit.
+        kind = "cycle-aligned-note-spelling";
+        const displayedStep = policy.pitchStep();
+        if (snapshot.entryCanCycleSpelling === true && Number.isInteger(displayedStep)) edit = {displayedStep};
     } else if (plain && key === "9") {
         kind = "cycle-note-spelling";
         if (snapshot.entryCanCycleSpelling === true) edit = {both:false};
@@ -211,8 +232,10 @@ function inputOverlay(g) {
 }
 
 exports = {
-    begin, move, finish, inputOverlay, pointerInNoteInput:true, noteInputPointerPolicy:"cursor-only",
+    begin, move, finish, inputOverlay, pointerInNoteInput:cursorOnlyPointer,
+    noteInputPointerPolicy:cursorOnlyPointer ? "cursor-only" : "native",
     usesScopedKeyboardState:true, rhythmKey,
+    scopedRhythmicNativeOverrides:{"Ctrl+9":"command://notation/add-nonuplet"},
     fixedMidiBatch, rhythmicEntryResult:policy.entryResult,
     inputReset:()=>{ startingPoint = null; midiLatch = null; midiGroups = []; policy.reset(); }
 };

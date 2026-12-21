@@ -7,10 +7,15 @@
 #include <QEvent>
 
 #include "draw/types/geometry.h"
+#include "engraving/rendering/paintoptions.h"
 
 #include "modularity/imoduleinterface.h"
 
 class QKeyEvent;
+
+namespace mu::engraving {
+class EngravingItem;
+}
 
 namespace mu::notation {
 class IControlledView;
@@ -49,6 +54,11 @@ public:
     virtual bool handleNoteEntryKey(const QKeyEvent&) { return false; }
     virtual NoteInputPointerPolicy noteInputPointerPolicy() { return NoteInputPointerPolicy::Native; }
     virtual std::vector<muse::RectF> noteInputOverlay(const NoteInputOverlayGeometry&) { return {}; }
+    virtual engraving::rendering::PaintOptions::DefaultItemColorOverride scoreDisplayColors() const { return {}; }
+    // Opt into an edit-view marker for an actually selected item.
+    virtual bool selectedItemOverlay(const engraving::EngravingItem&) const { return false; }
+    // Native rectangle selection can be enabled for additional mouse buttons.
+    virtual Qt::MouseButtons rectangleSelectionButtons() const { return {}; }
     virtual void cancelGesture() = 0;
     virtual void mouseUngrabbed() = 0;
 };

@@ -53,9 +53,16 @@ std::vector<StaffKeys> scopedStaves(const Score& score, const Fraction& start, c
     }
     std::vector<StaffKeys> targets;
     for (Staff* staff : score.staves()) {
-        // The native key setter updates following instrument-change signatures;
-        // exclude these scores here rather than rewriting beyond the boundary.
-        if (!staff->part() || staff->part()->instruments().size() != 1 || staff->staffList().size() != 1) {
+        if (!staff->part() || staff->part()->instruments().empty() || staff->staffList().size() != 1) {
+            return {};
+        }
+        // A distant instrument change need not block a bounded signature
+        // change. Preserve the active timbre/transposition across both write
+        // points, including a change exactly at the restore boundary.
+        const auto& instruments = staff->part()->instruments();
+        auto change = instruments.lower_bound(start.ticks());
+        if (change == instruments.begin() && change->first <= 0) ++change;
+        if (change != instruments.end() && change->first <= end.ticks()) {
             return {};
         }
         const bool percussion = staff->isDrumStaff(start);
@@ -76,6 +83,15 @@ std::vector<StaffKeys> scopedStaves(const Score& score, const Fraction& start, c
             || (internal != list->end() && internal->first < end.ticks())) {
             return {};
         }
+        if (boundary && staff->currentKeyTick(end) != end) {
+            // The restore is written first. The native key setter would also
+            // update a tail of instrument-derived signatures before the next
+            // explicit key. Reject before modifying anything outside the span.
+            const int next = list->nextKeyTick(end.ticks());
+            if (next != -1 && list->key(next).forInstrumentChange()) {
+                return {};
+            }
+        }
         targets.push_back({staff, before, after});
     }
     return targets;
@@ -94,7 +110,10 @@ KeyRangeResult transposePreflight(const Score& score, const Fraction& start, con
     for (const auto& entry : staves) {
         const auto* primary = entry.staff->primaryStaff();
         const auto origin = Fraction(0, 1);
-        if (!standardKey(entry.before) || !entry.staff->isPitchedStaff(start)
+        // This change broadens signature-only edits, not the much stricter
+        // native transpose preflight.
+        if (entry.staff->part()->instruments().size() != 1
+            || !standardKey(entry.before) || !entry.staff->isPitchedStaff(start)
             || entry.before.concertKey() != source || entry.staff->isDrumStaff(origin)
             || (primary && primary->isDrumStaff(origin))) {
             return KeyRangeResult::TransposeUnavailable;

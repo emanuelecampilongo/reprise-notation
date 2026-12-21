@@ -16,6 +16,8 @@ A host binding may validate who calls it, where the script or form belongs, whet
 
 Watch the difference between state changes and score edits. Armed state, highlights and captured targets are transient. A completed native mutation may create one Undo entry; failed validation, Escape and abandoned previews must not. Never hold a callback's event token until another unrelated event, or reuse an offer from a previous document.
 
+Some operations narrow eligibility to the master score without linked parts. These are operation-specific Reprise checks, not a restriction on ordinary MuseScore editing. Verify both the full-score and linked-part paths, including a rejected edit leaving existing notation and Undo history unchanged.
+
 For a concrete walkthrough, follow the selection-based clef and duration preview in the [workshops](workshops.md). To test a negative result, move the target while the editor is open and verify the edit does not silently land on the newly selected measure.
 
 ## 3. Optional import uses a separate reader pipeline
@@ -30,12 +32,16 @@ The optional Finale bundle uses the generic protected reader registry. The helpe
 
 | Preserved in supported cases | Still limited |
 | --- | --- |
-| Notes, rhythms and supported voices, ties, written slurs and grace slashes (isolated supported cases). | Complex voice/part structures, instrument identity and transposition may differ. The lower piano staff can retain the fallback label `Staff 3`; a correctly named/bracketed pair is not assumed. |
+| Notes, rhythms and supported voices, ties, written slurs and grace slashes (isolated supported cases). | Complex voice/part structures, instrument identity and transposition may differ. The converter combines clearly identified two-staff piano groups; unfamiliar groups can still retain generic or split staff labels. |
 | Assigned note lyrics, recognized written tempo expressions, common dynamics, and supported explicitly mapped articulations and accidental display marks. | Not every text, custom symbol, expression or accidental policy is represented. Printed tempo and playback are separate checks. |
-| Validated system/page break boundaries at the corresponding measures, conventional repeat start/end barlines, and supported standard barlines. | Break boundaries are not page geometry. Full layout/position fidelity, custom jumps and alternate endings (voltas) are not claimed. |
+| Validated system/page break boundaries at the corresponding measures, conventional repeat start/end barlines, and supported standard barlines. | Break boundaries are not page geometry. Conventional first and second endings are supported, but full layout/position fidelity and custom jumps or ending logic are not claimed. |
 
-**Verification boundary.** Nine automated converter test groups passed for 1.3.174. Integrated Windows GUI verification covered the supplied *La Danza* source opening from a copy, saving as a new MSCZ, and reopening that MSCZ. It did not verify audible playback, arbitrary scores, or every automated converter case end-to-end. Use a copy of the exact source for comparisons and check staff grouping, lyrics, directions and repeats visually; keep the original and the new MSCZ separately.
+**Verification boundary.** An automated helper fixture does not establish that the registered format opens in the shipped app, and a successful GUI open does not establish engraving or audible playback fidelity. Test the packaged helper and the Windows file route separately. Open a copy, save and reopen the result as a new MSCZ, and compare staff grouping, written and concert pitch, lyrics, directions and repeats against the Finale source.
 
+
+## Draft settings and preference pages
+
+The host owns the Preferences dialog and the bundle-specific settings store. The installed bundle owns the four page labels, which groups appear, and the active-tab presentation. Tab selection and expanded groups are transient; switching pages must not write plugin options. The page reads and writes a shared draft for durable preferences. Test switching tabs with an unapplied toggle, then verify both Cancel (no durable write) and OK (only the edited key changes). Keep existing persisted keys when moving a control to another page.
 
 ## Toolbar labels and overflow
 

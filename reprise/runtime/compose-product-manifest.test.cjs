@@ -56,7 +56,8 @@ test("one identity, distinct action codes and one included settings contribution
         offer.code === "clef-picker-edit-selection" && offer.source === "clef-picker/measure-gesture.js"));
     assert.deepEqual(manifest.contributes.pointerDispatch.filter(offer => offer.source === "product-info/finale-pointer.js").map(row => row.code), [
         "clef-picker-edit-selection", "key-picker-edit-selection", "meter-picker-edit-selection",
-        "metatools-articulation-picker", "metatools-expression-picker"
+        "metatools-articulation-picker", "metatools-expression-picker",
+        "metatools-select-articulation-tool", "metatools-select-expression-tool", "smart-slur-select-tool"
     ]);
     assert.equal(manifest.actions[1].type, "form");
     assert.equal(manifest.actions[1].modal, true);
@@ -76,8 +77,12 @@ test("one identity, distinct action codes and one included settings contribution
     ]);
     assert.deepEqual(manifest.contributes.toolbarIcons.map(icon => icon.code), buttons.map(action => action.code));
     assert.deepEqual(manifest.contributes.toolbarLayout, [{style: "stacked", density: "compact"}]);
-    assert.deepEqual(manifest.contributes.toolEscape, [{behavior: "release-and-clear"}]);
-    assert.deepEqual(manifest.contributes.pointerOnNoteInput, [{behavior: "release"}]);
+    for (const button of ["left", "right"]) {
+        const field = button + "RectangleSelection";
+        assert.deepEqual(manifest.contributes[field], [{behavior: "rectangle", setting: "finaleBehaviors." + field}]);
+    }
+    assert.deepEqual(manifest.contributes.toolEscape, [{behavior: "release-and-clear", setting: "finaleBehaviors.escapeToSelection"}]);
+    assert.deepEqual(manifest.contributes.pointerOnNoteInput, [{behavior: "exclusive", setting: "finaleBehaviors.exclusiveNoteInput"}]);
     assert.deepEqual(manifest.contributes.toolbarVisibility, [{
         hideAllKey: "hideRepriseToolbar", actionOverridesKey: "toolbarButtonOverrides", moduleHiddenActionsKey: "hiddenToolbarActions"
     }]);

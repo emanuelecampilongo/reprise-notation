@@ -3,6 +3,10 @@
     "scope": "NOTATION",
     "shortcuts": [
       {
+        "command": "command://notation/add-note/insert-chord/a",
+        "sequences": []
+      },
+      {
         "command": "command://notation/set-duration/longa",
         "sequences": []
       },
@@ -110,6 +114,22 @@
       {
         "command": "command://notation/add-lyrics",
         "sequences": []
+      },
+      {
+        "command": "command://notation/add-to-selection/begin-system",
+        "sequences": ["Ctrl+Shift+Home"]
+      },
+      {
+        "command": "command://notation/add-to-selection/end-system",
+        "sequences": ["Ctrl+Shift+End"]
+      },
+      {
+        "command": "command://notation/add-to-selection/begin-score",
+        "sequences": ["Shift+Home"]
+      },
+      {
+        "command": "command://notation/add-to-selection/end-score",
+        "sequences": ["Shift+End"]
       }
     ]
   },

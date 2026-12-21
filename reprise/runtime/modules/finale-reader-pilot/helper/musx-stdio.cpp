@@ -2,6 +2,8 @@
 // Plugin-side research CLI. stdin = bounded raw container bytes; stdout = MusicXML
 // iff successful; stderr = fixed description; no paths, process launch or networking.
 #include <algorithm>
+#include <cmath>
+#include <charconv>
 #include <cstdint>
 #include <array>
 #include <iostream>
@@ -32,8 +34,23 @@ using namespace musx::dom;
 using musx::util::Fraction;
 using Tick = int64_t;
 enum class AccidentalDisplay { Automatic, Forced, Parenthesized };
-struct Pitch { char step; int alter; int octave; bool tieStart; bool tieEnd; AccidentalDisplay display; };
-enum class Mark { Accent, Staccato, Tenuto, Staccatissimo, Marcato, DetachedLegato, Fermata };
+struct WrittenPitch { char step; int alter; int octave; AccidentalDisplay display; };
+struct Pitch {
+    char step;
+    int alter;
+    int octave;
+    bool tieStart;
+    bool tieEnd;
+    AccidentalDisplay display;
+    std::optional<WrittenPitch> written;
+};
+struct Transpose { int diatonic; int chromatic; };
+struct StandardSound {
+    std::string_view name;
+    std::string_view musicXmlSound;
+    int midiProgram; // MusicXML is one-based.
+};
+enum class Mark { Accent, Staccato, Tenuto, Staccatissimo, Marcato, DetachedLegato, Fermata, Trill };
 enum class Placement { Automatic, Above, Below };
 struct WrittenMark { Mark mark; Placement placement; bool operator==(const WrittenMark&) const = default; };
 struct SlurMark { int number; bool start; CurveContourDirection placement; };
@@ -60,6 +77,7 @@ struct Event {
     std::vector<WrittenMark> marks;
     std::vector<LyricMark> lyrics;
     bool graceSlash = false;
+    std::vector<std::string_view> beams;
 };
 using Voices = std::map<int, std::vector<Event>>;
 struct Meter {
@@ -78,7 +96,12 @@ struct Meter {
 };
 struct Key { int fifths; bool minor; bool hidden; bool operator==(const Key&) const = default; };
 struct Clef { char sign; int line; int octave; bool operator==(const Clef&) const = default; };
-struct Attributes { std::optional<Key> key; std::optional<Clef> clef; };
+struct Attributes {
+    std::optional<Key> key;
+    std::optional<Clef> clef;
+    std::optional<Key> writtenKey;
+    std::optional<Clef> writtenClef;
+};
 struct Staff {
     int id;
     std::map<int, Voices> measures;
@@ -89,6 +112,11 @@ struct Staff {
     bool showName = true;
     bool hasExplicitName = false;
     bool hasExplicitAbbreviation = false;
+    bool hasSourceTransposition = false;
+    std::optional<Transpose> transpose;
+    std::optional<StandardSound> standardSound;
+    std::set<std::string> concertPitchLosses;
+    std::set<std::string> writtenPitchLosses;
 };
 using Losses = std::set<std::string>;
 
@@ -223,16 +251,19 @@ struct WrittenBarlines {
     bool forwardRepeat = false;
     int backwardPasses = 0;
     std::string_view rightStyle;
+    int startEnding = 0;
+    int endEnding = 0;
+    bool openEnding = false;
 };
 
-WrittenBarlines convertBarlines(const DocumentPtr& doc, const MusxInstance<others::Measure>& measure, Losses& losses)
+WrittenBarlines convertBarlines(const DocumentPtr& doc, const MusxInstance<others::Measure>& measure,
+                                bool drawFinalBarline, Losses& losses)
 {
     using Bar = others::Measure::BarlineType;
     using Action = others::RepeatActionType;
     using Trigger = others::RepeatTriggerType;
     WrittenBarlines result;
     result.forwardRepeat = measure->forwardRepeatBar;
-    if (measure->hasEnding) losses.insert("repeat-endings-not-preserved");
     if (measure->hasTextRepeat) losses.insert("repeat-text-markers-and-jumps-not-preserved");
     if (measure->backwardsRepeatBar) {
         const auto backward = doc->getOthers()->get<others::RepeatBack>(SCORE_PARTID, measure->getCmper());
@@ -242,8 +273,6 @@ WrittenBarlines convertBarlines(const DocumentPtr& doc, const MusxInstance<other
             && backward->passNumber >= 2 && backward->passNumber <= 32 && !backward->resetOnAction
             && !backward->hidden && !backward->individualPlacement && !backward->staffList) {
             result.backwardPasses = backward->passNumber;
-        } else {
-            losses.insert("custom-backward-repeat-not-preserved");
         }
     }
     const auto left = measure->leftBarlineType;
@@ -252,41 +281,129 @@ WrittenBarlines convertBarlines(const DocumentPtr& doc, const MusxInstance<other
     }
     if (result.backwardPasses) return result;
     switch (measure->barlineType) {
-    case Bar::Normal: break;
+    case Bar::Normal:
+        if (drawFinalBarline) result.rightStyle = "light-heavy";
+        break;
+    case Bar::OptionsDefault:
+        if (drawFinalBarline) result.rightStyle = "light-heavy";
+        break;
     case Bar::Double: result.rightStyle = "light-light"; break;
     case Bar::Final: result.rightStyle = "light-heavy"; break;
     case Bar::Solid: result.rightStyle = "heavy"; break;
     case Bar::Dashed: result.rightStyle = "dashed"; break;
     case Bar::Tick: result.rightStyle = "tick"; break;
     // The pinned DOM uses None also for an absent barline field.
-    case Bar::None: case Bar::Custom: case Bar::OptionsDefault:
+    case Bar::None: case Bar::Custom:
         losses.insert("special-right-barline-not-preserved");
         break;
     }
     return result;
 }
 
-void writeBarline(std::ostream& out, const WrittenBarlines& barline, bool start)
+
+void addConventionalEndings(const DocumentPtr& doc,
+                            const MusxInstanceList<others::Measure>& measures,
+                            std::map<int, WrittenBarlines>& barlines, Losses& losses)
 {
-    if (start) {
-        if (barline.forwardRepeat) {
-            out << "<barline location=\"left\"><bar-style>heavy-light</bar-style><repeat direction=\"forward\"/></barline>\n";
+    using Action = others::RepeatActionType;
+    using Trigger = others::RepeatTriggerType;
+    const auto others = doc->getOthers();
+    const auto ending = [&](int id) { return others->get<others::RepeatEndingStart>(SCORE_PARTID, id); };
+    const auto passIs = [&](int id, int pass) {
+        const auto list = others->get<others::RepeatPassList>(SCORE_PARTID, id);
+        return list && list->values == std::vector<int>{pass};
+    };
+    const auto plain = [&](const auto& e) {
+        if (!e || e->hidden || e->trigger != Trigger::OnPass || e->jumpIfIgnoring) return false;
+        const auto custom = others->get<others::RepeatEndingText>(SCORE_PARTID, e->getCmper());
+        return !custom || custom->text.empty();
+    };
+    int forward = 0;
+    for (std::size_t i = 0; i < measures.size(); ++i) {
+        if (measures[i]->forwardRepeatBar) forward = measures[i]->getCmper();
+        if (!forward || !measures[i]->hasEnding) continue;
+        const int first = measures[i]->getCmper();
+        const auto a = ending(first);
+        if (!plain(a) || !passIs(first, 1)
+            || (a->jumpAction != Action::JumpAuto && a->jumpAction != Action::JumpAbsolute
+                && a->jumpAction != Action::JumpRelative)) continue;
+        for (auto k = i; k + 1 < measures.size() && k - i < 128; ++k) {
+            const auto& m = measures[k];
+            if (m->hasTextRepeat || (k != i && (m->hasEnding || m->forwardRepeatBar))) break;
+            if (!m->backwardsRepeatBar) continue;
+            const int last = m->getCmper();
+            const int second = measures[k + 1]->getCmper();
+            const auto b = ending(second);
+            const auto back = others->get<others::RepeatBack>(SCORE_PARTID, last);
+            // Finale's internal always-jump is finite only because pass 2 skips
+            // this first ending and the repeat end inside it. Verify the whole
+            // pair; do not model standalone Always or jump-to-marker as a repeat.
+            if (!plain(b) || !passIs(second, 2) || !measures[k + 1]->hasEnding
+                || measures[k + 1]->backwardsRepeatBar || measures[k + 1]->forwardRepeatBar
+                || measures[k + 1]->hasTextRepeat || a->calcTargetMeasure() != second
+                || !(b->jumpAction == Action::NoJump || (b->jumpAction == Action::JumpAbsolute && b->targetValue == 0))
+                || !back || back->hidden || back->resetOnAction || back->jumpAction != Action::JumpAuto
+                || back->calcTargetMeasure() != forward
+                || !((back->trigger == Trigger::Always && back->passNumber == 0)
+                     || (back->trigger == Trigger::UntilPass && back->passNumber == 2))) break;
+            barlines.at(first).startEnding = 1;
+            barlines.at(last).endEnding = 1;
+            barlines.at(last).backwardPasses = 2;
+            auto& tail = barlines.at(second);
+            tail.startEnding = tail.endEnding = 2;
+            // Last ending from Finale's normal 1–2 setup has no closing hook
+            // in the native export. Per-system/individual offsets aren't translated.
+            tail.openEnding = true;
+            if (a->individualPlacement || b->individualPlacement || back->individualPlacement) {
+                losses.insert("repeat-ending-individual-layout-not-preserved");
+            }
+            i = k + 1;
+            forward = 0;
+            break;
         }
-    } else if (barline.backwardPasses) {
-        out << "<barline location=\"right\"><bar-style>light-heavy</bar-style><repeat direction=\"backward\" times=\""
-            << barline.backwardPasses << "\"/></barline>\n";
-    } else if (!barline.rightStyle.empty()) {
-        out << "<barline location=\"right\"><bar-style>" << barline.rightStyle << "</bar-style></barline>\n";
+    }
+    for (const auto& m : measures) {
+        const auto& line = barlines.at(m->getCmper());
+        if (m->hasEnding && !line.startEnding) losses.insert("repeat-endings-not-preserved");
+        if (m->backwardsRepeatBar && !line.backwardPasses) losses.insert("custom-backward-repeat-not-preserved");
     }
 }
+void writeBarline(std::ostream& out, const WrittenBarlines& barline, bool start, bool systemEndings)
+{
+    // Voltas are system objects in Reprise. Repeating the MusicXML ending
+    // on every part creates multiple native voltas at the exact same measures.
+    const int startEnding = systemEndings ? barline.startEnding : 0;
+    const int endEnding = systemEndings ? barline.endEnding : 0;
+    if (start) {
+        if (!barline.forwardRepeat && !startEnding) return;
+        out << "<barline location=\"left\">";
+        if (barline.forwardRepeat) out << "<bar-style>heavy-light</bar-style>";
+        if (startEnding) out << "<ending number=\"" << startEnding << "\" type=\"start\"/>";
+        if (barline.forwardRepeat) out << "<repeat direction=\"forward\"/>";
+    } else {
+        if (!barline.backwardPasses && !endEnding && barline.rightStyle.empty()) return;
+        out << "<barline location=\"right\">";
+        if (barline.backwardPasses) out << "<bar-style>light-heavy</bar-style>";
+        else if (!barline.rightStyle.empty()) out << "<bar-style>" << barline.rightStyle << "</bar-style>";
+        if (endEnding) {
+            out << "<ending number=\"" << endEnding << "\" type=\""
+                << (barline.openEnding ? "discontinue" : "stop") << "\"/>";
+        }
+        if (barline.backwardPasses) {
+            out << "<repeat direction=\"backward\" times=\"" << barline.backwardPasses << "\"/>";
+        }
+    }
+    out << "</barline>\n";
+}
 
-std::optional<Key> basicKey(const MusxInstance<KeySignature>& key, Losses& losses)
+std::optional<Key> basicKey(const MusxInstance<KeySignature>& key, Losses& losses,
+                            KeySignature::KeyContext context = KeySignature::KeyContext::Concert)
 {
     if (!key || key->keyless || !key->isBuiltIn() || key->calcEDODivisions() != 12) {
         losses.insert("keyless-or-custom-key-not-preserved");
         return {};
     }
-    const int fifths = key->getAlteration(KeySignature::KeyContext::Concert);
+    const int fifths = key->getAlteration(context);
     if (fifths < -7 || fifths > 7) {
         losses.insert("key-fifths-out-of-range");
         return {};
@@ -640,6 +757,7 @@ std::optional<Mark> supportedMark(const DocumentPtr& doc, const others::Articula
     case 0xE4AC: case 0xE4AD: return Mark::Marcato;
     case 0xE4B2: case 0xE4B3: return Mark::DetachedLegato;
     case 0xE4C0: case 0xE4C1: return Mark::Fermata;
+    case 0xE566: return Mark::Trill;
     default: return {};
     }
 }
@@ -681,11 +799,11 @@ void addWrittenMarks(const DocumentPtr& doc, const Entry& entry, Event& event, L
 
 void writeMarks(std::ostream& out, const std::vector<WrittenMark>& marks)
 {
-    const auto otherThanFermata = [](const auto& item) { return item.mark != Mark::Fermata; };
-    if (std::any_of(marks.begin(), marks.end(), otherThanFermata)) {
+    const auto isArticulation = [](const auto& item) { return item.mark != Mark::Fermata && item.mark != Mark::Trill; };
+    if (std::any_of(marks.begin(), marks.end(), isArticulation)) {
         out << "<articulations>";
         for (const auto& item : marks) {
-            if (!otherThanFermata(item)) continue;
+            if (!isArticulation(item)) continue;
             const char* tag = "";
             switch (item.mark) {
             case Mark::Accent: tag = "accent"; break;
@@ -694,7 +812,7 @@ void writeMarks(std::ostream& out, const std::vector<WrittenMark>& marks)
             case Mark::Staccatissimo: tag = "staccatissimo"; break;
             case Mark::Marcato: tag = "strong-accent"; break;
             case Mark::DetachedLegato: tag = "detached-legato"; break;
-            case Mark::Fermata: continue;
+            case Mark::Fermata: case Mark::Trill: continue;
             }
             out << '<' << tag;
             if (item.placement != Placement::Automatic) {
@@ -714,6 +832,18 @@ void writeMarks(std::ostream& out, const std::vector<WrittenMark>& marks)
             out << (item.placement == Placement::Above ? " type=\"upright\"" : " type=\"inverted\"");
         }
         out << ">normal</fermata>";
+    }
+    if (std::any_of(marks.begin(), marks.end(), [](const auto& item) { return item.mark == Mark::Trill; })) {
+        out << "<ornaments>";
+        for (const auto& item : marks) {
+            if (item.mark != Mark::Trill) continue;
+            out << "<trill-mark";
+            if (item.placement != Placement::Automatic) {
+                out << (item.placement == Placement::Above ? " placement=\"above\"" : " placement=\"below\"");
+            }
+            out << "/>";
+        }
+        out << "</ornaments>";
     }
 }
 
@@ -763,7 +893,34 @@ Tick ticks(Tick whole, const Fraction& value)
     return value.numerator() * (whole / value.denominator());
 }
 
-void writeNote(std::ostream& out, const Event& event, const Pitch* pitch, bool chord, int voice, Tick length, Tick whole)
+std::vector<std::string_view> writtenBeams(const EntryInfoPtr& info)
+{
+    const auto previous = info.getPreviousInBeamGroup();
+    const auto next = info.getNextInBeamGroup();
+    if (!previous && !next) return {};
+    const auto count = std::min(info.calcNumberOfBeams(), 8u);
+    const auto start = info.calcLowestBeamStart();
+    const auto end = info.calcLowestBeamEnd();
+    const auto stub = info.calcLowestBeamStub();
+    const auto& entry = info->getEntry();
+    if (entry->isHidden || entry->crossStaff || count == 0) return {};
+    std::vector<std::string_view> result;
+    for (unsigned level = 1; level <= count; ++level) {
+        if (stub && level >= stub) {
+            result.push_back(info.calcBeamStubIsLeft() ? "backward hook" : "forward hook");
+        } else if (start && level >= start) {
+            result.push_back("begin");
+        } else if (end && level >= end) {
+            result.push_back("end");
+        } else {
+            result.push_back("continue");
+        }
+    }
+    return result;
+}
+
+void writeNote(std::ostream& out, const Event& event, const Pitch* pitch, bool chord,
+               int voice, Tick length, Tick whole, int staffNumber)
 {
     out << "<note>";
     if (event.grace) {
@@ -811,6 +968,12 @@ void writeNote(std::ostream& out, const Event& event, const Pitch* pitch, bool c
                 << length / common << "</normal-notes></time-modification>";
         }
     }
+    if (staffNumber) out << "<staff>" << staffNumber << "</staff>";
+    if (!chord) {
+        for (std::size_t level = 0; level < event.beams.size(); ++level) {
+            out << "<beam number=\"" << level + 1 << "\">" << event.beams[level] << "</beam>";
+        }
+    }
     const bool writeSlurs = pitch && !chord && !event.slurs.empty();
     const bool writeArticulations = !chord && !event.marks.empty();
     if ((pitch && (pitch->tieStart || pitch->tieEnd || writeSlurs)) || writeArticulations) {
@@ -853,6 +1016,143 @@ void writeNote(std::ostream& out, const Event& event, const Pitch* pitch, bool c
     out << "</note>\n";
 }
 
+
+struct LineEnd {
+    Tick offset;
+    int octaves; // signed sounding-pitch difference; zero for a hairpin
+    const char* type;
+    int size;
+};
+using LineMap = std::map<std::pair<int, int>, std::vector<LineEnd>>;
+
+LineMap addWrittenLines(const DocumentPtr& doc, const std::vector<Meter>& meters,
+                        std::vector<Staff>& staffs, Tick whole, Losses& losses)
+{
+    using Type = others::SmartShape::ShapeType;
+    using Position = std::pair<int, Tick>;
+    struct Span { Position first; Position last; int octaves; const char* kind; };
+    std::map<int, Tick> bars;
+    for (const auto& m : meters) bars.emplace(m.id, ticks(whole, Fraction(m.beats, m.unit)));
+    std::map<int, Staff*> byId;
+    for (auto& staff : staffs) byId.emplace(staff.id, &staff);
+    std::map<std::pair<int, bool>, std::vector<Span>> groups;
+    for (const auto& shape : doc->getOthers()->getArray<others::SmartShape>(SCORE_PARTID)) {
+        if (!shape || shape->hidden) continue;
+        int octave = 0;
+        const char* wedge = nullptr;
+        switch (shape->shapeType) {
+        case Type::OctaveUp: octave = 1; break;
+        case Type::OctaveDown: octave = -1; break;
+        case Type::TwoOctaveUp: octave = 2; break;
+        case Type::TwoOctaveDown: octave = -2; break;
+        case Type::Crescendo: wedge = "crescendo"; break;
+        case Type::Decrescendo: wedge = "diminuendo"; break;
+        default: continue;
+        }
+        try {
+            check(shape->startTermSeg && shape->endTermSeg && shape->startTermSeg->endPoint
+                  && shape->endTermSeg->endPoint && !shape->startNoteId && !shape->endNoteId
+                  && shape->calcIsValid(), "unresolved line");
+            const auto& a = *shape->startTermSeg->endPoint;
+            const auto& b = *shape->endTermSeg->endPoint;
+            const int staff = a.calcStaff();
+            check(byId.count(staff) && b.calcStaff() == staff && a.calcIsAssigned() && b.calcIsAssigned(), "unresolved line anchor");
+            const auto locate = [&](const auto& endpoint) {
+                const int measure = endpoint.calcMeasure();
+                const auto at = ticks(whole, endpoint.calcGlobalPosition());
+                check(at >= 0 && at <= bars.at(measure), "line outside measure");
+                return Position{measure, at};
+            };
+            const auto start = locate(a);
+            auto stop = locate(b);
+            if (octave) {
+                // In Finale's inclusive MusicRange a pitched entry on the
+                // terminal beat is still affected. Stop the MusicXML shift
+                // after that attack, never after the next attack in any voice.
+                const auto& measures = byId.at(staff)->measures;
+                if (const auto row = measures.find(stop.first); row != measures.end()) {
+                    auto after = bars.at(stop.first);
+                    bool terminalPitch = false;
+                    for (const auto& [voice, events] : row->second) {
+                        for (const auto& event : events) {
+                            const auto at = ticks(whole, event.at);
+                            if (at == stop.second && !event.pitches.empty() && !event.grace) {
+                                terminalPitch = true;
+                                after = std::min(after, at + ticks(whole, event.duration));
+                            } else if (at > stop.second) {
+                                after = std::min(after, at);
+                            }
+                        }
+                    }
+                    if (terminalPitch) stop.second = after;
+                }
+            }
+            check(start < stop, "empty line");
+            groups[{staff, octave != 0}].push_back({start, stop, octave,
+                octave ? (octave > 0 ? "down" : "up") : wedge});
+        } catch (const std::exception&) {
+            losses.insert(octave ? "unresolved-octave-line-not-preserved" : "unresolved-hairpin-not-preserved");
+        }
+    }
+
+    LineMap result;
+    for (auto& [key, spans] : groups) {
+        const auto [staffId, ottava] = key;
+        std::stable_sort(spans.begin(), spans.end(), [](const Span& a, const Span& b) { return a.first < b.first; });
+        if (std::adjacent_find(spans.begin(), spans.end(), [](const Span& a, const Span& b) { return a.last > b.first; }) != spans.end()) {
+            losses.insert(ottava ? "overlapping-octave-lines-not-preserved" : "overlapping-hairpins-not-preserved");
+            continue;
+        }
+        auto& measures = byId.at(staffId)->measures;
+        for (const auto& span : spans) {
+            if (ottava) {
+                // Source pitches here do not include the audible octave line.
+                // MusicXML stores sounding pitch; octave-shift restores the written octave.
+                std::vector<Pitch*> affected;
+                bool valid = true;
+                for (auto m = measures.lower_bound(span.first.first); m != measures.end() && m->first <= span.last.first; ++m) {
+                    for (auto& [voice, events] : m->second) {
+                        for (auto& event : events) {
+                            const Position at{m->first, ticks(whole, event.at)};
+                            if (at < span.first || at >= span.last) continue;
+                            for (auto& pitch : event.pitches) {
+                                valid &= (pitch.octave + span.octaves >= 0 && pitch.octave + span.octaves <= 9);
+                                affected.push_back(&pitch);
+                            }
+                        }
+                    }
+                }
+                if (!valid) {
+                    losses.insert("octave-line-pitch-outside-musicxml-range");
+                    continue;
+                }
+                for (auto* pitch : affected) pitch->octave += span.octaves;
+            }
+            const int size = ottava ? 1 + 7 * std::abs(span.octaves) : 0;
+            result[{staffId, span.first.first}].push_back({span.first.second, span.octaves, span.kind, size});
+            result[{staffId, span.last.first}].push_back({span.last.second, span.octaves, "stop", size});
+        }
+    }
+    for (auto& [key, endpoints] : result) {
+        std::stable_sort(endpoints.begin(), endpoints.end(), [](const LineEnd& a, const LineEnd& b) {
+            if (a.offset != b.offset) return a.offset < b.offset;
+            return std::string_view(a.type) == "stop" && std::string_view(b.type) != "stop";
+        });
+    }
+    return result;
+}
+
+void writeLineEnd(std::ostream& out, const LineEnd& end, int staffNumber)
+{
+    const bool octave = end.octaves != 0;
+    out << "<direction placement=\"" << (end.octaves > 0 ? "above" : "below") << "\"><direction-type><"
+        << (octave ? "octave-shift" : "wedge") << " type=\"" << end.type << '"';
+    if (octave) out << " size=\"" << end.size << '"';
+    out << " number=\"" << (staffNumber ? staffNumber : 1) << "\"/></direction-type>";
+    if (staffNumber) out << "<staff>" << staffNumber << "</staff>";
+    out << "</direction>\n";
+}
+
 // An expression is a measure assignment, not a note. Put directions at
 // the measure start with a MusicXML offset; this leaves voice cursors alone.
 struct WrittenDirection {
@@ -862,6 +1162,9 @@ struct WrittenDirection {
     // Tempo is quarter BPM multiplied by 1024 (Finale EDUs per quarter).
     int quarterBpm1024 = 0;
     int velocity = 0;
+    int metronomeBpm = 0;
+    int metronomeUnit = 0;
+    bool rehearsal = false;
 };
 using DirectionMap = std::map<std::pair<int, int>, std::vector<WrittenDirection>>;
 
@@ -878,9 +1181,52 @@ std::string_view recognizedDynamic(std::string_view plain, std::string_view raw,
     if (!raw.starts_with("^fontMus(Font0,0)") || raw.find("^font", 1) != std::string_view::npos) return {};
     const auto font = doc->getOthers()->get<others::FontDefinition>(SCORE_PARTID, 0);
     if (!font || font->name != "Finale Maestro") return {};
-    if (plain == "\xee\x94\xa0") return "p";  // SMuFL dynamicPiano U+E520
-    if (plain == "\xee\x94\xaf") return "ff"; // SMuFL dynamicFF U+E52F
+    constexpr std::string_view glyphs[] = {
+        "p", "", "f", "", "", "", "n", "pppppp", "ppppp", "pppp", "ppp", "pp", "mp", "mf", "pf", "ff",
+        "fff", "ffff", "fffff", "ffffff", "fp", "fz", "sf", "sfp", "sfpp", "sfz", "", "sffz", "rf", "rfz"
+    };
+    if (plain.size() == 3 && plain.substr(0, 2) == "\xee\x94") {
+        const auto code = static_cast<unsigned char>(plain[2]);
+        if (code >= 0xa0 && code - 0xa0 < std::size(glyphs)) return glyphs[code - 0xa0];
+    }
+
     return {};
+}
+
+std::pair<int, int> recognizedMetronome(std::string_view plain, std::string_view raw, const DocumentPtr& doc)
+{
+    // Match an unambiguous single SMuFL note followed by "= <integer>".
+    // Finale's MusicXML import uses the text companion font for this glyph.
+    // Accept only an explicit known font run naming the actual note.
+    if (plain.size() < 5 || plain.substr(0, 2) != "\xee\xb2") return {};
+    const auto glyph = raw.find(plain.substr(0, 3));
+    if (glyph == std::string_view::npos || raw.find("^font", 1) < glyph) return {};
+    if (!raw.starts_with("^fontTxt(Finale Maestro Text,8192)")) {
+        const auto font = doc->getOthers()->get<others::FontDefinition>(SCORE_PARTID, 0);
+        if (!raw.starts_with("^fontMus(Font0,0)") || !font || font->name != "Finale Maestro") return {};
+    }
+    int unit = 0;
+    switch (static_cast<unsigned char>(plain[2])) {
+    case 0xa2: unit = 1; break;
+    case 0xa3: case 0xa4: unit = 2; break;
+    case 0xa5: case 0xa6: unit = 4; break;
+    case 0xa7: case 0xa8: unit = 8; break;
+    case 0xa9: case 0xaa: unit = 16; break;
+    default: return {};
+    }
+    plain.remove_prefix(3);
+    const auto trim = [&]() {
+        const auto first = plain.find_first_not_of(" \t");
+        plain.remove_prefix(first == std::string_view::npos ? plain.size() : first);
+    };
+    trim();
+    if (plain.empty() || plain.front() != '=') return {};
+    plain.remove_prefix(1);
+    trim();
+    int bpm = 0;
+    const auto [end, error] = std::from_chars(plain.data(), plain.data() + plain.size(), bpm);
+    return error == std::errc{} && end == plain.data() + plain.size() && bpm >= 1 && bpm <= 1000
+           ? std::pair{unit, bpm} : std::pair{0, 0};
 }
 
 DirectionMap writtenDirections(const DocumentPtr& doc, const std::vector<Meter>& meters,
@@ -935,7 +1281,25 @@ DirectionMap writtenDirections(const DocumentPtr& doc, const std::vector<Meter>&
                     direction.velocity = 0;
                     losses.insert("custom-expression-playback-not-preserved");
                 }
-            } else if (type == Category::TempoMarks || type == Category::ExpressiveText || type == Category::TechniqueText) {
+            } else if (const auto [unit, bpm] = recognizedMetronome(plain, raw->text, doc);
+                       type == Category::TempoMarks && unit && expr->playPass == 0
+                       && (expr->playbackType == Playback::None || expr->playbackType == Playback::Tempo)) {
+                direction.metronomeUnit = unit;
+                direction.metronomeBpm = bpm;
+                direction.quarterBpm1024 = bpm * (4096 / unit);
+                if (expr->playbackType == Playback::Tempo && expr->value > 0 && expr->value <= 1000
+                    && expr->useAuxData && expr->auxData1 > 0 && expr->auxData1 <= 4096) {
+                    direction.quarterBpm1024 = expr->value * expr->auxData1;
+                }
+                const auto key = std::pair{meter.id, offset};
+                const auto [it, inserted] = tempos.emplace(key, direction);
+                if (!inserted && (it->second.quarterBpm1024 != direction.quarterBpm1024
+                                  || it->second.metronomeBpm != bpm || it->second.metronomeUnit != unit)) {
+                    ambiguousTempo.insert(key);
+                }
+                continue;
+            } else if (type == Category::TempoMarks || type == Category::ExpressiveText || type == Category::TechniqueText
+                       || type == Category::RehearsalMarks) {
                 // Initial plain-text slice excludes glyph runs, inserts, layout
                 // commands in the output, and non-ASCII until independently tested.
                 if (!std::all_of(plain.begin(), plain.end(), [](unsigned char ch) { return ch >= 32 && ch <= 126; })
@@ -944,6 +1308,7 @@ DirectionMap writtenDirections(const DocumentPtr& doc, const std::vector<Meter>&
                     continue;
                 }
                 direction.words = std::move(plain);
+                direction.rehearsal = type == Category::RehearsalMarks;
                 if (type == Category::TempoMarks && expr->playbackType == Playback::Tempo && expr->playPass == 0
                     && expr->useAuxData && expr->value > 0 && expr->value <= 1000
                     && (expr->auxData1 == 256 || expr->auxData1 == 384 || expr->auxData1 == 512
@@ -974,19 +1339,24 @@ DirectionMap writtenDirections(const DocumentPtr& doc, const std::vector<Meter>&
     return result;
 }
 
-void writeDirection(std::ostream& out, const WrittenDirection& direction)
+void writeDirection(std::ostream& out, const WrittenDirection& direction, int staffNumber)
 {
     const bool isDynamic = !direction.dynamic.empty();
     out << "<direction placement=\"" << (isDynamic ? "below" : "above") << "\"><direction-type>";
     if (isDynamic) {
         out << "<dynamics><" << direction.dynamic << "/></dynamics>";
+    } else if (direction.metronomeUnit) {
+        const auto* unit = noteType(4096 / direction.metronomeUnit);
+        out << "<metronome><beat-unit>" << unit << "</beat-unit><per-minute>"
+            << direction.metronomeBpm << "</per-minute></metronome>";
     } else {
-        out << "<words>";
+        out << (direction.rehearsal ? "<rehearsal>" : "<words>");
         xmlText(out, direction.words);
-        out << "</words>";
+        out << (direction.rehearsal ? "</rehearsal>" : "</words>");
     }
     out << "</direction-type>";
     if (direction.offset) out << "<offset sound=\"yes\">" << direction.offset << "</offset>";
+    if (staffNumber) out << "<staff>" << staffNumber << "</staff>";
     if (direction.quarterBpm1024) out << "<sound tempo=\"" << direction.quarterBpm1024 / 1024.0 << "\"/>";
     if (direction.velocity) out << "<sound dynamics=\"" << direction.velocity * (100.0 / 90.0) << "\"/>";
     out << "</direction>\n";
@@ -1071,6 +1441,113 @@ std::map<int, SourceBreak> writtenSourceBreaks(const DocumentPtr& doc, const std
 }
 
 
+struct PageGeometry {
+    double millimetersPerFortyTenths;
+    int width, height, left, right, top, bottom;
+};
+
+std::optional<PageGeometry> writtenPageGeometry(const DocumentPtr& doc)
+{
+    const auto pages = doc->getOthers()->getArray<others::Page>(SCORE_PARTID);
+    if (pages.empty() || !pages.front() || pages.front()->getCmper() != 1 || pages.front()->isBlank()) return {};
+    const auto& page = pages.front();
+    const auto system = doc->getOthers()->get<others::StaffSystem>(SCORE_PARTID, page->firstSystemId);
+    if (!system) return {};
+    const double scale = page->calcPageScaling().toDouble() * system->calcSystemScaling().toDouble();
+    if (!std::isfinite(scale) || scale < 0.25 || scale > 4 || page->width < 700 || page->height < 700
+        || page->width > 16000 || page->height > 16000) return {};
+    for (const auto& other : pages) {
+        if (!other || other->width != page->width || other->height != page->height
+            || other->percent != page->percent || other->margLeft != page->margLeft
+            || other->margRight != page->margRight || other->margTop != page->margTop
+            || other->margBottom != page->margBottom) return {};
+    }
+    const double staffSpace = EVPU_PER_SPACE * scale;
+    const auto tenths = [&](double value) { return static_cast<int>(std::lround(std::abs(value) * 10 / staffSpace)); };
+    PageGeometry geometry{ staffSpace * 4 * (25.4 / 288), tenths(page->width), tenths(page->height),
+                           tenths(page->margLeft), tenths(page->margRight),
+                           tenths(page->margTop), tenths(page->margBottom) };
+    if (geometry.width - geometry.left - geometry.right < 100
+        || geometry.height - geometry.top - geometry.bottom < 100
+        || geometry.top >= geometry.height / 3) return {};
+    return geometry;
+}
+
+std::optional<Transpose> stableStaffTranspose(const DocumentPtr& doc, const MusxInstance<others::Staff>& staff)
+{
+    const auto [interval, alteration] = staff->calcTranspositionInterval();
+    if ((interval == 0 && alteration == 0) || interval < -14 || interval > 14
+        || alteration < -4 || alteration > 4 || !staff->transposition || !staff->transposition->keysig
+        || staff->notationStyle != others::Staff::NotationStyle::Standard
+        || staff->percussionMapId.value_or(0) != 0 || staff->calcNumberOfStafflines() != 5
+        || !doc->getOthers()->getArray<others::StaffStyleAssign>(SCORE_PARTID, staff->getCmper()).empty()) {
+        return {};
+    }
+    // Finale's interval is concert-to-written; MusicXML stores the reverse.
+    return Transpose{ -interval, -music_theory::calc12EdoHalfstepsInInterval(interval, alteration) };
+}
+
+std::optional<int> standardStaffProgram(const DocumentPtr& doc, const MusxInstance<others::Staff>& staff)
+{
+    const auto playback = doc->getOthers()->get<others::StaffPlayData>(SCORE_PARTID, staff->getCmper());
+    if (!playback) return {};
+    std::optional<Cmper> routeId;
+    for (const auto& layer : playback->layers) {
+        if (!layer) continue;
+        if (!layer->play || layer->solo || layer->playbackRouteIndex < 0 || layer->playbackRouteIndex > 65534) return {};
+        const auto id = layer->getPlaybackRouteId();
+        if (routeId && *routeId != id) return {};
+        routeId = id;
+    }
+    const auto route = routeId ? doc->getOthers()->get<others::PlaybackRoute>(SCORE_PARTID, *routeId) : nullptr;
+    if (!route || (route->patchType != "" && route->patchType != "C0_C32_PC")
+        || route->patch < 0 || route->patch > 127
+        || route->percussionMapId || !route->soundUuid.empty()
+        || route->midiBankSelectLeastSignificantByte || route->midiBankSelectMostSignificantByte) return {};
+    return route->patch + 1;
+}
+
+std::optional<StandardSound> mappedStandardSound(const DocumentPtr& doc, const MusxInstance<others::Staff>& staff,
+                                                 Transpose transpose)
+{
+    // Use the documented instrument identity, never an edited staff label.
+    // In Finale's own MusicXML imports the UUID may be "Blank Staff"; in
+    // that case require a single standard MIDI route AND the written interval.
+    auto id = staff->instUuid;
+    for (char& ch : id) {
+        if (ch >= 'A' && ch <= 'F') ch = char(ch - 'A' + 'a');
+    }
+    const bool noIdentity = id.empty() || id == uuid::BlankStaff || id == uuid::BlankStaff2 || id == uuid::Unknown;
+    const auto program = standardStaffProgram(doc, staff);
+    const bool hasPlaybackRoute = bool(doc->getOthers()->get<others::StaffPlayData>(SCORE_PARTID, staff->getCmper()));
+    const auto matches = [&](bool uuidMatch, int expectedProgram, int diatonic, int chromatic) {
+        return transpose.diatonic == diatonic && transpose.chromatic == chromatic
+               && ((uuidMatch && (!hasPlaybackRoute || program == expectedProgram))
+                   || (noIdentity && program == expectedProgram));
+    };
+    if (matches(id == uuid::ClarinetBFlat, 72, -1, -2)) {
+        return StandardSound{ "Clarinet in Bb", "wind.reed.clarinet.bflat", 72 };
+    }
+    if (matches(id == uuid::HornF || id == uuid::HornF_WWQuintet, 61, -4, -7)) {
+        return StandardSound{ "Horn in F", "brass.french-horn", 61 };
+    }
+    return {};
+}
+
+template<typename NoteProperties>
+bool matchesTranspose(const NoteProperties& written, const NoteProperties& concert, Transpose transpose)
+{
+    const auto writtenStep = int(written.noteName);
+    const auto concertStep = int(concert.noteName);
+    if (writtenStep < 0 || writtenStep > 6 || written.octave < 0 || written.octave > 9) return false;
+    const auto halfSteps = [](int step, int alter, int octave) {
+        return 12 * octave + music_theory::calc12EdoHalfstepsInInterval(step, alter);
+    };
+    return 7 * (concert.octave - written.octave) + concertStep - writtenStep == transpose.diatonic
+           && halfSteps(concertStep, concert.alteration, concert.octave)
+                  - halfSteps(writtenStep, written.alteration, written.octave) == transpose.chromatic;
+}
+
 std::string convert(std::vector<char>& xml)
 {
     const auto doc = musx::factory::DocumentFactory::create<musx::xml::pugi::Document>(xml);
@@ -1087,9 +1564,12 @@ std::string convert(std::vector<char>& xml)
     std::vector<Staff> staffs;
     Losses losses{ "structural-import-layout-symbols-and-linked-parts-not-preserved" };
     std::map<int, WrittenBarlines> barlines;
+    const auto barlineOptions = doc->getOptions()->get<options::BarlineOptions>();
     for (const auto& m : measures) {
-        barlines.emplace(m->getCmper(), convertBarlines(doc, m, losses));
+        const bool drawFinal = m == measures.back() && barlineOptions && barlineOptions->drawFinalBarlineOnLastMeas;
+        barlines.emplace(m->getCmper(), convertBarlines(doc, m, drawFinal, losses));
     }
+    addConventionalEndings(doc, measures, barlines, losses);
     Tick whole = 4096;
     const auto graceOptions = doc->getOptions()->get<options::GraceNoteOptions>();
     std::size_t entries = 0, notes = 0;
@@ -1101,6 +1581,9 @@ std::string convert(std::vector<char>& xml)
         staff.hasExplicitName = s->fullNameTextId != 0;
         staff.hasExplicitAbbreviation = s->abbrvNameTextId != 0;
         staff.showName = s->calcShowName();
+        staff.hasSourceTransposition = s->calcTranspositionInterval() != std::pair{0, 0};
+        staff.transpose = stableStaffTranspose(doc, s);
+        if (staff.transpose) staff.standardSound = mappedStandardSound(doc, s, *staff.transpose);
         try {
             staff.name = checkedStaffLabel(s->getFullName(), losses);
             staff.abbreviation = checkedStaffLabel(s->getAbbreviatedName(), losses);
@@ -1111,7 +1594,10 @@ std::string convert(std::vector<char>& xml)
             const auto measureId = static_cast<MeasCmper>(m.id);
             const auto current = others::StaffComposite::createCurrent(doc, SCORE_PARTID, s->getCmper(), measureId, 0);
             if (current && current->calcTranspositionInterval() != std::pair{0, 0}) {
-                losses.insert("written-transposition-not-preserved-concert-pitch");
+                staff.hasSourceTransposition = true;
+            }
+            if (!current || (staff.transpose && current->calcTranspositionInterval() != s->calcTranspositionInterval())) {
+                staff.transpose.reset();
             }
             if (current && (current->notationStyle != others::Staff::NotationStyle::Standard
                             || current->percussionMapId.value_or(0) != 0)) {
@@ -1135,6 +1621,15 @@ std::string convert(std::vector<char>& xml)
             const auto key = sourceMeasure ? sourceMeasure->createKeySignature(s->getCmper()) : MusxInstance<KeySignature>{};
             attributes.key = basicKey(key, losses);
             attributes.clef = basicClef(doc, current, s->calcClefIndexAt(measureId, 0, false), losses);
+            if (staff.transpose) {
+                try {
+                    attributes.writtenKey = basicKey(key, staff.writtenPitchLosses, KeySignature::KeyContext::Written);
+                    attributes.writtenClef = basicClef(doc, current, s->calcClefIndexAt(measureId, 0, true), staff.writtenPitchLosses);
+                } catch (const std::exception&) {
+                    staff.transpose.reset();
+                }
+                if (!attributes.writtenKey || !attributes.writtenClef) staff.transpose.reset();
+            }
             s->iterateClefChangesAtMeasure(measureId, false, [&](const others::Staff::ClefChange& change) {
                 if (change.position.numerator() > 0) {
                     losses.insert("mid-measure-clef-change-not-preserved");
@@ -1163,6 +1658,14 @@ std::string convert(std::vector<char>& xml)
                             Event event{ e->getEntryNumber(), at, duration, int(type), int(dots), e->duration, e->graceNote, {}, {}, {}, {} };
                             if (e->isNote) {
                                 const auto entryStaff = info.createCurrentStaff();
+                                if (!e->isHidden && !e->crossStaff && entryStaff
+                                    && entryStaff->notationStyle == others::Staff::NotationStyle::Standard) {
+                                    try {
+                                        event.beams = writtenBeams(info);
+                                    } catch (const std::exception&) {
+                                        losses.insert("unresolved-beams-not-preserved");
+                                    }
+                                }
                                 // Only transfer an affirmative source result. The parser applies
                                 // both the per-entry flag and the global setting, then excludes
                                 // beamed or stemless entries. No playback timing is inferred.
@@ -1179,18 +1682,37 @@ std::string convert(std::vector<char>& xml)
                                     }
                                 }
                                 if (entryStaff && entryStaff->calcTranspositionInterval() != std::pair{0, 0}) {
-                                    losses.insert("written-transposition-not-preserved-concert-pitch");
+                                    staff.hasSourceTransposition = true;
+                                }
+                                if (staff.transpose && (e->crossStaff || !entryStaff
+                                    || entryStaff->calcTranspositionInterval() != s->calcTranspositionInterval())) {
+                                    staff.transpose.reset();
                                 }
                                 check(info.getKeySignature()->calcEDODivisions() == 12, "non-12-EDO pitch excluded");
                                 for (std::size_t j = 0; j < e->notes.size(); ++j) {
                                     check(++notes <= 40000, "note count limit exceeded");
-                                    const auto p = NoteInfoPtr(info, j).calcNoteProperties({ .pitchMode = PitchMode::Concert });
+                                    const auto noteInfo = NoteInfoPtr(info, j);
+                                    const auto p = noteInfo.calcNoteProperties({ .pitchMode = PitchMode::Concert });
                                     check(int(p.noteName) >= 0 && int(p.noteName) <= 6 && p.octave >= 0 && p.octave <= 9,
                                           "pitch outside MusicXML range");
                                     event.pitches.push_back({ "CDEFGAB"[int(p.noteName)], p.alteration, p.octave,
                                                               e->notes[j]->tieStart, e->notes[j]->tieEnd,
                                                               accidentalDisplay(*e->notes[j], p.alteration,
-                                                                  entryStaff && entryStaff->calcTranspositionInterval() != std::pair{0, 0}, losses) });
+                                                                  entryStaff && entryStaff->calcTranspositionInterval() != std::pair{0, 0},
+                                                                  staff.concertPitchLosses) });
+                                    if (staff.transpose) {
+                                        try {
+                                            const auto w = noteInfo.calcNoteProperties({ .pitchMode = PitchMode::Written });
+                                            if (matchesTranspose(w, p, *staff.transpose)) {
+                                                event.pitches.back().written = WrittenPitch{ "CDEFGAB"[int(w.noteName)], w.alteration, w.octave,
+                                                    accidentalDisplay(*e->notes[j], w.alteration, false, staff.writtenPitchLosses) };
+                                            } else {
+                                                staff.transpose.reset();
+                                            }
+                                        } catch (const std::exception&) {
+                                            staff.transpose.reset();
+                                        }
+                                    }
                                 }
                                 check(!event.pitches.empty(), "pitched event has no notes");
                             }
@@ -1207,20 +1729,41 @@ std::string convert(std::vector<char>& xml)
         staffs.push_back(std::move(staff));
     }
 
-    addWrittenSlurs(doc, meters, staffs, losses);
-    const auto sourceBreaks = writtenSourceBreaks(doc, meters, losses);
-    const auto directions = writtenDirections(doc, meters, staffs, whole, losses);
-    addLyrics(doc, staffs, losses);
+    for (auto& staff : staffs) {
+        for (auto& [measure, voices] : staff.measures) {
+            for (auto& [voice, events] : voices) {
+                std::size_t first = events.size();
+                const auto discard = [&](std::size_t end) {
+                    if (first < end) {
+                        for (auto i = first; i < end; ++i) events[i].beams.clear();
+                        losses.insert("unresolved-beams-not-preserved");
+                    }
+                    first = events.size();
+                };
+                for (std::size_t i = 0; i < events.size(); ++i) {
+                    auto& beams = events[i].beams;
+                    if (beams.empty() || beams.front() == "begin") {
+                        discard(i);
+                        if (!beams.empty()) first = i;
+                    } else if (first == events.size()) {
+                        beams.clear();
+                        losses.insert("unresolved-beams-not-preserved");
+                    } else if (beams.front() == "end") {
+                        first = events.size();
+                    }
+                }
+                discard(events.size());
+            }
+        }
+    }
 
     std::ostringstream out;
     out.imbue(std::locale::classic());
     using Info = FileInfo::TextType;
-    // MusicXML groups bracket separate parts. MuseScore does not display a
-    // standalone group label, so anchor it once on the upper unnamed staff.
-    // Never replace an actual staff name, turn this into a single instrument,
-    // or apply a group naming/layout that only existed in a linked part.
-    struct NamedBrace { std::size_t lower; bool throughBarline; };
-    std::map<std::size_t, NamedBrace> namedBraces;
+    // A named full-score keyboard brace over two adjacent anonymous staves
+    // is one instrument, not two score-parts under a presentation-only group.
+    // Keep individual labels and narrower/ambiguous groups independent.
+    std::set<std::size_t> grandStaffStarts;
     try {
         const auto groups = doc->getDetails()->getArray<details::StaffGroup>(
             SCORE_PARTID, doc->calcScrollViewCmper(SCORE_PARTID));
@@ -1234,8 +1777,8 @@ std::string convert(std::vector<char>& xml)
                 auto& b = staffs[upper + 1];
                 if (a.id != group->startInst || b.id != group->endInst) continue;
                 if (a.hasExplicitName || a.hasExplicitAbbreviation || b.hasExplicitName || b.hasExplicitAbbreviation
-                    || !a.name.empty() || !b.name.empty() || namedBraces.count(upper)
-                    || (upper > 0 && namedBraces.count(upper - 1)) || namedBraces.count(upper + 1)) {
+                    || !a.name.empty() || !b.name.empty() || grandStaffStarts.count(upper)
+                    || (upper > 0 && grandStaffStarts.count(upper - 1)) || grandStaffStarts.count(upper + 1)) {
                     break;
                 }
                 auto name = checkedStaffLabel(group->getFullName(), losses);
@@ -1244,16 +1787,49 @@ std::string convert(std::vector<char>& xml)
                 a.name = std::move(name);
                 a.abbreviation = std::move(abbreviation);
                 a.showName = a.showName && !group->hideName;
-                b.showName = false;
-                using DrawStyle = details::StaffGroup::DrawBarlineStyle;
-                namedBraces.emplace(upper, NamedBrace{ upper + 1, group->drawBarlines == DrawStyle::ThroughStaves });
-                losses.insert("staff-group-name-on-upper-staff-part-not-merged");
+                grandStaffStarts.insert(upper);
                 break;
             }
         }
     } catch (const std::exception&) {
         losses.insert("invalid-staff-group-label-not-preserved");
     }
+
+    // MusicXML applies transpose to the entire part. Keep grouped staves
+    // in the original concert-pitch path rather than changing just one.
+    for (std::size_t i = 0; i < staffs.size(); ++i) {
+        auto& staff = staffs[i];
+        if (grandStaffStarts.count(i) || (i > 0 && grandStaffStarts.count(i - 1))) staff.transpose.reset();
+        const auto& pitchLosses = staff.transpose ? staff.writtenPitchLosses : staff.concertPitchLosses;
+        losses.insert(pitchLosses.begin(), pitchLosses.end());
+        if (!staff.transpose) {
+            if (staff.hasSourceTransposition) losses.insert("written-transposition-not-preserved-concert-pitch");
+            continue;
+        }
+        for (auto& [measure, attrs] : staff.attributes) {
+            attrs.key = attrs.writtenKey;
+            attrs.clef = attrs.writtenClef;
+        }
+        for (auto& [measure, voices] : staff.measures) {
+            for (auto& [voice, events] : voices) {
+                for (auto& event : events) {
+                    for (auto& pitch : event.pitches) {
+                        const auto& w = pitch.written.value();
+                        pitch.step = w.step;
+                        pitch.alter = w.alter;
+                        pitch.octave = w.octave;
+                        pitch.display = w.display;
+                    }
+                }
+            }
+        }
+    }
+
+    addWrittenSlurs(doc, meters, staffs, losses);
+    const auto lines = addWrittenLines(doc, meters, staffs, whole, losses);
+    const auto sourceBreaks = writtenSourceBreaks(doc, meters, losses);
+    const auto directions = writtenDirections(doc, meters, staffs, whole, losses);
+    addLyrics(doc, staffs, losses);
 
     const auto title = plainFileInfo(doc, Info::Title, losses);
     const auto rights = plainFileInfo(doc, Info::Copyright, losses);
@@ -1265,12 +1841,16 @@ std::string convert(std::vector<char>& xml)
         xmlText(out, title);
         out << "</work-title></work>\n";
     }
+    const auto composer = plainFileInfo(doc, Info::Composer, losses);
+    const auto lyricist = plainFileInfo(doc, Info::Lyricist, losses);
+    const auto arranger = plainFileInfo(doc, Info::Arranger, losses);
+    const auto pageGeometry = !subtitle.empty() ? writtenPageGeometry(doc) : std::nullopt;
+    if (!subtitle.empty() && !pageGeometry) losses.insert("subtitle-metadata-only-without-validated-page");
     out << "<identification>";
-    constexpr std::array<std::pair<Info, const char*>, 3> roles { {
-        { Info::Composer, "composer" }, { Info::Lyricist, "lyricist" }, { Info::Arranger, "arranger" }
+    const std::array<std::pair<const std::string&, const char*>, 3> roles { {
+        { composer, "composer" }, { lyricist, "lyricist" }, { arranger, "arranger" }
     } };
-    for (const auto& [type, role] : roles) {
-        const auto creator = plainFileInfo(doc, type, losses);
+    for (const auto& [creator, role] : roles) {
         if (creator.empty()) continue;
         out << "<creator type=\"" << role << "\">";
         xmlText(out, creator);
@@ -1299,14 +1879,35 @@ std::string convert(std::vector<char>& xml)
         separator = true;
         out << loss;
     }
-    out << "</miscellaneous-field></miscellaneous></identification><part-list>\n";
-    for (std::size_t i = 0; i < staffs.size(); ++i) {
+    out << "</miscellaneous-field></miscellaneous></identification>\n";
+    if (pageGeometry) {
+        const auto& page = *pageGeometry;
+        out << "<defaults><scaling><millimeters>" << page.millimetersPerFortyTenths
+            << "</millimeters><tenths>40</tenths></scaling><page-layout><page-height>" << page.height
+            << "</page-height><page-width>" << page.width << "</page-width><page-margins type=\"both\"><left-margin>"
+            << page.left << "</left-margin><right-margin>" << page.right << "</right-margin><top-margin>"
+            << page.top << "</top-margin><bottom-margin>" << page.bottom
+            << "</bottom-margin></page-margins></page-layout></defaults>\n";
+        // Semantic first-page header entries, not inferred from arbitrary page text.
+        // In the absence of exact title geometry, use conventional aligned positions within the source margins.
+        const int center = (page.left + page.width - page.right) / 2;
+        const int top = page.height - page.top;
+        const auto credit = [&](const char* type, const std::string& value, int x, int y, const char* align) {
+            if (value.empty()) return;
+            out << "<credit page=\"1\"><credit-type>" << type << "</credit-type><credit-words default-x=\"" << x
+                << "\" default-y=\"" << std::max(y, page.height / 2 + 1) << "\" halign=\"" << align
+                << "\" valign=\"top\">";
+            xmlText(out, value);
+            out << "</credit-words></credit>\n";
+        };
+        credit("title", title, center, top, "center");
+        credit("subtitle", subtitle, center, top - 40, "center");
+        credit("composer", composer, page.width - page.right, top - 70, "right");
+        credit("lyricist", lyricist, page.left, top - 70, "left");
+    }
+    out << "<part-list>\n";
+    for (std::size_t i = 0; i < staffs.size(); i += grandStaffStarts.count(i) ? 2 : 1) {
         const auto& staff = staffs[i];
-        if (const auto brace = namedBraces.find(i); brace != namedBraces.end()) {
-            out << "<part-group type=\"start\" number=\"" << i + 1 << "\"><group-symbol>brace</group-symbol>"
-                << "<group-barline>" << (brace->second.throughBarline ? "yes" : "no")
-                << "</group-barline></part-group>\n";
-        }
         // Keep blank or hidden source labels hidden, but retain a generic
         // part identifier for the track/parts list when there is no label.
         const bool print = staff.showName && !staff.name.empty();
@@ -1323,106 +1924,164 @@ std::string convert(std::vector<char>& xml)
             xmlText(out, staff.abbreviation);
             out << "</part-abbreviation>";
         }
-        out << "</score-part>\n";
-        if (i > 0) {
-            if (const auto brace = namedBraces.find(i - 1); brace != namedBraces.end() && brace->second.lower == i) {
-                out << "<part-group type=\"stop\" number=\"" << i << "\"/>\n";
-            }
+        if (staff.transpose && staff.standardSound) {
+            const auto& sound = *staff.standardSound;
+            const auto id = "P" + std::to_string(staff.id) + "-I1";
+            out << "<score-instrument id=\"" << id << "\"><instrument-name>";
+            xmlText(out, sound.name);
+            out << "</instrument-name><instrument-sound>";
+            xmlText(out, sound.musicXmlSound);
+            out << "</instrument-sound></score-instrument>";
+            out << "<midi-instrument id=\"" << id << "\"><midi-program>" << sound.midiProgram
+                << "</midi-program></midi-instrument>";
         }
+        out << "</score-part>\n";
+
     }
     out << "</part-list>\n";
-    for (auto& staff : staffs) {
-        std::map<int, int> voiceNumbers;
-        int n = 0;
-        for (const auto id : staff.voices) {
-            voiceNumbers[id] = ++n;
+    for (std::size_t i = 0; i < staffs.size();) {
+        const auto staffCount = grandStaffStarts.count(i) ? 2 : 1;
+        const auto& top = staffs[i];
+        using VoiceKey = std::pair<int, int>;
+        std::map<VoiceKey, int> voiceNumbers;
+        for (int j = 0; j < staffCount; ++j) {
+            const auto& staff = staffs[i + j];
+            for (const auto id : staff.voices) {
+                voiceNumbers.emplace(VoiceKey{j, id}, static_cast<int>(voiceNumbers.size()) + 1);
+            }
+            if (staff.voices.empty()) {
+                voiceNumbers.emplace(VoiceKey{j, 0}, static_cast<int>(voiceNumbers.size()) + 1);
+            }
         }
-        out << "<part id=\"P" << staff.id << "\">\n";
+        out << "<part id=\"P" << top.id << "\">\n";
         const Meter* previousMeter = nullptr;
-        std::optional<Key> writtenKey;
-        std::optional<Clef> writtenClef;
+        std::array<std::optional<Key>, 2> writtenKeys;
+        std::array<std::optional<Clef>, 2> writtenClefs;
         for (const auto& m : meters) {
             const auto bar = ticks(whole, Fraction(m.beats, m.unit));
-            const auto& attrs = staff.attributes.at(m.id);
             const bool first = previousMeter == nullptr;
-            const bool keyChanged = first || attrs.key != writtenKey;
             const bool meterChanged = first || !m.sameSignature(*previousMeter);
-            const bool clefChanged = attrs.clef && attrs.clef != writtenClef;
+            const auto& upperKey = top.attributes.at(m.id).key;
+            const bool differentKeys = staffCount > 1 && upperKey != staffs[i + 1].attributes.at(m.id).key;
+            bool keyChanged = first;
+            bool clefChanged = false;
+            for (int j = 0; j < staffCount; ++j) {
+                const auto& attrs = staffs[i + j].attributes.at(m.id);
+                keyChanged |= attrs.key != writtenKeys[j];
+                clefChanged |= attrs.clef && attrs.clef != writtenClefs[j];
+            }
             out << "<measure number=\"" << m.id << "\">";
-            // Breaks are score-global; one directive on the first part suffices.
-            if (staff.id == staffs.front().id) {
+            if (i == 0) {
                 if (const auto it = sourceBreaks.find(m.id); it != sourceBreaks.end()) {
                     out << (it->second == SourceBreak::Page ? "<print new-page=\"yes\"/>" : "<print new-system=\"yes\"/>");
                 }
             }
             if (first || keyChanged || meterChanged || clefChanged) {
                 out << "<attributes>";
-                if (first) {
-                    out << "<divisions>" << whole / 4 << "</divisions>";
-                }
+                if (first) out << "<divisions>" << whole / 4 << "</divisions>";
                 if (keyChanged) {
-                    out << "<key" << (attrs.key && attrs.key->hidden ? " print-object=\"no\"" : "")
-                        << "><fifths>" << (attrs.key ? attrs.key->fifths : 0) << "</fifths>";
-                    if (attrs.key) {
-                        out << "<mode>" << (attrs.key->minor ? "minor" : "major") << "</mode>";
+                    const auto emitKey = [&](const std::optional<Key>& key, int number) {
+                        out << "<key";
+                        if (number) out << " number=\"" << number << '"';
+                        if (key && key->hidden) out << " print-object=\"no\"";
+                        out << "><fifths>" << (key ? key->fifths : 0) << "</fifths>";
+                        if (key) out << "<mode>" << (key->minor ? "minor" : "major") << "</mode>";
+                        out << "</key>";
+                    };
+                    if (!differentKeys) emitKey(upperKey, 0);
+                    for (int j = 0; j < staffCount; ++j) {
+                        const auto& key = staffs[i + j].attributes.at(m.id).key;
+                        if (differentKeys && (first || key != writtenKeys[j])) emitKey(key, j + 1);
+                        writtenKeys[j] = key;
                     }
-                    out << "</key>";
-                    writtenKey = attrs.key;
                 }
-                if (meterChanged) {
-                    writeMeter(out, m);
+                if (meterChanged) writeMeter(out, m);
+                if (first && staffCount > 1) {
+                    out << "<staves>" << staffCount << "</staves><part-symbol>brace</part-symbol>";
                 }
-                if (clefChanged) {
-                    out << "<clef><sign>" << attrs.clef->sign << "</sign><line>" << attrs.clef->line << "</line>";
-                    if (attrs.clef->octave) {
-                        out << "<clef-octave-change>" << attrs.clef->octave << "</clef-octave-change>";
-                    }
+                for (int j = 0; j < staffCount; ++j) {
+                    const auto& clef = staffs[i + j].attributes.at(m.id).clef;
+                    if (!clef || clef == writtenClefs[j]) continue;
+                    out << "<clef";
+                    if (staffCount > 1) out << " number=\"" << j + 1 << '"';
+                    out << "><sign>" << clef->sign << "</sign><line>" << clef->line << "</line>";
+                    if (clef->octave) out << "<clef-octave-change>" << clef->octave << "</clef-octave-change>";
                     out << "</clef>";
-                    writtenClef = attrs.clef;
+                    writtenClefs[j] = clef;
+                }
+                if (first && top.transpose) {
+                    out << "<transpose><diatonic>" << top.transpose->diatonic
+                        << "</diatonic><chromatic>" << top.transpose->chromatic << "</chromatic></transpose>";
                 }
                 out << "</attributes>";
             }
             out << '\n';
             previousMeter = &m;
-            writeBarline(out, barlines.at(m.id), true);
-            if (const auto it = directions.find({staff.id, m.id}); it != directions.end()) {
-                for (const auto& direction : it->second) writeDirection(out, direction);
-            }
-            auto row = staff.measures.find(m.id);
-            if (row == staff.measures.end()) {
-                out << "<note><rest measure=\"yes\"/><duration>" << bar << "</duration><voice>1</voice></note>\n";
-            } else {
-                Tick cursor = 0;
-                for (auto& [originalVoice, events] : row->second) {
-                    const auto voice = voiceNumbers.at(originalVoice);
-                    if (cursor > 0) {
-                        out << "<backup><duration>" << cursor << "</duration></backup>\n";
-                        cursor = 0;
+            writeBarline(out, barlines.at(m.id), true, i == 0);
+            Tick cursor = 0;
+            const auto rewind = [&]() {
+                if (cursor > 0) {
+                    out << "<backup><duration>" << cursor << "</duration></backup>\n";
+                    cursor = 0;
+                }
+            };
+            for (int j = 0; j < staffCount; ++j) {
+                auto& staff = staffs[i + j];
+                const int staffNumber = staffCount > 1 ? j + 1 : 0;
+                rewind();
+                if (const auto it = directions.find({staff.id, m.id}); it != directions.end()) {
+                    for (const auto& direction : it->second) writeDirection(out, direction, staffNumber);
+                }
+                // Octave shifts are read on the music cursor (not a direction offset).
+                if (const auto it = lines.find({staff.id, m.id}); it != lines.end()) {
+                    for (const auto& endpoint : it->second) {
+                        if (endpoint.offset > cursor) {
+                            out << "<forward><duration>" << endpoint.offset - cursor << "</duration></forward>\n";
+                            cursor = endpoint.offset;
+                        }
+                        writeLineEnd(out, endpoint, staffNumber);
                     }
-                    std::stable_sort(events.begin(), events.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
-                    for (const auto& event : events) {
-                        const auto start = ticks(whole, event.at);
-                        const auto length = ticks(whole, event.duration);
-                        check(start >= cursor && start <= bar && length <= bar - start, "unrepresentable timing: overlapping or overfull voice");
-                        if (start > cursor) {
-                            out << "<forward><duration>" << start - cursor << "</duration><voice>" << voice << "</voice></forward>\n";
-                        }
-                        if (event.pitches.empty()) {
-                            writeNote(out, event, nullptr, false, voice, length, whole);
-                        } else {
-                            for (auto i = std::size_t{0}; i < event.pitches.size(); ++i) {
-                                writeNote(out, event, &event.pitches[i], i != 0, voice, length, whole);
+                    rewind();
+                }
+                auto row = staff.measures.find(m.id);
+                if (row == staff.measures.end()) {
+                    out << "<note><rest measure=\"yes\"/><duration>" << bar << "</duration><voice>"
+                        << voiceNumbers.at({j, staff.voices.empty() ? 0 : *staff.voices.begin()}) << "</voice>";
+                    if (staffNumber) out << "<staff>" << staffNumber << "</staff>";
+                    out << "</note>\n";
+                    cursor = bar;
+                } else {
+                    for (auto& [originalVoice, events] : row->second) {
+                        const auto voice = voiceNumbers.at({j, originalVoice});
+                        rewind();
+                        std::stable_sort(events.begin(), events.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
+                        for (const auto& event : events) {
+                            const auto start = ticks(whole, event.at);
+                            const auto length = ticks(whole, event.duration);
+                            check(start >= cursor && start <= bar && length <= bar - start, "unrepresentable timing: overlapping or overfull voice");
+                            if (start > cursor) {
+                                out << "<forward><duration>" << start - cursor << "</duration><voice>" << voice << "</voice>";
+                                if (staffNumber) out << "<staff>" << staffNumber << "</staff>";
+                                out << "</forward>\n";
                             }
+                            if (event.pitches.empty()) {
+                                writeNote(out, event, nullptr, false, voice, length, whole, staffNumber);
+                            } else {
+                                for (auto p = std::size_t{0}; p < event.pitches.size(); ++p) {
+                                    writeNote(out, event, &event.pitches[p], p != 0, voice, length, whole, staffNumber);
+                                }
+                            }
+                            cursor = start + length;
                         }
-                        cursor = start + length;
                     }
                 }
             }
-            writeBarline(out, barlines.at(m.id), false);
+            writeBarline(out, barlines.at(m.id), false, i == 0);
             out << "</measure>\n";
             check(out.tellp() >= 0 && static_cast<std::size_t>(out.tellp()) <= MaxXml - 1024, "MusicXML output limit exceeded");
         }
         out << "</part>\n";
+        i += staffCount;
     }
     out << "</score-partwise>\n";
     return out.str();

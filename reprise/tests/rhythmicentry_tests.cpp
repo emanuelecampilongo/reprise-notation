@@ -16,6 +16,7 @@
 #include "engraving/dom/note.h"
 #include "engraving/dom/pitchspelling.h"
 #include "engraving/dom/staff.h"
+#include "engraving/dom/utils.h"
 #include "engraving/dom/segment.h"
 #include "engraving/editing/transaction/transaction.h"
 #include "engraving/editing/transaction/undostack.h"
@@ -1019,6 +1020,114 @@ TEST_F(LeasedRhythmicEntry, RetimeSelectedPriorEntryKeepsActualInputCursorAndLat
     EXPECT_EQ(index, score->undoStack()->currentIndex());
 }
 
+TEST_F(LeasedRhythmicEntry, RetimePointerChordPreservesAllPitchesAndLaterEntry)
+{
+    using Scope = reprise::RhythmicInputScope;
+    class ScoreSource final : public mu::notation::IGetScore
+    {
+    public:
+        Score* score() const override { return current; }
+        muse::async::Notification scoreInited() const override { return {}; }
+        Score* current = nullptr;
+    };
+    ScoreSource source;
+    source.current = score.get();
+    auto undo = std::make_shared<mu::notation::NotationUndoStack>(&source, muse::async::Channel<muse::RectF>());
+    ASSERT_TRUE(slot() && slot()->isRest());
+    auto& cursor = score->inputState();
+    cursor.setSegment(toRest(slot())->segment());
+    cursor.setTrack(0);
+    cursor.setNoteEntryMode(true);
+    cursor.setNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME);
+    const auto resolve = [&]() {
+        return Target {score.get(), cursor.tick(), cursor.track(), score->undoStack()->editRevision(), undo, cursor.cursorRevision()};
+    };
+    {
+        Scope add(resolve);
+        ASSERT_EQ(EntryResult::Applied, add.requestEntry(add.cursorToken(),
+            {Scope::EntryKind::Chord, 1, 4, 0, {{62, 70}, {65, 80}}, Scope::CursorMove::ToEnd}));
+    }
+    {
+        Scope add(resolve);
+        ASSERT_EQ(EntryResult::Applied, add.requestEntry(add.cursorToken(),
+            {Scope::EntryKind::SingleNote, 1, 4, 0, {{64, 75}}, Scope::CursorMove::ToEnd}));
+    }
+    ASSERT_TRUE(slot() && slot()->isChord());
+    auto* chord = toChord(slot());
+    auto* next = chord->segment()->next(SegmentType::ChordRest);
+    ASSERT_TRUE(next && next->element(0) && next->element(0)->isChord());
+    auto* later = toChord(next->element(0));
+    score->select(later->upNote(), SelectType::SINGLE, 0);
+    cursor.setDuration(TDuration(Fraction(1, 8)));
+    const auto oldIndex = score->undoStack()->currentIndex();
+    EXPECT_EQ(EntryResult::Unsupported, reprise::retimeExplicitEntry(*chord, *undo, cursor.duration(), false));
+    ASSERT_EQ(EntryResult::Applied, reprise::retimeExplicitEntry(*chord, *undo, cursor.duration(), false,
+                                                               reprise::ExplicitEntryTarget::VerifiedPointer));
+    EXPECT_EQ(Fraction(1, 8), chord->ticks());
+    ASSERT_EQ(2u, chord->notes().size());
+    EXPECT_EQ(62, chord->downNote()->pitch());
+    EXPECT_EQ(65, chord->upNote()->pitch());
+    EXPECT_EQ(Fraction(1, 4), later->tick());
+    EXPECT_EQ(64, later->upNote()->pitch());
+    auto* remainder = chord->segment()->next(SegmentType::ChordRest);
+    ASSERT_TRUE(remainder && remainder->element(0));
+    EXPECT_TRUE(remainder->element(0)->isRest());
+    EXPECT_EQ(oldIndex + 1, score->undoStack()->currentIndex());
+    undo->undo(nullptr);
+    EXPECT_EQ(Fraction(1, 4), chord->ticks());
+    EXPECT_EQ(later, next->element(0));
+    EXPECT_EQ(oldIndex, score->undoStack()->currentIndex());
+}
+
+TEST_F(LeasedRhythmicEntry, PointerShorteningReusesAnExistingOnsetWithoutChangingItsOtherVoice)
+{
+    class ScoreSource final : public mu::notation::IGetScore
+    {
+    public:
+        Score* score() const override { return current; }
+        muse::async::Notification scoreInited() const override { return {}; }
+        Score* current = nullptr;
+    };
+    ASSERT_EQ(EntryResult::Applied, apply({{62, 70}, {65, 80}}, TDuration(Fraction(1, 4))));
+    ASSERT_TRUE(slot() && slot()->isChord());
+    auto* chord = toChord(slot());
+    auto* measure = chord->measure();
+    const Fraction subdivision(1, 8);
+    auto* existing = Factory::createSegment(measure, SegmentType::ChordRest, subdivision);
+    auto* otherVoice = Factory::createRest(existing);
+    otherVoice->setTrack(1);
+    otherVoice->setDurationType(TDuration(Fraction(1, 8)));
+    otherVoice->setTicks(Fraction(1, 8));
+    ScoreSource source;
+    source.current = score.get();
+    auto undo = std::make_shared<mu::notation::NotationUndoStack>(&source, muse::async::Channel<muse::RectF>());
+    undo->transaction(muse::TranslatableString("undoableAction", "Fixture second voice"), [&](Transaction& tx) {
+        tx.push(new AddElement(existing));
+        tx.push(new AddElement(otherVoice));
+    });
+
+    ASSERT_EQ(existing, measure->findSegment(SegmentType::ChordRest, subdivision));
+    ASSERT_EQ(otherVoice, existing->element(1));
+    ASSERT_FALSE(existing->element(0));
+    const auto index = score->undoStack()->currentIndex();
+    const auto duration = TDuration(Fraction(1, 8));
+    EXPECT_EQ(EntryResult::Unsupported, reprise::retimeExplicitEntry(*chord, *undo, duration, false));
+    ASSERT_EQ(EntryResult::Applied, reprise::retimeExplicitEntry(*chord, *undo, duration, false,
+                                                               reprise::ExplicitEntryTarget::VerifiedPointer));
+    EXPECT_EQ(index + 1, score->undoStack()->currentIndex());
+    EXPECT_EQ(existing, measure->findSegment(SegmentType::ChordRest, subdivision));
+    EXPECT_EQ(otherVoice, existing->element(1));
+    ASSERT_TRUE(existing->element(0) && existing->element(0)->isRest());
+    EXPECT_EQ(Fraction(1, 8), chord->ticks());
+    EXPECT_EQ(62, chord->downNote()->pitch());
+    EXPECT_EQ(65, chord->upNote()->pitch());
+    undo->undo(nullptr);
+    EXPECT_EQ(index, score->undoStack()->currentIndex());
+    EXPECT_FALSE(existing->element(0));
+    EXPECT_EQ(otherVoice, existing->element(1));
+    EXPECT_EQ(Fraction(1, 4), chord->ticks());
+}
+
 TEST_F(LeasedRhythmicEntry, TimedRestShorteningPreservesNeighborsAndOneUndo)
 {
     using Scope = reprise::RhythmicInputScope;
@@ -1183,6 +1292,36 @@ TEST_F(LeasedRhythmicEntry, ScopedNoteSpellingAndTieDoNotFollowTheSelection)
     EXPECT_EQ(spelling, b->tpc());
     undo->undo(nullptr);
     EXPECT_EQ(spelling, a->tpc());
+
+    const auto aDuration = a->chord()->ticks();
+    const auto bDuration = b->chord()->ticks();
+    for (auto* anchor : {a, b}) {
+        auto* other = anchor == a ? b : a;
+        input.setSegment(anchor->chord()->segment());
+        const int pitchStep = absStep(anchor->line(), anchor->staff()->clef(anchor->tick())) - absStep(60);
+        const auto beforeSpelling = score->undoStack()->currentIndex();
+        Scope offset(resolve);
+        EXPECT_EQ(EntryResult::Unsupported, offset.cycleAlignedCursorNoteSpelling(offset.cursorToken(), pitchStep + 1));
+        EXPECT_EQ(beforeSpelling, score->undoStack()->currentIndex());
+        EXPECT_EQ(spelling, anchor->tpc());
+        EXPECT_EQ(spelling, other->tpc());
+
+        Scope aligned(resolve);
+        const auto token = aligned.cursorToken();
+        ASSERT_EQ(EntryResult::Applied, aligned.cycleAlignedCursorNoteSpelling(token, pitchStep));
+        EXPECT_EQ(EntryResult::Stale, aligned.cycleAlignedCursorNoteSpelling(token, pitchStep));
+        EXPECT_NE(spelling, anchor->tpc());
+        EXPECT_EQ(spelling, other->tpc());
+        EXPECT_EQ(61, a->pitch());
+        EXPECT_EQ(61, b->pitch());
+        EXPECT_EQ(aDuration, a->chord()->ticks());
+        EXPECT_EQ(bDuration, b->chord()->ticks());
+        EXPECT_EQ(anchor->tick(), input.tick());
+        EXPECT_EQ(beforeSpelling + 1, score->undoStack()->currentIndex());
+        undo->undo(nullptr);
+        EXPECT_EQ(spelling, a->tpc());
+        EXPECT_EQ(spelling, b->tpc());
+    }
 
     input.setSegment(a->chord()->segment());
     const auto index = score->undoStack()->currentIndex();

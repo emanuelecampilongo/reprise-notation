@@ -131,6 +131,7 @@ test("installed macro entry points load their own gesture and use the persisted 
             if (name === "./gesture.js") return module("gesture.js");
             if (name === "MuseApi.NotationGestures") return {
                 toggle(name, option) { toolRequests.push([name, option]); },
+                arm(name, option) { toolRequests.push([name, option]); },
                 openEditor(file, title) { dialogRequests.push([file, title]); },
                 openSelectedStaffEditor(file, title) { dialogRequests.push([file, title]); return true; },
                 openSelectedAnnotationEditor(file, title) { dialogRequests.push([file, title]); return true; },
@@ -145,6 +146,7 @@ test("installed macro entry points load their own gesture and use the persisted 
         module(action.path)[action.func]();
     }
     assert.deepEqual(toolRequests, [["articulations.js", undefined], ["expressions.js", undefined],
+        ["articulations.js", ""], ["expressions.js", ""],
         ["play-from-point.js", "all"], ["play-from-point.js", "staff"],
         ["scrub-audition.js", "all"], ["scrub-audition.js", "staff"]]);
     assert.deepEqual(dialogRequests, [["ArticulationsPicker.qml", "Articulations"], ["ExpressionsPicker.qml", "Expressions"],
@@ -356,4 +358,269 @@ test("configure opens the approved unified panel without opening the legacy fall
         sandbox.configure();
         assert.deepEqual(calls, available ? ["approved"] : ["approved", "PreferencesSection.qml:Configure Metatools"]);
     }
+});
+
+function gesture(context) {
+    const sandbox = {exports:{}, require(name) {
+        assert.equal(name, "./policy.js");
+        return p;
+    }};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "gesture.js"), "utf8"), sandbox);
+    return sandbox.exports.create(context);
+}
+
+test("both mark pickers save the rectangle on the native first click and restore it only on second release", () => {
+    for (const [context, action] of [["A", "articulation-picker"], ["E", "expression-picker"]]) {
+        const tool = gesture(context);
+        const calls = [];
+        let valid = true;
+        const host = {
+            storedSettings: () => ({}), platformDragDistance: () => 6,
+            rememberScoreRangeAt: (x, y) => (calls.push(["remember-range", x, y]), true),
+            hasRememberedScoreRange: () => true,
+            beginElementRectangle: () => assert.fail("an already selected range stays native"),
+            captureStart: () => assert.fail("the existing range needs no one-note anchor"),
+            restoreRememberedScoreRange: () => (calls.push(["restore-range"]), valid)
+        };
+        assert.equal(tool.begin(host, 10, 12, false), false);
+        assert.equal(tool.begin(host, 10, 12, true), true);
+        assert.deepEqual(calls, [["remember-range",10,12]]);
+        assert.equal(tool.finish(host, 12, 12), action);
+        assert.deepEqual(calls, [["remember-range",10,12], ["restore-range"]]);
+        valid = false;
+        assert.equal(tool.begin(host, 10, 12, true), true);
+        assert.equal(tool.finish(host, 10, 12), undefined, "a stale range may not fall back to one note");
+        assert.equal(tool.begin(host, 10, 12, true), true);
+        assert.equal(tool.finish(host, 20, 12), undefined, "dragging may not open a picker");
+        assert.equal(calls.filter(call => call[0] === "restore-range").length, 2);
+    }
+});
+
+test("a blank click selects filtered marks in the bar and still admits the following double-click", () => {
+    const tool = gesture("A");
+    const calls = [];
+    const host = {
+        storedSettings: () => ({}), platformDragDistance: () => 6,
+        rememberScoreRangeAt: () => false,
+        beginElementRectangle: () => true,
+        selectFilteredMeasureAt: (x, y) => (calls.push([x, y]), true),
+        hasRememberedScoreRange: () => true,
+        restoreRememberedScoreRange: () => true
+    };
+    assert.equal(tool.begin(host, 10, 12, false), true);
+    assert.equal(tool.finish(host, 10, 12), true);
+    assert.deepEqual(calls, [[10, 12]]);
+    assert.equal(tool.begin(host, 10, 12, true), true);
+    assert.equal(tool.finish(host, 10, 12), "articulation-picker");
+});
+
+test("blank second press can explicitly target the clicked measure when no notehead is hit", () => {
+    const tool = gesture("A");
+    const calls = [];
+    const host = {
+        storedSettings: () => ({}), platformDragDistance: () => 6,
+        hasRememberedScoreRange: () => false,
+        captureStart: () => false,
+        captureStaffMeasureRhythm: () => (calls.push("capture-measure"), true),
+        selectFilteredMeasureAt: () => (calls.push("select-measure"), true),
+        restoreRememberedScoreRange: () => (calls.push("restore-range"), true)
+    };
+    assert.equal(tool.begin(host, 10, 12, true), true);
+    assert.equal(tool.finish(host, 10, 12), "articulation-picker");
+    assert.deepEqual(calls, ["capture-measure", "select-measure", "restore-range"]);
+});
+
+test("Articulation marquee opens a picker for notes, selects marks when present, and applies held S on release", () => {
+    const tool = gesture("A");
+    let result = "entries";
+    const calls = [];
+    const host = {
+        storedSettings: () => ({}), platformDragDistance: () => 6,
+        beginMarkMarquee: () => true,
+        previewElementRectangle: () => {},
+        selectMarkMarquee: (x, y, entries, prefer, firstPerStaff) => (calls.push(["select", entries, prefer, firstPerStaff]), result),
+        selectMarkMarqueeClick: () => true,
+        applyMarqueeMark: (kind, code, once) => calls.push(["apply", kind, code, once])
+    };
+    assert.equal(tool.begin(host, 5, 5, false), true);
+    assert.equal(tool.finish(host, 40, 35), "articulation-picker");
+    result = "marks";
+    assert.equal(tool.begin(host, 5, 5, false), true);
+    assert.equal(tool.finish(host, 40, 35), undefined);
+    result = "entries";
+    assert.equal(tool.key("press", "S", true, false, false, host), true);
+    assert.equal(tool.begin(host, 5, 5, false), true);
+    assert.equal(tool.key("release", "S", true, false, false, host), true);
+    assert.equal(tool.finish(host, 40, 35), undefined);
+    assert.deepEqual(calls, [
+        ["select", true, false, false], ["select", true, false, false], ["select", true, true, false],
+        ["apply", "articulation", "articStaccatoAbove", false]
+    ]);
+});
+
+test("Articulation single click opens for an unmarked entry but not a marking or blank area", () => {
+    const tool = gesture("A");
+    let unmarked = true;
+    let flags = {};
+    let selected = 0;
+    const host = {
+        storedSettings: () => ({}), platformDragDistance: () => 6,
+        bundlePreferenceEnabled: key => flags[key] !== false,
+        beginMarkMarquee: () => true,
+        selectUnmarkedRhythmAt: () => unmarked,
+        selectMarkMarqueeClick: () => (++selected, true)
+    };
+    assert.equal(tool.acceptsModifiedPointer(host, "shift"), true);
+    assert.equal(tool.acceptsModifiedPointer(host, "ctrl"), false);
+    assert.equal(tool.begin(host, 5, 5, false), true);
+    assert.equal(tool.finish(host, 5, 5), "articulation-picker");
+    unmarked = false;
+    assert.equal(tool.begin(host, 5, 5, false), true);
+    assert.equal(tool.finish(host, 5, 5), true);
+    unmarked = true;
+    flags["finaleBehaviors.singleArticulationClick"] = false;
+    assert.equal(tool.begin(host, 5, 5, false), true);
+    assert.equal(tool.finish(host, 5, 5), true);
+    assert.equal(selected, 2);
+    flags["finaleBehaviors.leftRectangleSelection"] = false;
+    assert.equal(tool.acceptsModifiedPointer(host, "shift"), false);
+    assert.equal(tool.begin(host, 5, 5, false), false);
+});
+
+test("Expression marquee applies a held metatool once per target staff, not once per note", () => {
+    const tool = gesture("E");
+    const calls = [];
+    const host = {
+        storedSettings: () => ({}), platformDragDistance: () => 6,
+        beginMarkMarquee: () => true,
+        selectMarkMarquee: (x, y, entries, prefer, firstPerStaff) => (calls.push([entries, prefer, firstPerStaff]), "entries"),
+        applyMarqueeMark: (kind, code, once) => calls.push([kind, code, once])
+    };
+    assert.equal(tool.key("press", "7", true, false, false, host), true);
+    assert.equal(tool.begin(host, 5, 5, false), true);
+    assert.equal(tool.finish(host, 40, 35), undefined);
+    assert.deepEqual(calls, [[true, true, false], ["dynamic", "p", true]]);
+});
+
+test("articulation lasso only selects allowed marks and Delete is consumed without falling through to note deletion", () => {
+    const tool = gesture("A");
+    const calls = [];
+    const families = ["articulation", "ornament", "fermata", "fingering"];
+    const host = {
+        storedSettings: () => ({}), platformDragDistance: () => 6,
+        rememberScoreRangeAt: () => false,
+        beginElementRectangle: (x,y,types) => (calls.push(["begin",x,y,Array.from(types)]), true),
+        previewElementRectangle: (x,y) => calls.push(["preview",x,y]),
+        selectElementRectangle: (x,y) => calls.push(["select",x,y]),
+        deleteFilteredSelection: types => calls.push(["delete",Array.from(types)])
+    };
+    assert.equal(tool.begin(host, 3, 5, false), true);
+    tool.move(host, 5, 6);
+    tool.move(host, 20, 15);
+    assert.equal(tool.finish(host, 21, 17), undefined);
+    assert.deepEqual(calls, [["begin",3,5,families], ["preview",20,15], ["select",21,17]]);
+    assert.equal(tool.key("override", "Del", true, false, false, host), true);
+    assert.equal(tool.key("press", "Del", true, false, true, host), true);
+    assert.equal(tool.key("press", "Del", true, false, false, host), true);
+    assert.deepEqual(calls.pop(), ["delete",families]);
+    assert.equal(tool.begin(host, 3, 5, false), true);
+    assert.equal(tool.key("press", "Del", true, false, false, host), true);
+    assert.equal(calls.at(-1)[0], "begin", "Delete before the drag threshold may not remove an old selection");
+    tool.move(host, 29, 15);
+    assert.equal(tool.key("press", "Del", true, false, false, host), true);
+    assert.equal(tool.finish(host, 29, 15), undefined);
+    assert.deepEqual(calls.slice(-3), [["begin",3,5,families], ["preview",29,15], ["delete",families]]);
+    const expression = gesture("E");
+    assert.equal(expression.begin(host, 3, 5, false), true);
+    assert.equal(expression.key("press", "Del", true, false, false, host), true);
+    expression.move(host, 20, 15);
+    assert.equal(expression.key("press", "Del", true, false, false, host), true);
+    assert.deepEqual(calls.at(-1), ["delete", ["dynamic","staff-text","Tempo","SystemText","RehearsalMark","PlayTechAnnotation","Expression"]]);
+});
+
+
+test("Shift keeps a held Metatool out of clicks and drags without disabling rectangle selection", () => {
+    for (const [context, key] of [["A", "S"], ["E", "7"]]) {
+        const tool = gesture(context);
+        const calls = [];
+        const host = {
+            storedSettings: () => ({}), platformDragDistance: () => 6,
+            beginMarkMarquee: () => true,
+            selectMarkMarqueeClick: (x, y, additive) => (assert.equal(additive, true), ++clicks, true),
+            selectUnmarkedRhythmAt: () => assert.fail("Shift click must not open the unmodified picker"),
+            captureStart: () => assert.fail("Shift double click belongs to the native view"),
+            applyMarkAt: () => assert.fail("Shift click must not write a mark"),
+            applyMarqueeMark: () => assert.fail("Shift drag must not write a mark"),
+            selectMarkMarquee: (x, y, entries, prefer, firstPerStaff) => (calls.push([entries, prefer, firstPerStaff]), context === "A" ? "entries" : "marks"),
+        };
+        let clicks = 0;
+        assert.equal(tool.key("press", key, true, false, false, host), true);
+        assert.equal(tool.begin(host, 5, 5, false, "", "shift"), true);
+        assert.equal(tool.finish(host, 5, 5), true);
+        assert.equal(clicks, 1);
+        assert.equal(tool.begin(host, 5, 5, true, "", "shift"), false);
+        assert.equal(tool.begin(host, 5, 5, false, "", "shift"), true);
+        assert.equal(tool.finish(host, 40, 35), undefined);
+        assert.deepEqual(calls, [[false, false, false]]);
+    }
+});
+
+
+test("Expression drag can arm without losing a preselected multi-staff range on double click", () => {
+    const tool = gesture("E");
+    const calls = [];
+    let remembered = false;
+    const host = {
+        storedSettings: () => ({}), platformDragDistance: () => 6,
+        rememberScoreRangeAt: () => { calls.push("remember both staves"); return (remembered = true); },
+        beginMarkMarquee: () => { calls.push("arm marquee"); return true; },
+        projectRememberedScoreRange: () => { calls.push("project without narrowing"); return remembered; },
+        selectMarkMarqueeClick: () => assert.fail("Must not replace the region with the clicked staff"),
+        hasRememberedScoreRange: () => remembered,
+        restoreRememberedScoreRange: () => { calls.push("restore both staves"); return remembered; },
+        captureStart: () => assert.fail("Must not replace the remembered range with a single target"),
+    };
+    assert.equal(tool.begin(host, 20, 15, false), true);
+    assert.equal(tool.finish(host, 20, 15), true);
+    assert.equal(tool.begin(host, 20, 15, true), true);
+    assert.equal(tool.finish(host, 20, 15), "expression-picker");
+    assert.deepEqual(calls, ["remember both staves", "arm marquee", "project without narrowing", "restore both staves"]);
+});
+
+test("Expression drag without a held metatool opens the picker for entries but not existing marks", () => {
+    const tool = gesture("E");
+    const calls = [];
+    let hit = "entries";
+    const host = {
+        storedSettings: () => ({}), platformDragDistance: () => 6,
+        beginMarkMarquee: () => true,
+        selectMarkMarquee: (x, y, entries, prefer, firstPerStaff) => (calls.push([entries, prefer, firstPerStaff]), hit),
+        applyMarqueeMark: () => assert.fail("plain drag must not insert before the picker"),
+    };
+    assert.equal(tool.begin(host, 5, 5, false, "", ""), true);
+    assert.equal(tool.finish(host, 45, 50), "expression-picker");
+    hit = "marks";
+    assert.equal(tool.begin(host, 5, 5, false, "", ""), true);
+    assert.equal(tool.finish(host, 45, 50), undefined);
+    assert.deepEqual(calls, [[true, false, true], [true, false, true]]);
+});
+
+test("MetaTools reuses a preference within one callback but rechecks it on the next event", () => {
+    const tool = gesture("E");
+    const calls = [];
+    let allowRange = true;
+    const host = {
+        storedSettings: () => ({}),
+        bundlePreferenceEnabled(name) { calls.push(name); return allowRange; },
+        hasRememberedScoreRange: () => false,
+        captureStart: () => false,
+        captureStaffMeasureRhythm: () => true
+    };
+    assert.equal(tool.begin(host, 10, 12, true), true);
+    assert.deepEqual(calls.splice(0), ["finaleBehaviors.rangeMarkDoubleClick"]);
+    allowRange = false;
+    assert.equal(tool.begin(host, 10, 12, true), false);
+    assert.deepEqual(calls.splice(0), ["finaleBehaviors.rangeMarkDoubleClick"]);
+    tool.key("press", "A", true, false, false, host);
+    assert.deepEqual(calls, [], "a MetaTool letter never probes the Delete preference");
 });

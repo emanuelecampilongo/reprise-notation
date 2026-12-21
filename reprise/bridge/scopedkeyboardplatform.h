@@ -13,6 +13,8 @@ std::optional<int> windowsKeypadDigit(unsigned int virtualKey);
 bool windowsKeypadDivide(unsigned int virtualKey);
 // Numeric keypad add remains distinct from the main-row plus key.
 bool windowsKeypadAdd(unsigned int virtualKey);
+// The keypad decimal key can produce a period or comma, depending on locale.
+bool windowsKeypadDecimal(unsigned int virtualKey);
 // Return the row digit that types a symbol with Shift alone in the current layout.
 std::optional<int> currentLayoutShiftedRowDigit(wchar_t symbol);
 }

@@ -341,6 +341,21 @@ test("Speedy row 9 and forward tie are distinct from keypad and pitch register",
     };
     for (const heldMidiMode of [false,true]) {
         assert.deepEqual(send("9",{heldMidiMode}),{token,kind:"cycle-note-spelling",both:false});
+        const ctrl9 = {heldMidiMode,ctrl:true,nativeRhythmicOverride:"Ctrl+9"};
+        assert.equal(script.scopedRhythmicNativeOverrides["Ctrl+9"],"command://notation/add-nonuplet");
+        script.inputReset();
+        assert.equal(send("9",ctrl9),true); // No visible crossbar: consume but do not write.
+        const host = {captureInputPosition:()=>true, platformDragDistance:()=>6,
+            enterNoteInputAtCapturedPosition:()=>true, displayedStepAt:()=>-2};
+        assert.equal(script.begin(host,10,20,false),true);
+        script.finish(host,10,20);
+        assert.deepEqual(send("9",ctrl9),{token,kind:"cycle-aligned-note-spelling",displayedStep:-2});
+        assert.equal(send("9",ctrl9,false,"override"),true);
+        assert.equal(send("9",{...ctrl9,entryCanCycleSpelling:false}),true);
+        assert.equal(send("9",{heldMidiMode,ctrl:true}),false);
+        assert.equal(send("9",{...ctrl9,alternateModifier:true}),false);
+        assert.equal(send("9",{...ctrl9,shift:true}),false);
+        assert.equal(send("9",ctrl9,true),false);
         assert.deepEqual(send("T",{heldMidiMode}),{token,kind:"set-note-tie-next",tied:true});
         assert.deepEqual(send("=",{heldMidiMode,entryTiedForward:true,shift:true}),{token,kind:"set-note-tie-next",tied:false});
         assert.equal(send("=",{heldMidiMode,ctrl:true}),false);

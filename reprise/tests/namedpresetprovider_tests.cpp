@@ -75,6 +75,31 @@ TEST(NamedPresetProvider, PlaybackLeaseOnlyUsesEffectiveMatchingAssignments)
     EXPECT_FALSE(scopedNativeFallback({navigation, match}, native));
 }
 
+TEST(NamedPresetProvider, SelectionActivationOnlyShadowsTheExactStockBinding)
+{
+    using namespace muse::shortcuts;
+    const auto row = [](const char* command, const char* scope, const char* sequence) {
+        Shortcut result;
+        result.command = muse::rcommand::Command(command);
+        result.scope = scope;
+        result.sequences = {sequence};
+        return result;
+    };
+    const auto system = row("command://notation/toggle-system-break", "NOTATION", "Return");
+    const auto navigation = row("command://navigation/trigger-control", "NAVIGATION", "Return");
+    const auto editing = row("command://notation/editlyrics-add-verse", "NOTATION_TEXT_EDITING", "Return");
+    const auto realtime = row("command://notation/realtime-advance", "NOTATION_NOTE_INPUT", "Enter");
+    const auto custom = row("command://fixture/selected-action", "NOTATION_SELECTION", "Return");
+    const auto prefix = row("command://fixture/prefix", "NOTATION", "Return, X");
+    const auto keypadPrefix = row("command://fixture/keypad-prefix", "NOTATION", "Num+Enter, X");
+    EXPECT_TRUE(scopedSelectionActivationBinding({system, navigation, editing}, {}, key("Return"), key("Return")));
+    EXPECT_TRUE(scopedSelectionActivationBinding({system, realtime}, {}, key("Num+Enter"), key("Enter")));
+    EXPECT_FALSE(scopedSelectionActivationBinding({navigation, editing}, {}, key("Return"), key("Return")));
+    EXPECT_FALSE(scopedSelectionActivationBinding({system, custom}, {}, key("Return"), key("Return")));
+    EXPECT_FALSE(scopedSelectionActivationBinding({system}, {prefix}, key("Return"), key("Return")));
+    EXPECT_FALSE(scopedSelectionActivationBinding({system}, {keypadPrefix}, key("Num+Enter"), key("Enter")));
+}
+
 TEST(NamedPresetProvider, ItalianBeamAndKeypadBindingsRoundTripWithoutCollisions)
 {
     const auto portable = [](const QString& name) { return QKeySequence::fromString(name, QKeySequence::PortableText); };

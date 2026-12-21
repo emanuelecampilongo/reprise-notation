@@ -11,6 +11,11 @@
 #include "engraving/dom/factory.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/masterscore.h"
+#include "engraving/dom/note.h"
+#include "engraving/dom/rest.h"
+#include "engraving/dom/spanner.h"
+#include "engraving/dom/spannermap.h"
+#include "engraving/dom/tie.h"
 #include "notation/inotationelements.h"
 #include "notation/inotationinteraction.h"
 #include "notation/inotationselection.h"
@@ -72,7 +77,7 @@ static bool fitsCopyTarget(const CopyArea& source, const CopyArea& target, Fract
     return !(overlapsTicks && overlapsStaves);
 }
 
-std::optional<CopyArea> copyableMeasureRange(const mu::notation::INotationPtr& notation)
+std::optional<CopyArea> copyableMeasureRange(const mu::notation::INotationPtr& notation, CopyAlignment alignment)
 {
     const auto interaction = notation ? notation->interaction() : nullptr;
     const auto selection = interaction ? interaction->selection() : nullptr;
@@ -93,12 +98,104 @@ std::optional<CopyArea> copyableMeasureRange(const mu::notation::INotationPtr& n
         || startStaff >= endStaff || endStaff > score->nstaves() || endStaff - startStaff > 16) {
         return {};
     }
+    const bool whole = alignment == CopyAlignment::WholeMeasures;
     auto* measure = score->tick2measure(from);
-    if (!measure || measure->tick() != from) return {};
+    if (!measure || (whole && measure->tick() != from)) return {};
     for (int i = 1; measure && i <= 128; ++i, measure = measure->nextMeasure()) {
-        if (measure->coveringMMRestOrThis() != measure || measure->isMMRest() || measure->endTick() > to) return {};
-        if (measure->endTick() == to)
+        if (measure->coveringMMRestOrThis() != measure || measure->isMMRest()) return {};
+        if (measure->endTick() >= to) {
+            if (whole && measure->endTick() != to) return {};
             return CopyArea{from, to - from, startStaff, endStaff - startStaff};
+        }
+    }
+    return {};
+}
+
+static bool partialCopyAreaSafe(const Score& score, const CopyArea& area, bool source)
+{
+    const auto end = area.tick + area.length;
+    const auto firstTrack = area.staff * VOICES;
+    const auto endTrack = (area.staff + area.staves) * VOICES;
+    const auto containsTrack = [firstTrack, endTrack](track_idx_t track) { return track >= firstTrack && track < endTrack; };
+    const auto inside = [&area, end](const EngravingItem* item) {
+        return item && item->tick() >= area.tick && item->tick() < end;
+    };
+    for (auto staff = area.staff; staff < area.staff + area.staves; ++staff) {
+        if (score.staff(staff)->staffList().size() != 1) return false;
+    }
+    for (auto* measure = score.tick2measure(area.tick); measure && measure->tick() < end; measure = measure->nextMeasure()) {
+        for (auto staff = area.staff; staff < area.staff + area.staves; ++staff) {
+            if (measure->isMeasureRepeatGroup(staff) || score.staff(staff)->timeStretch(measure->tick()) != Fraction(1, 1))
+                return false;
+        }
+        for (auto* segment = measure->first(SegmentType::ChordRest); segment && segment->tick() < end;
+             segment = segment->next(SegmentType::ChordRest)) {
+            for (auto track = firstTrack; track < endTrack; ++track) {
+                const auto* item = segment->element(track);
+                if (!item || !item->isChordRest()) continue;
+                const auto* cr = toChordRest(item);
+                if (cr->endTick() <= area.tick) continue;
+                if (cr->links() || cr->staffMove() || cr->tuplet() || cr->isMeasureRepeat()) return false;
+                const bool cut = cr->tick() < area.tick || cr->endTick() > end;
+                // The native paste may split an undecorated destination rest,
+                // but must never truncate a real entry spanning either boundary.
+                if (cut && (source || !cr->isRest() || !cr->el().empty() || !cr->lyrics().empty()
+                            || toRest(cr)->deadSlapped())) return false;
+                if (!cr->isChord()) continue;
+                const auto* chord = toChord(cr);
+                if (chord->tremoloTwoChord()) return false;
+                for (const auto* note : chord->notes()) {
+                    if (note->links() || note->incomingPartialTie() || note->outgoingPartialTie()
+                        || (note->tieBack() && !inside(note->tieBack()->startNote()))
+                        || (note->tieFor() && !inside(note->tieFor()->endNote()))) return false;
+                }
+            }
+        }
+        if (source) {
+            // System-wide annotations are not copied as staff-local beat data.
+            for (auto* segment = measure->first(); segment && segment->tick() < end; segment = segment->next()) {
+                if (segment->tick() < area.tick) continue;
+                for (const auto* item : segment->annotations()) {
+                    if (containsTrack(item->track()) && item->systemFlag()) return false;
+                }
+            }
+        }
+    }
+    for (const auto& interval : score.spannerMap().findOverlapping(area.tick.ticks(), end.ticks())) {
+        const auto* spanner = interval.value;
+        const bool startInside = containsTrack(spanner->track());
+        const bool endInside = containsTrack(spanner->effectiveTrack2());
+        if ((startInside || endInside) && spanner->tick() < end && spanner->tick2() > area.tick
+            && (startInside != endInside || spanner->tick() < area.tick
+                || spanner->tick2() >= end || spanner->systemFlag())) return false;
+    }
+    return true;
+}
+
+std::optional<CopyArea> measureAlignedCopyTarget(const Score& score, const CopyArea& source,
+                                                Fraction measureStart, staff_idx_t staff, CopyAlignment alignment)
+{
+    if (!inScore(source, score.endTick(), score.nstaves())
+        || !measureStart.isValid() || measureStart < Fraction() || measureStart >= score.endTick()) return {};
+    auto* first = score.tick2measure(source.tick);
+    auto* target = score.tick2measure(measureStart);
+    if (!first || !target || target->tick() != measureStart) return {};
+    const auto offset = source.tick - first->tick();
+    const auto sourceEnd = source.tick + source.length;
+    const CopyArea destination{measureStart + offset, source.length, staff, source.staves};
+    if (!fitsCopyTarget(source, destination, score.endTick(), score.nstaves())) return {};
+    const bool whole = alignment == CopyAlignment::WholeMeasures;
+    if (whole && !offset.isZero()) return {};
+    for (int i = 0; first && target && i < 128; ++i, first = first->nextMeasure(), target = target->nextMeasure()) {
+        if (first->isMMRest() || first->coveringMMRestOrThis() != first
+            || target->isMMRest() || target->coveringMMRestOrThis() != target
+            || first->ticks() != target->ticks() || first->timesig() != target->timesig()) return {};
+        if (sourceEnd <= first->endTick()) {
+            const bool partial = !offset.isZero() || sourceEnd != first->endTick();
+            if (partial && (whole || !partialCopyAreaSafe(score, source, true)
+                            || !partialCopyAreaSafe(score, destination, false))) return {};
+            return destination;
+        }
     }
     return {};
 }
@@ -226,7 +323,8 @@ std::optional<std::vector<CopyArea>> planCopies(const CopyArea& source, const Co
 }
 
 static bool pasteImpl(Score& score, mu::notation::INotationUndoStack& undo, const std::optional<CopyArea>& source,
-                      const CopyArea& firstTarget, const muse::ByteArray& data, CopyDirection direction, int count)
+                      const CopyArea& firstTarget, const muse::ByteArray& data, CopyDirection direction, int count,
+                      bool createPartialStart = false)
 {
     if (undo.isLocked() || score.transactionManager()->currentTransaction()) {
         return false;
@@ -243,11 +341,12 @@ static bool pasteImpl(Score& score, mu::notation::INotationUndoStack& undo, cons
     const auto stretch = details->timeStretch;
     for (const CopyArea& area : *targets) {
         Segment* start = score.tick2segment(area.tick, false, SegmentType::ChordRest);
-        if (!start || start->tick() != area.tick) {
+        if (!createPartialStart && (!start || start->tick() != area.tick)) {
             return false;
         }
         for (auto staff = area.staff; staff < area.staff + area.staves; ++staff) {
-            if (start->isTupletSubdivisionOnStaff(staff) || start->isInsideTupletOnStaff(staff)) {
+            if (start && start->tick() == area.tick
+                && (start->isTupletSubdivisionOnStaff(staff) || start->isInsideTupletOnStaff(staff))) {
                 return false;
             }
             for (auto* measure = score.tick2measure(area.tick); measure && measure->tick() < area.tick + area.length;
@@ -259,7 +358,8 @@ static bool pasteImpl(Score& score, mu::notation::INotationUndoStack& undo, cons
         }
     }
 
-    undo.prepareChanges(muse::TranslatableString("reprise/shortcuts", "Paste multiple copies"));
+    undo.prepareChanges(createPartialStart ? muse::TranslatableString("undoableAction", "Copy range")
+                                            : muse::TranslatableString("reprise/shortcuts", "Paste multiple copies"));
     auto* transaction = score.transactionManager()->currentTransaction();
     if (!transaction) {
         undo.rollbackChanges();
@@ -268,6 +368,10 @@ static bool pasteImpl(Score& score, mu::notation::INotationUndoStack& undo, cons
     for (const CopyArea& area : *targets) {
         // Re-resolve the segment: an earlier paste may have rebuilt adjacent segments.
         Segment* start = score.tick2segment(area.tick, false, SegmentType::ChordRest);
+        if (createPartialStart && (!start || start->tick() != area.tick)) {
+            auto* measure = score.tick2measure(area.tick);
+            if (measure) start = measure->undoGetSegment(SegmentType::ChordRest, area.tick);
+        }
         XmlReader xml(data.toQByteArrayNoCopy());
         if (!start || start->tick() != area.tick || !Paste::pasteStaff(*transaction, &score, xml, start, area.staff)) {
             undo.rollbackChanges();
@@ -282,6 +386,16 @@ bool pasteCopies(Score& score, mu::notation::INotationUndoStack& undo, const Cop
                  const CopyArea& firstTarget, const muse::ByteArray& data, CopyDirection direction, int count)
 {
     return pasteImpl(score, undo, source, firstTarget, data, direction, count);
+}
+
+bool pasteMeasureAlignedCopy(Score& score, mu::notation::INotationUndoStack& undo, const CopyArea& source,
+                             const CopyArea& target, const muse::ByteArray& data)
+{
+    auto* measure = score.tick2measure(target.tick);
+    if (!measure || measureAlignedCopyTarget(score, source, measure->tick(), target.staff,
+                                             CopyAlignment::PreserveBeatOffsets) != std::optional(target)) return false;
+    return pasteImpl(score, undo, source, target, data, CopyDirection::AcrossMeasures, 1,
+                     !measureBoundariesMatch(score, source, target));
 }
 
 }

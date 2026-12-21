@@ -57,6 +57,28 @@ inline std::optional<InstalledModuleAsset> containedInstalledModuleAsset(
 }
 
 
+// Manifest action paths are resolved by the framework before reaching the
+// dispatcher. Accept only the exact path of a registered installed module.
+inline std::optional<InstalledModuleAsset> containedInstalledAction(
+    const QString& canonicalBundle, const QString& resolvedAction,
+    std::span<const InstalledModuleScope> registeredModules)
+{
+    if (canonicalBundle.isEmpty() || !QDir::isAbsolutePath(resolvedAction)) {
+        return {};
+    }
+    const auto path = QDir::fromNativeSeparators(resolvedAction);
+    const auto parts = path.split(QLatin1Char('/'), Qt::SkipEmptyParts);
+    if (parts.contains(QStringLiteral(".")) || parts.contains(QStringLiteral(".."))) {
+        return {};
+    }
+    // Resource directory APIs can supply a trailing separator before the
+    // loader appends /extensions. Fold redundant separators, not aliases.
+    const auto cleanPath = QDir::cleanPath(path);
+    const auto relative = QDir(canonicalBundle).relativeFilePath(cleanPath);
+    const auto asset = containedInstalledModuleAsset(canonicalBundle, relative, QStringLiteral("js"), registeredModules);
+    return asset && asset->canonicalPath == cleanPath ? asset : std::nullopt;
+}
+
 // The entry path is engine-owned metadata, not a string supplied by the
 // extension. A basename requested by that entry can only resolve beside it.
 inline std::optional<InstalledModuleAsset> containedAssetForInstalledEntry(

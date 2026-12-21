@@ -27,6 +27,34 @@ Item {
     TestCase {
         name: "ArticulationPaletteLayout"
         when: windowShown
+        function test_collapsedGroupsDoNotCreateTiles() {
+            const favorites = findChild(picker, "articulationPrimaryTiles_-1")
+            tryCompare(favorites, "count", 14)
+            for (const [label, group] of picker.groups) {
+                const hiddenTiles = findChild(picker, "articulationPrimaryTiles_" + group)
+                verify(hiddenTiles)
+                compare(hiddenTiles.count, 0)
+                verify(!hiddenTiles.itemAt(0))
+            }
+
+            const header = findChild(picker, "articulationSection_0")
+            const tiles = findChild(picker, "articulationPrimaryTiles_0")
+            const beforeWrites = port.writes
+            header.clicked(null)
+            tryCompare(tiles, "count", 6)
+            const order = Array.from({length: tiles.count}, (_, i) => tiles.itemAt(i).objectName)
+            header.clicked(null)
+            tryCompare(tiles, "count", 0)
+            verify(!tiles.itemAt(0))
+            header.clicked(null)
+            tryCompare(tiles, "count", 6)
+            compare(Array.from({length: tiles.count}, (_, i) => tiles.itemAt(i).objectName), order)
+            header.clicked(null)
+            tryCompare(tiles, "count", 0)
+            compare(favorites.count, 14)
+            compare(port.writes, beforeWrites)
+        }
+
         function test_favorites_stay_visible_and_more_is_anchored() {
             const accent = findChild(picker, "articulationTile_articulation:articAccentAbove")
             const staccato = findChild(picker, "articulationTile_articulation:articStaccatoAbove")

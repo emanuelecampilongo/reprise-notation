@@ -475,7 +475,11 @@ Item {
             rowSpacing: 0
             Repeater {
                 id: primaryCells
-                model: section.visiblePrimary
+                objectName: "articulationPrimaryTiles_" + section.group
+                // Build tiles only for this open group. Keep them during the
+                // closing animation so it never collapses an empty frame.
+                model: root.hiddenGroups[section.group] !== true && (section.expanded || paletteFold.openHeight > 0)
+                       ? section.visiblePrimary : []
                 ArticulationTile {
                     required property var modelData
                     row: modelData

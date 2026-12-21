@@ -67,6 +67,7 @@ public:
 
     std::optional<ChordAnchor> hitChord(const QPointF& viewPosition) const;
     std::optional<RhythmAnchor> hitRhythm(const QPointF& viewPosition, qreal radiusInViewPixels, bool includeRests) const;
+    std::optional<RhythmAnchor> nextRhythm(const RhythmAnchor& from, bool includeRests) const;
     bool isValid(const ChordAnchor& anchor) const;
     mu::engraving::ChordRest* resolveRhythm(const RhythmAnchor& anchor) const { return resolve(anchor); }
     std::optional<OnsetAnchor> hitOnset(const QPointF& viewPosition) const;

@@ -128,3 +128,28 @@ test("Finale preset moves shadowed stock keys as a complete paired delta", () =>
         row.collisions.every(claim => claim.preexisting || !claim.wouldRemainAfterWholeDelta)));
     assert.ok(!result.some(row => row.command.endsWith("/add-beam-auto")));
 });
+
+test("Finale selection extends to the score ends; system commands remain distinct", () => {
+    const current = read(require("node:path").join(__dirname, "finale27-1.3.json"));
+    const report = audit(current, stock);
+    for (const [command, key] of [
+        ["begin-score", "Shift+Home"], ["end-score", "Shift+End"],
+        ["begin-system", "Ctrl+Shift+Home"], ["end-system", "Ctrl+Shift+End"]
+    ]) {
+        const row = report.find(item => item.command.endsWith("/add-to-selection/" + command));
+        assert.equal(row.scope, "NOTATION_SELECTION");
+        assert.equal(row.targetCount, 1);
+        assert.deepEqual(row.adds, [key]);
+        assert.ok(row.collisions.every(claim => !claim.wouldRemainAfterWholeDelta));
+    }
+});
+
+test("Finale reserves Ctrl+Shift+A for its focused score route, not native chord insertion or global Cancel", () => {
+    const current = read(require("node:path").join(__dirname, "finale27-1.3.json"));
+    const report = audit(current, stock);
+    const insert = report.find(row => row.command.endsWith("/add-note/insert-chord/a"));
+    assert.deepEqual(insert.removes, ["Ctrl+Shift+A"]);
+    assert.equal(insert.scope, "NOTATION");
+    assert.ok(!current.flatMap(group => group.shortcuts).some(row => row.sequences.includes("Ctrl+Shift+A")));
+    assert.equal(report.find(row => row.command === "command://notation/cancel"), undefined);
+});

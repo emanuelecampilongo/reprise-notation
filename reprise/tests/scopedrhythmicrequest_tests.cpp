@@ -202,6 +202,13 @@ TEST(ScopedRhythmicRequest, CursorNoteCommandUsesTypedPolicyAndLogicalEqual)
     ASSERT_TRUE(spelling);
     EXPECT_EQ(spelling->kind, Kind::CycleSpelling);
     EXPECT_TRUE(spelling->enabled);
+    const auto alignedSpelling = parse("kind:'cycle-aligned-note-spelling',displayedStep:-2");
+    ASSERT_TRUE(alignedSpelling);
+    EXPECT_EQ(alignedSpelling->kind, Kind::CycleAlignedSpelling);
+    EXPECT_EQ(alignedSpelling->displayedStep, -2);
+    EXPECT_FALSE(parse("kind:'cycle-aligned-note-spelling'"));
+    EXPECT_FALSE(parse("kind:'cycle-aligned-note-spelling',displayedStep:1.5"));
+    EXPECT_FALSE(parse("kind:'cycle-aligned-note-spelling',displayedStep:1,both:true"));
     EXPECT_FALSE(parse("kind:'set-note-tie-next',tied:false,both:false"));
     EXPECT_FALSE(parse("kind:'cycle-note-spelling',both:'true'"));
     EXPECT_TRUE(reprise::normalizeRhythmicKeyEvent(QKeyEvent(QEvent::KeyPress, Qt::Key_Equal, Qt::ShiftModifier, "=")));
@@ -311,5 +318,8 @@ TEST(ScopedRhythmicRequest, WindowsMainPlusAndKeypadAddAreDistinct)
     EXPECT_TRUE(reprise::windowsKeypadAdd(0x6B)); // VK_ADD
     EXPECT_FALSE(reprise::windowsKeypadAdd(0xBB)); // VK_OEM_PLUS
     EXPECT_FALSE(reprise::windowsKeypadAdd(0x6F)); // VK_DIVIDE
+    EXPECT_TRUE(reprise::windowsKeypadDecimal(0x6E)); // VK_DECIMAL
+    EXPECT_FALSE(reprise::windowsKeypadDecimal(0xBC)); // VK_OEM_COMMA
+    EXPECT_FALSE(reprise::windowsKeypadDecimal(0xBE)); // VK_OEM_PERIOD
 #endif
 }

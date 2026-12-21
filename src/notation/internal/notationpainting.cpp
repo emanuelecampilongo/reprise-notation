@@ -184,7 +184,8 @@ void NotationPainting::paintPageSheet(Painter* painter, const Page* page, const 
     }
 }
 
-void NotationPainting::paintView(Painter* painter, const RectF& frameRect, bool isPrinting, bool isAutomation)
+void NotationPainting::paintView(Painter* painter, const RectF& frameRect, bool isPrinting, bool isAutomation,
+                                 const rendering::PaintOptions::DefaultItemColorOverride& itemColors)
 {
     Options opt;
     opt.isSetViewport = false;
@@ -193,6 +194,10 @@ void NotationPainting::paintView(Painter* painter, const RectF& frameRect, bool 
     opt.deviceDpi = uiConfiguration()->logicalDpi();
     opt.isPrinting = isPrinting;
     opt.invertColors = configuration()->shouldInvertScore();
+
+    if (!isPrinting && !isAutomation) {
+        opt.overrideDefaultItemColor = itemColors;
+    }
 
     if (isAutomation) {
         opt.overrideItemColor = [](const EngravingItem* item, Color defaultColor) {

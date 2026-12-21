@@ -5,6 +5,11 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QQuickWindow>
+#include <QCoreApplication>
+#include <QGuiApplication>
+#include <array>
+#include <cmath>
 #include <QFile>
 #include <memory>
 #include <filesystem>
@@ -23,6 +28,9 @@
 #include "ui/internal/navigationcontroller.h"
 #include "ui/internal/uiengine.h"
 #include "ui/tests/mocks/uiconfigurationmock.h"
+#include "ui/tests/mocks/mainwindowmock.h"
+#include "ui/iwindowscontroller.h"
+#include "interactive/tests/mocks/interactivemock.h"
 
 namespace reprise {
 
@@ -32,7 +40,7 @@ namespace {
 class NativeEditorEngine
 {
 public:
-    NativeEditorEngine()
+    explicit NativeEditorEngine(QQuickWindow* window = nullptr)
     {
         using namespace muse::ui;
         using ::testing::_;
@@ -67,6 +75,28 @@ public:
             "editor-tests", std::make_shared<NavigationController>(m_context));
         // The Windows build uses the global command shortcut register (v2).
         auto* registry = muse::modularity::globalIoc();
+        if (window) {
+            class TestWindows final : public IWindowsController {
+            public:
+                void regWindow(WId) override {}
+                void unregWindow(WId) override {}
+                QRect mainWindowTitleBarMoveArea() const override { return {}; }
+                void setMainWindowTitleBarMoveArea(const QRect&) override {}
+            };
+            auto main = std::make_shared<::testing::NiceMock<MainWindowMock>>();
+            ON_CALL(*main, qWindow()).WillByDefault(Return(static_cast<QWindow*>(window)));
+            ON_CALL(*main, screen()).WillByDefault([window] { return window->screen(); });
+            auto interactive = std::make_shared<::testing::NiceMock<muse::InteractiveMock>>();
+            ON_CALL(*interactive, topWindow()).WillByDefault(Return(static_cast<QWindow*>(window)));
+            auto* context = muse::modularity::ioc(m_context);
+            context->registerExport<IMainWindow>("editor-tests", main);
+            context->registerExport<muse::IInteractive>("editor-tests", interactive);
+            context->registerExport<IWindowsController>("editor-tests", std::make_shared<TestWindows>());
+            if (!registry->resolve<IUiConfiguration>("editor-tests")) {
+                m_uiConfiguration = config;
+                registry->registerExport<IUiConfiguration>("editor-tests", config);
+            }
+        }
         if (!registry->resolve<muse::shortcuts::ICommandShortcutsRegister>("editor-tests")) {
             m_shortcuts = std::make_shared<muse::shortcuts::ShortcutsRegisterStub>();
             registry->registerExport<muse::shortcuts::ICommandShortcutsRegister>("editor-tests", m_shortcuts);
@@ -82,6 +112,9 @@ public:
         if (m_shortcuts) {
             muse::modularity::globalIoc()->unregisterIfRegistered<muse::shortcuts::ICommandShortcutsRegister>("editor-tests", m_shortcuts);
         }
+        if (m_uiConfiguration) {
+            muse::modularity::globalIoc()->unregisterIfRegistered<muse::ui::IUiConfiguration>("editor-tests", m_uiConfiguration);
+        }
         muse::modularity::removeIoC(m_context);
     }
 
@@ -93,6 +126,7 @@ private:
     muse::api::ThemeApi m_theme { nullptr };
     std::shared_ptr<muse::shortcuts::ICommandShortcutsRegister> m_shortcuts;
     std::unique_ptr<muse::ui::UiEngine> m_uiEngine;
+    std::shared_ptr<muse::ui::IUiConfiguration> m_uiConfiguration;
 };
 }
 
@@ -505,6 +539,50 @@ TEST(TrustedBundlePathsTests, NestedAssetReturnsOnlyTheInstalledModuleStorageIde
 }
 
 
+TEST(TrustedBundlePathsTests, FrameworkResolvedActionMustBeTheExactInstalledScript)
+{
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    QTemporaryDir outside;
+    ASSERT_TRUE(outside.isValid());
+    QDir root(directory.path());
+    for (const auto* module : {"product-info", "unregistered"}) {
+        ASSERT_TRUE(root.mkdir(QString::fromLatin1(module)));
+    }
+    const QDir bundle(root.canonicalPath());
+    const auto action = bundle.filePath(QStringLiteral("product-info/normal-mode.js"));
+    const auto other = bundle.filePath(QStringLiteral("unregistered/normal-mode.js"));
+    const auto form = bundle.filePath(QStringLiteral("product-info/popup.qml"));
+    const auto outsideScript = QDir(outside.path()).filePath(QStringLiteral("normal-mode.js"));
+    for (const auto& path : {action, other, form, outsideScript}) {
+        QFile file(path);
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        ASSERT_EQ(file.write("{}"), 2);
+    }
+    static constexpr InstalledModuleScope modules[] {
+        {"product-info", "extension://fixture/product-info"}
+    };
+    const auto resolve = [&](const QString& path) {
+        return containedInstalledAction(bundle.path(), path, modules);
+    };
+    // Framework resolvePaths prefixes the installed directory, unlike the
+    // path originally declared in the manifest JSON.
+    const auto result = resolve(action);
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->canonicalPath, action);
+    EXPECT_EQ(result->storageId, QStringLiteral("extension://fixture/product-info"));
+    const auto loaded = QFileInfo(bundle.path()).dir().path() + QStringLiteral("//")
+                        + bundle.dirName() + QStringLiteral("/product-info/normal-mode.js");
+    const auto withRedundantSeparator = resolve(loaded);
+    ASSERT_TRUE(withRedundantSeparator);
+    EXPECT_EQ(withRedundantSeparator->canonicalPath, action);
+    EXPECT_FALSE(resolve(QStringLiteral("product-info/normal-mode.js")));
+    EXPECT_FALSE(resolve(other));
+    EXPECT_FALSE(resolve(form));
+    EXPECT_FALSE(resolve(outsideScript));
+    EXPECT_FALSE(resolve(bundle.filePath(QStringLiteral("unregistered/../product-info/normal-mode.js"))));
+}
+
 TEST(TrustedBundlePathsTests, EngineEntryGrantsOnlyOwnModuleBasenames)
 {
     QTemporaryDir directory;
@@ -737,5 +815,136 @@ TEST(ScopedBundleSettingsTests, ActualPassageCopyQmlRespectsNativeControlValues)
     EXPECT_EQ(writes.property(QStringLiteral("length")).toInt(), 1);
     EXPECT_TRUE(writes.property(0).property(0).toBool());
     EXPECT_EQ(writes.property(0).property(1).toInt(), 1);
+}
+TEST(ScopedBundleSettingsTests, ActualIntegratedPreferencesTabsAndDialogsPreserveDurableProfile)
+{
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    QQuickWindow window;
+    window.resize(670, 730);
+    NativeEditorEngine fixture(&window);
+    constexpr std::array names = { "productStorage", "speedEntryStorage", "metatoolsStorage",
+                                   "clefStorage", "meterStorage", "keyStorage" };
+    std::array<std::unique_ptr<ScopedBundleSettings>, names.size()> stores;
+    std::array<QString, names.size()> paths;
+    std::array<QVariantMap, names.size()> baseline;
+    QVariantMap initialProperties;
+    for (size_t i = 0; i < names.size(); ++i) {
+        paths[i] = directory.filePath(QString::fromLatin1(names[i]) + QStringLiteral(".ini"));
+        QVariantMap seed {{ QStringLiteral("unrelated"), int(i) }};
+        if (i == 0) {
+            seed.insert(QStringLiteral("hideRepriseToolbar"), true);
+            seed.insert(QStringLiteral("hideDuplicateDynamics"), true);
+            seed.insert(QStringLiteral("scoreShortcuts"), QVariantMap {{ QStringLiteral("accidentalParentheses"),
+                                                                          QStringLiteral("Ctrl+J") }});
+        } else if (i == 1) {
+            seed.insert(QStringLiteral("measureNavigation"), false);
+        } else if (i == 2) {
+            seed.insert(QStringLiteral("A:S"), QStringLiteral("A"));
+        } else if (i == 3) {
+            seed.insert(QStringLiteral("useSelectedMeasures"), false);
+        } else if (i == 5) {
+            seed.insert(QStringLiteral("doubleBarline"), false);
+        }
+        ScopedBundleSettings legacy(paths[i]);
+        ASSERT_TRUE(legacy.compareAndSet(QString(), seed));
+        stores[i] = std::make_unique<ScopedBundleSettings>(paths[i]);
+        baseline[i] = stores[i]->read();
+        ASSERT_FALSE(baseline[i].value(QStringLiteral("revision")).toString().isEmpty());
+        QQmlEngine::setObjectOwnership(stores[i].get(), QQmlEngine::CppOwnership);
+        initialProperties.insert(QString::fromLatin1(names[i]), QVariant::fromValue(static_cast<QObject*>(stores[i].get())));
+    }
+    const auto unchanged = [&] {
+        for (size_t i = 0; i < names.size(); ++i) {
+            EXPECT_EQ(ScopedBundleSettings(paths[i]).read(), baseline[i]) << names[i];
+        }
+    };
+    initialProperties.insert(QStringLiteral("languageTag"), QStringLiteral("en_US"));
+    initialProperties.insert(QStringLiteral("shortcutNavigationAvailable"), true);
+    initialProperties.insert(QStringLiteral("captureShortcut"),
+                             QVariant::fromValue(fixture.engine()->evaluate(QStringLiteral("(function(){ return ''; })"))));
+    initialProperties.insert(QStringLiteral("lookupShortcut"), QVariant::fromValue(fixture.engine()->evaluate(
+                                 QStringLiteral("(function(){ return {exact:[],prefixes:[]}; })"))));
+    QQmlComponent component(fixture.engine(), QUrl::fromLocalFile(
+                                QStringLiteral(reprise_bridge_tests_DATA_ROOT "/../product-info/IntegratedPreferences.qml")));
+    ASSERT_TRUE(component.isReady()) << component.errorString().toStdString();
+    std::unique_ptr<QObject> editor(component.createWithInitialProperties(initialProperties));
+    ASSERT_TRUE(editor) << component.errorString().toStdString();
+    auto* item = qobject_cast<QQuickItem*>(editor.get());
+    ASSERT_TRUE(item);
+    item->setParentItem(window.contentItem());
+    item->setWidth(645);
+    window.show();
+    QCoreApplication::processEvents();
+    EXPECT_EQ(item->property("currentTab").toInt(), 0);
+    const auto findVisual = [](auto&& self, QQuickItem* parent, const QString& name) -> QQuickItem* {
+        if (parent->objectName() == name) return parent;
+        for (auto* child : parent->childItems()) {
+            if (auto* found = self(self, child, name)) return found;
+        }
+        return nullptr;
+    };
+    const auto findItem = [&](const QString& name) {
+        // Repeater inserts its delegates as visual siblings. Also allow
+        // regular QObject children for components with a nonvisual owner.
+        if (auto* visual = findVisual(findVisual, item, name)) return visual;
+        return item->findChild<QQuickItem*>(name);
+    };
+    auto* toolbar = findItem(QStringLiteral("showRepriseToolbar"));
+    auto* speedNav = findItem(QStringLiteral("speedEntry_measureNavigation"));
+    ASSERT_TRUE(toolbar) << "showRepriseToolbar control missing";
+    ASSERT_TRUE(speedNav) << "speedEntry_measureNavigation delegate missing";
+    EXPECT_FALSE(toolbar->property("checked").toBool());
+    EXPECT_FALSE(speedNav->property("checked").toBool());
+    unchanged();
+
+    auto* tabBar = findItem(QStringLiteral("reprisePreferencesTabs"));
+    ASSERT_TRUE(tabBar);
+    EXPECT_EQ(tabBar->property("count").toInt(), 4);
+    for (const int index : { 1, 2, 3, 0, 1 }) {
+        ASSERT_TRUE(tabBar->setProperty("currentIndex", index));
+        QCoreApplication::processEvents();
+        EXPECT_EQ(item->property("currentTab").toInt(), index);
+        EXPECT_TRUE(std::isfinite(item->implicitHeight()));
+        unchanged();
+    }
+    const auto visibleEditor = [](const QString& name) -> QWindow* {
+        // StyledDialogView is reparented into its own QQuickView. The
+        // top-level window is the public handle, not a child of the editor.
+        const auto expected = name + QStringLiteral("_WindowView_QQuickView");
+        for (auto* top : QGuiApplication::topLevelWindows()) {
+            if (top->objectName() == expected && top->isVisible()) return top;
+        }
+        return nullptr;
+    };
+    for (const auto& pair : { std::pair{"repriseShortcutsConfigure", "repriseShortcutsPanel"},
+                              std::pair{"metatoolsConfigure", "repriseMetaToolsPanel"} }) {
+        auto* opener = findItem(QString::fromLatin1(pair.first));
+        const auto name = QString::fromLatin1(pair.second);
+        const bool shortcuts = name == QStringLiteral("repriseShortcutsPanel");
+        ASSERT_TRUE(opener) << pair.first;
+        ASSERT_TRUE(opener->isVisible()) << pair.first;
+        EXPECT_EQ(visibleEditor(name), nullptr);
+        if (shortcuts) EXPECT_FALSE(item->property("shortcutsExpanded").toBool());
+        ASSERT_TRUE(QMetaObject::invokeMethod(opener, "clicked", Q_ARG(QVariant, QVariant())));
+        QCoreApplication::processEvents();
+        if (shortcuts) EXPECT_TRUE(item->property("shortcutsExpanded").toBool());
+        auto* dialog = visibleEditor(name);
+        ASSERT_TRUE(dialog) << pair.second;
+        unchanged();
+        EXPECT_TRUE(dialog->close());
+        QCoreApplication::processEvents();
+        EXPECT_EQ(visibleEditor(name), nullptr);
+        if (shortcuts) EXPECT_FALSE(item->property("shortcutsExpanded").toBool());
+        unchanged();
+    }
+    item->setWidth(375);
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(std::isfinite(item->implicitHeight()));
+    EXPECT_GT(item->implicitHeight(), 0);
+    unchanged();
+    editor.reset();
+    window.close();
+    unchanged();
 }
 } // namespace reprise

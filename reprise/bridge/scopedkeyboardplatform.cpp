@@ -46,6 +46,16 @@ bool reprise::windowsKeypadAdd(unsigned int virtualKey)
 #endif
 }
 
+bool reprise::windowsKeypadDecimal(unsigned int virtualKey)
+{
+#ifdef _WIN32
+    return virtualKey == VK_DECIMAL;
+#else
+    (void)virtualKey;
+    return false;
+#endif
+}
+
 std::optional<int> reprise::currentLayoutShiftedRowDigit(wchar_t symbol)
 {
 #ifdef _WIN32

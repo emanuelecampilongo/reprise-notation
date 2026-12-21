@@ -2,9 +2,15 @@
 
 [User guide contents](README.md) · [Previous: Quick start](quick-start.md) · [Next: Note entry and shortcuts](note-entry.md)
 
+## Switch tools from Selection
+
+With the **Finale 27** profile, double-click a notehead (including a note in a chord) to enter **Simple Entry** at that note without inserting anything. Double-click an existing articulation, expression or supported Smart Shape to select it and switch to its tool. On empty space inside a staff's measure or on a full-measure rest, double-click to select the clicked measure across all staves if there is no passage selected or the click is outside it. If you double-click within an existing partial passage selection, the selection expands to complete measures on the same staves. If a single measure is already selected in full, double-click it to select that measure across all staves. Clicking in the blank space outside the music clears the selection. With a selection in the score, **Shift+Home** or **Shift+End** extends it to the beginning or end of the score. Add **Ctrl** to target the system boundary instead.
+
+In **Selection**, press **Enter** on one selected note or chord to open **Simple Entry** without inserting a note. With one supported marking selected, Enter switches to the corresponding tool as double-click does. Enter does not extend a passage selection. Text editing, note entry, other profiles and conflicting custom shortcuts keep their own Enter behavior. Turn off this activation and the double-click rules together in **Preferences > Reprise Notation > Editing and mouse** without disabling copy gestures.
+
 ## Change clef, meter or key
 
-Choose the relevant tool, then double-click the score at the target. For a bounded edit, select all the complete measures you want first and enable the corresponding selected-measures option in **Preferences > Reprise**. Verify the selection covers the full range before opening the picker. Changing a clef is a staff operation; meter and key signature changes apply under the normal score-wide notation rules, not as arbitrary local signatures.
+Choose the relevant tool, then double-click the score at the target. For a bounded edit, select all the complete measures you want first and enable the corresponding selected-measures option in **Preferences > Reprise Notation > Editing and mouse**. Verify the selection covers the full range before opening the picker. Changing a clef is a staff operation; meter and key signature changes apply under the normal score-wide notation rules, not as arbitrary local signatures.
 
 | Tool | A useful first exercise | What to check |
 | --- | --- | --- |
@@ -12,9 +18,11 @@ Choose the relevant tool, then double-click the score at the target. For a bound
 | **Meter** | On a disposable score, select two complete 4/4 measures and change the region to 2/4. | The duration must fit the new measures exactly. Read any warning rather than repeating **OK**. Pickups, local meter or existing changes can prevent a bounded rewrite. |
 | **Key** | Change a passage from C major to G major. | A key-signature change is not by itself a transposition. Turn on the transposition option only when pitches should change as well; check the first measure after a bounded edit. |
 
+**If the score has linked parts:** Some Reprise changes, such as a bounded key change, filtered passage copy or a custom repeat ending, can be unavailable even in the full score. The tool refuses the change rather than risk changing the wrong region or leaving the part inconsistent. Use the equivalent native workflow for those cases and verify the full score and affected parts.
+
 In **Clef** or **Meter**, use **More** for additional entries. **Add to grid** changes the picker; using a choice changes the score. **Create time signature** lets you define a meter by numerator and denominator. Common time and cut time are notation choices, not just alternate labels for numbered meters.
 
-A picker can refuse a range if it cannot apply the change safely. For a whole-score rewrite or an unusual local signature, use the standard MuseScore tools described in the handbook. Work on a copy when experimenting with a long passage.
+A picker can refuse a range if it cannot apply the change safely. For a key-signature edit without pitch transposition, an instrument change elsewhere in the score does not by itself block the edit. The picker can still refuse a passage that includes an instrument change or whose restoration would affect a later instrument-derived key signature. For a whole-score rewrite or an unusual local signature, use the standard MuseScore tools described in the handbook. Work on a copy when experimenting with a long passage.
 
 ![Choosing a clef.](images/07-clef.png)
 
@@ -25,7 +33,7 @@ A picker can refuse a range if it cannot apply the change safely. For a whole-sc
 ## Draw a Smart Shape
 
 1. Select **Smart Shape** and choose a line or shape in the panel.
-2. Double-click at the start, **keeping the second press held**.
+2. Double-click at the start, **keeping the second press held**. With filtered selection enabled, a double-click directly on an existing Smart Shape does not draw another shape. To draw from a nearby note, aim at the note rather than the existing shape. To adjust a shape, select it and use its native editing handles.
 3. Drag to the end and release. A valid gesture creates an editable score element.
 4. Return to **Selection** to adjust the line using normal MuseScore editing. **Ctrl+Z** removes the insertion when you need to try again.
 
@@ -39,6 +47,9 @@ A picker can refuse a range if it cannot apply the change safely. For a whole-sc
 
 **Articulations** covers notation such as accents, staccato, ornaments, fingering and arpeggios. Activate it and double-click the note or eligible selection. Choose the marking, then confirm. Eligible common marks can apply to a range; single-note markings such as fingering should be applied to a single suitable note. A fermata can be placed on a rest; select the rest itself if you want to mark only that entry.
 
+**After a bulk insertion.** Articulations and Expressions select all and only the newly inserted markings. The notes and any pre-existing signs are not selected. If there are no new markings, the command does not create a new selection.
+
+**Select and remove markings.** With **Articulations**, **Expressions** or **Smart Shape** active, click an empty spot inside a measure to select that tool's markings, or drag a box around them with the left button, with or without Shift. Only the matching signs are highlighted, with accent-colored corners and a translucent background. Press **Delete** to remove those signs without deleting notes, rests or ties. With **Articulations**, click an unmarked entry to open the picker, or drag around several entries. If the box contains articulations, those signs take precedence. Hold a configured MetaTool key (for example **S** for staccato) while dragging to apply it directly instead. Shift-click compatible markings to add them to the selection, without selecting nearby notes. With **Expressions**, an unmodified box around entries opens the picker if it does not enclose existing markings. A held MetaTool adds a staff-local marking once per affected staff; Shift keeps the gesture in selection mode. With **Smart Shape**, hold the assigned key and drag on the second click to create the shape, or double-click the first of two consecutive notes with Slur selected. In the editable score, you can also right-drag to make an ordinary score selection, right-click for the context menu or middle-drag to pan. Change these options under **Score editing and mouse gestures**.
 **Example:** Select one note, open **Articulations**, and choose **Accent**. Then try staccato on a short selected range. A gray tile indicates a marking that cannot be used with the current selection. Use **Show groups** to control which groups appear and **More** within a group for the extra symbols.
 
 **Expressions** includes dynamics, text directions, tempo and playback markings. Open it on a note, rest or selected passage. In a continuous selection, staff directions and dynamics are placed at the first eligible onset of each staff. Tempo and Swing are applied once at the first eligible onset. For individually selected entries, staff directions follow distinct staff/onset positions. Try a tempo on the first empty measure before writing notes. The groups start open, and each has its own **More** button.
@@ -104,7 +115,7 @@ Each chapter starts with a target, then gives a score edit and a way to verify i
 
 ### Selection: return to ordinary editing
 
-**Target and control.** In Notation, use **Selection** to leave an active Reprise tool and clear the current selection. Its checked appearance represents the normal, unselected state, not a new notation tool. It is the safe starting point before a different gesture.
+**Target and control.** In Notation, use **Selection** to leave an active Reprise tool and clear the current selection. With **Finale 27** active and the editable score focused, the default **Ctrl+Shift+A** shortcut runs the same action. An explicit native assignment for that chord takes precedence. The shortcut does not interrupt a text editor, dialog or active drag. The toolbar button remains checked during ordinary selection; it does not arm a separate notation tool. It is the safe starting point before a different gesture.
 
 **Try it.** Activate Speed Entry, click inside a measure to show the cursor, then press **Selection**. Check that the cursor/entry overlay is gone and the notes are unchanged. Select a note again with an ordinary click. The subsequent highlight is native selection, not the old Speed Entry caret.
 
@@ -186,4 +197,4 @@ Each chapter starts with a target, then gives a score edit and a way to verify i
 
 **Migration exercise.** Keep the original .musx. Enable native opening only if that candidate provides the experimental option, open a copy, and save the converted score to a new Reprise file. Close and reopen the saved copy, then use the comparison checklist in the practice lab. No Reprise operation writes the edits back into the Finale original. File format conversion and layout fidelity are separate. If the reader says no or you cannot accept differences, use [MuseScore's MusicXML workflow](https://handbook.musescore.org/en_gb/file-management/working-with-musicxml-files), compare both outcomes, and keep the original.
 
-**Archive routine.** Preserve three separate files when practical: the untouched Finale original, its MusicXML export, and the edited Reprise score. Use clear filenames that identify the conversion method. Keep the original and the exported parts together until you have checked transposition, repeats, lyrics, linked parts and pagination. La Danza was checked as a saved and reopened Reprise score in 1.3.174. The final barline differs in this example, and Staff 3 and last-system spacing still need review against the original. Playback fidelity and Store certification were not established.
+**Archive routine.** Preserve three separate files when practical: the untouched Finale original, its MusicXML export, and the edited Reprise score. Use clear filenames that identify the conversion method. Keep the original and the exported parts together until you have checked transposition, repeats, lyrics, linked parts and pagination. On piano scores, check that the imported brace, instrument name and both staves match your source. Check the last barline and last-system spacing before exporting. A visual comparison does not establish playback fidelity.

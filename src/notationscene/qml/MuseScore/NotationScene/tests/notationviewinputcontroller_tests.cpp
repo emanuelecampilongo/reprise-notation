@@ -22,6 +22,8 @@
 #include <gmock/gmock.h>
 
 #include "mocks/controlledviewmock.h"
+#include <QQuickItem>
+
 #include "notation/tests/mocks/notationconfigurationmock.h"
 #include "notation/tests/mocks/notationinteractionmock.h"
 #include "notation/tests/mocks/notationselectionmock.h"
@@ -195,6 +197,65 @@ public:
 #endif
     }
 };
+
+TEST_F(NotationViewInputControllerTests, RightButtonOpensTheMenuOnlyIfReleasedWithoutDragging)
+{
+    const QPointF start(20, 20);
+    const QPointF end(70, 50);
+    QMouseEvent press(QEvent::MouseButtonPress, start, start, Qt::RightButton, Qt::RightButton, Qt::NoModifier);
+    QMouseEvent releaseClick(QEvent::MouseButtonRelease, start, start, Qt::RightButton, {}, Qt::NoModifier);
+    QMouseEvent move(QEvent::MouseMove, end, end, Qt::NoButton, Qt::RightButton, Qt::NoModifier);
+    QMouseEvent releaseDrag(QEvent::MouseButtonRelease, end, end, Qt::RightButton, {}, Qt::NoModifier);
+    const INotationInteraction::HitElementContext hit;
+    const std::vector<EngravingItem*> selected;
+    ON_CALL(*m_selection, elements()).WillByDefault(ReturnRef(selected));
+    ON_CALL(*m_interaction, hitElementContext()).WillByDefault(ReturnRef(hit));
+    bool dragging = false;
+    ON_CALL(*m_interaction, isDragStarted()).WillByDefault([&]() { return dragging; });
+    EXPECT_CALL(m_view, showContextMenu(_, start)).Times(1);
+    EXPECT_CALL(m_view, showContextMenu(_, end)).Times(0);
+    EXPECT_CALL(m_view, moveCanvas(_, _)).Times(0);
+    EXPECT_CALL(*m_interaction, startDrag(std::vector<EngravingItem*>{}, _, _))
+    .WillOnce([&]() { dragging = true; });
+    EXPECT_CALL(*m_interaction, drag(_, _, DragMode::BothXY)).Times(1);
+    EXPECT_CALL(*m_interaction, endDrag()).WillOnce([&]() { dragging = false; });
+
+    m_controller->mousePressEvent(&press, Qt::RightButton);
+    EXPECT_TRUE(m_controller->ignoreNextMouseContextMenuEvent());
+    m_controller->mouseReleaseEvent(&releaseClick);
+    m_controller->mousePressEvent(&press, Qt::RightButton);
+    m_controller->mouseMoveEvent(&move);
+    m_controller->mouseReleaseEvent(&releaseDrag);
+    EXPECT_TRUE(m_controller->ignoreNextMouseContextMenuEvent());
+}
+
+TEST_F(NotationViewInputControllerTests, LeftRectangleUsesIdenticalDragModeWithOrWithoutShift)
+{
+    const QPointF start(20, 20);
+    const QPointF end(70, 50);
+    QQuickItem item;
+    ON_CALL(m_view, asItem()).WillByDefault(Return(&item));
+    const INotationInteraction::HitElementContext hit;
+    const std::vector<EngravingItem*> selected;
+    ON_CALL(*m_selection, elements()).WillByDefault(ReturnRef(selected));
+    ON_CALL(*m_interaction, hitElementContext()).WillByDefault(ReturnRef(hit));
+    bool dragging = false;
+    ON_CALL(*m_interaction, isDragStarted()).WillByDefault([&]() { return dragging; });
+    EXPECT_CALL(m_view, moveCanvas(_, _)).Times(0);
+    EXPECT_CALL(*m_interaction, startDrag(std::vector<EngravingItem*>{}, _, _))
+    .Times(2).WillRepeatedly([&]() { dragging = true; });
+    EXPECT_CALL(*m_interaction, drag(_, _, DragMode::BothXY)).Times(2);
+    EXPECT_CALL(*m_interaction, endDrag()).Times(2).WillRepeatedly([&]() { dragging = false; });
+
+    for (const auto modifiers : {Qt::NoModifier, Qt::ShiftModifier}) {
+        QMouseEvent press(QEvent::MouseButtonPress, start, start, Qt::LeftButton, Qt::LeftButton, modifiers);
+        QMouseEvent move(QEvent::MouseMove, end, end, Qt::NoButton, Qt::LeftButton, modifiers);
+        QMouseEvent release(QEvent::MouseButtonRelease, end, end, Qt::LeftButton, {}, modifiers);
+        m_controller->mousePressEvent(&press, Qt::LeftButton);
+        m_controller->mouseMoveEvent(&move);
+        m_controller->mouseReleaseEvent(&release);
+    }
+}
 
 namespace mu::playback {
 inline bool operator==(const IPlaybackController::PlayParams& p1, const IPlaybackController::PlayParams& p2)

@@ -14,6 +14,10 @@
             "path": "toolbar.js"
         },
         {
+            "code": "select-tool", "title": "Select Smart Shape tool", "ui_context": "ProjectOpened",
+            "path": "toolbar.js", "func": "selectTool"
+        },
+        {
             "code": "exit",
             "title": "Exit Smart Shape",
             "ui_context": "ProjectOpened",

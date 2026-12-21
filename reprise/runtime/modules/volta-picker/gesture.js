@@ -32,7 +32,7 @@ function begin(host, x, y, doublePress) {
         return true;
     }
     if (!doublePress) {
-        remembered = host.rememberSelectedMeasureInterval();
+        remembered = host.rememberSelectedMeasureIntervalAt(x, y);
         return false;
     }
     const rhythm = host.captureStaffMeasureRhythm(x, y);

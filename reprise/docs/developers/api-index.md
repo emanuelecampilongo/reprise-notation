@@ -2,7 +2,7 @@
 
 [Developer guide contents](README.md)
 
-Source: [Reprise 1.3.174 source](https://github.com/emanuelecampilongo/reprise-notation/tree/08133895951e08629debb5a05c0a3c57ee563a64). These are source signatures, not a compatibility promise. Only NotationGesturesApi in reprisebridgemodule.cpp is imported via require("MuseApi.NotationGestures"). Other headings collect injected objects and host bindings, not globally accessible APIs.
+Source: [Reprise source](../../../reprise). These are source signatures, not a compatibility promise. Only NotationGesturesApi in reprisebridgemodule.cpp is imported via require("MuseApi.NotationGestures"). Other headings collect injected objects and host bindings, not globally accessible APIs.
 
 For copyable calls and context, start with [Callable Reprise examples](callable-examples.md).
 
@@ -52,34 +52,62 @@ For copyable calls and context, start with [Callable Reprise examples](callable-
 
 ## [scriptedpointertool.h](../../bridge/scriptedpointertool.h)
 
+    Q_INVOKABLE bool bundlePreferenceEnabled(const QString& setting) const
     Q_INVOKABLE bool storeChordAnchor(qreal x, qreal y)
     Q_INVOKABLE bool hasChordAnchor() const
     Q_INVOKABLE void clearChordAnchor()
     Q_INVOKABLE int copyMarkingsTo(qreal x, qreal y, bool articulations, bool dynamics)
     Q_INVOKABLE bool previewRangeCopyAt(qreal x, qreal y)
+    Q_INVOKABLE bool previewMeasureAlignedRangeCopyAt(qreal x, qreal y)
     Q_INVOKABLE bool previewFilteredRangeCopyAt(qreal x, qreal y)
     Q_INVOKABLE bool commitRangeCopyAt(qreal x, qreal y)
     Q_INVOKABLE bool requestPassageCopyEditor(qreal x, qreal y, const QString& file, const QString& title, bool markings)
     Q_INVOKABLE int platformDragDistance() const
+    Q_INVOKABLE QString selectionHitType(qreal x, qreal y)
+    Q_INVOKABLE bool hitMarkExactly(qreal x, qreal y, const QStringList& types)
+    Q_INVOKABLE bool selectHitElement(qreal x, qreal y, const QString& expectedType)
+    Q_INVOKABLE bool selectMeasureAt(qreal x, qreal y, bool allStaves)
+    Q_INVOKABLE bool rememberMeasureSurfaceSelectionAt(qreal x, qreal y)
+    Q_INVOKABLE bool selectMeasureSurfaceAt(qreal pressX, qreal pressY, qreal x, qreal y, bool roundPartialRange, bool stackWholeMeasure)
+    Q_INVOKABLE bool startNoteInputAtNotehead(qreal x, qreal y)
     Q_INVOKABLE bool captureStart(qreal x, qreal y, qreal radiusInViewPixels, bool includeRests)
     Q_INVOKABLE bool captureStaffMeasureRhythm(qreal x, qreal y)
     Q_INVOKABLE bool captureInputPosition(qreal x, qreal y)
     Q_INVOKABLE bool selectCapturedRhythm()
+    Q_INVOKABLE bool hasLiveRangeSelection() const
     Q_INVOKABLE QObject* capturedMeasureEdits(bool useRememberedInterval)
     Q_INVOKABLE bool hasSelectedRepeatEnding() const
     Q_INVOKABLE bool rememberSelectedMeasureInterval()
+    Q_INVOKABLE bool rememberSelectedMeasureIntervalAt(qreal x, qreal y)
     Q_INVOKABLE bool selectRememberedMeasureInterval()
+    Q_INVOKABLE bool rememberScoreRangeAt(qreal x, qreal y)
+    Q_INVOKABLE bool hasRememberedScoreRange() const
+    Q_INVOKABLE bool restoreRememberedScoreRange()
+    Q_INVOKABLE bool beginElementRectangle(qreal x, qreal y, const QStringList& types)
+    Q_INVOKABLE bool beginMarkMarquee(qreal x, qreal y, const QStringList& types, bool additiveClick)
+    Q_INVOKABLE QString selectMarkMarquee(qreal x, qreal y, bool allowEntries, bool preferEntries, bool firstEntryPerStaff)
+    Q_INVOKABLE bool selectMarkMarqueeClick(qreal x, qreal y, bool additive)
+    Q_INVOKABLE bool selectUnmarkedRhythmAt(qreal x, qreal y, qreal radiusInViewPixels)
+    Q_INVOKABLE bool applyMarqueeMark(const QString& kind, const QString& code, bool oncePerStaff)
+    Q_INVOKABLE bool previewElementRectangle(qreal x, qreal y)
+    Q_INVOKABLE bool selectElementRectangle(qreal x, qreal y)
+    Q_INVOKABLE bool selectFilteredMeasureAt(qreal x, qreal y, const QStringList& types)
+    Q_INVOKABLE bool projectRememberedScoreRange(const QStringList& types)
+    Q_INVOKABLE void deleteFilteredSelection(const QStringList& types)
     Q_INVOKABLE QVariantMap sampleTarget(qreal x, qreal y, qreal radiusInViewPixels, bool includeRests)
     Q_INVOKABLE bool showSpanPreview(const QString& kind, qreal x, qreal y, bool useSampledTarget)
     Q_INVOKABLE QVariantMap storedSettings() const
     Q_INVOKABLE bool applyMarkAt(qreal x, qreal y, const QString& kind, const QString& code)
     Q_INVOKABLE void clearPreview()
     Q_INVOKABLE bool commitSpan(const QString& kind)
+    Q_INVOKABLE bool commitSpanToNextEntry(const QString& kind, bool includeRests)
     Q_INVOKABLE QVariantMap sampleOnset(qreal x, qreal y)
     Q_INVOKABLE bool auditionSampledOnset(bool selectedStaffOnly, int milliseconds)
     Q_INVOKABLE bool playFromSampledOnset(bool selectedStaffOnly)
     Q_INVOKABLE bool enterNoteInputAtCapturedPosition(bool byDuration = false)
     Q_INVOKABLE QVariant displayedStepAt(qreal viewY) const
+
+[GestureHost contracts and examples](method-reference.md#gesturehost-selection-marquees-and-follow-up-actions)
 
 ## [staffnotationedits.h](../../bridge/staffnotationedits.h)
 
