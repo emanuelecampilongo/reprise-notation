@@ -2,11 +2,11 @@
 
 Reprise Notation is distributed through the Microsoft Store. GitHub hosts the source code and documentation, not application packages.
 
-The [corresponding source commit](https://github.com/emanuelecampilongo/reprise-notation/tree/9fff2c79c62f41fc920a34e353d39e9d2a13b501) and the [matching framework overlay](muse-framework-overlay.patch) identify the source inputs for the Windows 1.3.207 candidate. The version in the configuration below identifies that build; it is not a separate distribution channel.
+The [corresponding source commit](https://github.com/emanuelecampilongo/reprise-notation/tree/01dd432c84b9e8bda6f65018f545d4f05ce0c38b) and the [matching framework overlay](muse-framework-overlay.patch) identify the source inputs for the Windows 1.3.211 candidate. The version in the configuration below identifies that build; it is not a separate distribution channel.
 
 ## Build on Windows
 
-Use a Visual Studio 2026 x64 Developer PowerShell, CMake with Ninja, Python, Node.js, and Qt 6.10.2 MSVC x64. Start from the [official MuseScore Windows build instructions](https://github.com/musescore/MuseScore/wiki/Compiling-MuseScore) for prerequisites. For the corresponding Windows source, download the [matching framework overlay](muse-framework-overlay.patch), then check out commit `9fff2c79c62f41fc920a34e353d39e9d2a13b501` in a clean clone of this repository. Keep the patch outside that checkout. Run `git submodule update --init --recursive` and check that `muse` is at `ec2eb0d5cb70a889fbd530856f4bfc3cca1b7aef` and `muse_deps` at `4dc7c4db3a6156cbf09738815b5768e77f0cc603`. At the framework root, set $patch to the absolute path of the downloaded patch file and apply the full overlay **once**, not on top of the individual development patches:
+Use a Visual Studio 2026 x64 Developer PowerShell, CMake with Ninja, Python, Node.js, and Qt 6.10.2 MSVC x64. Start from the [official MuseScore Windows build instructions](https://github.com/musescore/MuseScore/wiki/Compiling-MuseScore) for prerequisites. For the corresponding Windows source, download the [matching framework overlay](muse-framework-overlay.patch), then check out commit `01dd432c84b9e8bda6f65018f545d4f05ce0c38b` in a clean clone of this repository. Keep the patch outside that checkout. Run `git submodule update --init --recursive` and check that `muse` is at `ec2eb0d5cb70a889fbd530856f4bfc3cca1b7aef` and `muse_deps` at `4dc7c4db3a6156cbf09738815b5768e77f0cc603`. At the framework root, set $patch to the absolute path of the downloaded patch file and apply the full overlay **once**, not on top of the individual development patches:
 
 ```powershell
 git -C muse apply --check $patch
@@ -24,16 +24,18 @@ cmake --build "$out/reader" --target reprise-finale-reader --parallel 2
 New-Item -ItemType Directory -Force "$out/product" | Out-Null
 node reprise/runtime/stage-product-review.cjs "$out/product" --named-presets --release-artwork --held-midi --reader-pilot
 $bundle = "$out/product/reprise-unified-review/bundle"
-cmake -S . -B "$out/app" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$qt" "-DMUSE_FRAMEWORK_PATH=$root/muse" -DREPRISE_PRODUCT_VERSION=1.3.207 -DMUSESCORE_REVISION=f9d465aa806cb800fea5d2540886e43576e16c59 -DMUE_INSTALL_REPRISE_CONSOLIDATED_REVIEW=ON -DMUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW=ON -DMUE_INSTALL_REPRISE_HELD_MIDI_REVIEW=ON "-DREPRISE_REVIEW_BUNDLE_DIR=$bundle" -DMUE_INSTALL_TRUSTED_FORMAT_READER_PILOT=ON "-DREPRISE_TRUSTED_READER_PILOT_HELPER=$helper" "-DREPRISE_TRUSTED_READER_PILOT_BUNDLE=$bundle" -DMUE_RUN_LRELEASE=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF -DMUE_INSTALL_SOUNDFONT=OFF -DMUSE_MODULE_UPDATE=OFF
+cmake -S . -B "$out/app" -G Ninja -DCMAKE_BUILD_TYPE=Release "-DCMAKE_PREFIX_PATH=$qt" "-DMUSE_FRAMEWORK_PATH=$root/muse" -DREPRISE_PRODUCT_VERSION=1.3.211 -DMUSESCORE_REVISION=f9d465aa806cb800fea5d2540886e43576e16c59 -DMUE_INSTALL_REPRISE_CONSOLIDATED_REVIEW=ON -DMUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW=ON -DMUE_INSTALL_REPRISE_HELD_MIDI_REVIEW=ON "-DREPRISE_REVIEW_BUNDLE_DIR=$bundle" -DMUE_INSTALL_TRUSTED_FORMAT_READER_PILOT=ON "-DREPRISE_TRUSTED_READER_PILOT_HELPER=$helper" "-DREPRISE_TRUSTED_READER_PILOT_BUNDLE=$bundle" -DMUE_RUN_LRELEASE=ON -DMUE_DOWNLOAD_SOUNDFONT=OFF -DMUE_INSTALL_SOUNDFONT=ON -DMUSE_MODULE_UPDATE=OFF
 cmake --build "$out/app" --target translations --parallel 2
 cmake --build "$out/app" --target MuseScoreStudio --parallel 2
 cmake --install "$out/app" --prefix "$out/stage"
 & "$qt/bin/windeployqt.exe" --release --no-translations --no-compiler-runtime --qmldir "$root/src" --qmldir "$root/muse/framework" "$out/stage/bin/RepriseNotation5.exe"
 ```
 
-Keep the notices for the SDK and redistributable runtime libraries in the Windows distribution. Store packaging, signing and optional installation of the separately licensed MS Basic SoundFont are distribution steps, not requirements for compiling the source. These instructions identify the corresponding inputs and configuration, not a promise of bit-for-bit reproducible timestamps.
+Keep the notices for the SDK and redistributable runtime libraries in the Windows distribution. Store packaging and signing are distribution steps. The configuration above includes the separately licensed MS Basic SoundFont already present under share/sound; keep its license next to the sound bank. No separate sound download is necessary. These instructions identify the corresponding inputs and configuration, not a promise of bit-for-bit reproducible timestamps.
 
-Verified candidate SHA-256: app `6456DDE50307317536CB6AC59168FB5515908AFB9D3CF8E81EE85CC6C9F152AC`; standalone reader `25E4411E39A5C52CD5E8594253FAAFB7FA2C1E2E4B6F7096D1B1CC0DFAD9BE92`.
+Verified candidate SHA-256: app `EFC0060D7F0EE3C72099A664EC090AB4FF2DE3FE0AD2CD482DBBFA18A229EC1C`; standalone reader `25E4411E39A5C52CD5E8594253FAAFB7FA2C1E2E4B6F7096D1B1CC0DFAD9BE92`.
+
+Windows candidate QA: 263 JavaScript tests, 178 native bridge tests and 15 Windows notation input-controller tests passed. Four native checks were skipped by their environment gates and one controller test is disabled. MSIX structure, package identity, embedded document PNGs, reader, and bundled MS Basic files were checked; Store installation and WACK were not run.
 
 Framework overlay SHA-256: A7A9F4F83226D9CDF9CF50B92B59A5994AD2454B67563273F914B377A1B1893B. Verified tree: 3813c675cb9f7b18a3167b3eead8f7a61293053e.
 
