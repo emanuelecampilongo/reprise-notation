@@ -20,6 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "appmenumodel.h"
+#include "appshell/appshelltypes.h"
 
 #include "log.h"
 #include "rcommand/commandtypes.h"
@@ -99,7 +100,7 @@ void AppMenuModel::load()
         makeExtensionsMenu()
     };
 
-    const bool developerMode = globalConfiguration()->devModeEnabled();
+    const bool developerMode = mu::appshell::developerUiVisible(globalConfiguration()->devModeEnabled());
     items << makeHelpMenu(!developerMode);
     if (developerMode) {
         items << makeDiagnosticsMenu();
@@ -313,7 +314,7 @@ MenuItem* AppMenuModel::makeViewMenu()
         makeMenuItem(DOCK_RESTORE_DEFAULT_LAYOUT_COMMAND),
     };
 
-    if (globalConfiguration()->devModeEnabled()) {
+    if (mu::appshell::developerUiVisible(globalConfiguration()->devModeEnabled())) {
         viewItems.insert(viewItems.indexOf(mixer) + 1, makeMenuItem(TOGGLE_AUTOMATION_COMMAND));
     }
     return makeMenu(TranslatableString("appshell/menu/view", "&View"), viewItems, "menu-view");
@@ -486,14 +487,14 @@ MenuItem* AppMenuModel::makeDiagnosticsMenu()
             makeMenuItem(MUSESAMPLER_CHECK_COMMAND),
         };
 
-        if (globalConfiguration()->devModeEnabled()) {
+        if (mu::appshell::developerUiVisible(globalConfiguration()->devModeEnabled())) {
             museSamplerItems << makeMenuItem(MUSESAMPLER_RELOAD_COMMAND);
         }
 
         items << makeMenu(TranslatableString("appshell/menu/diagnostics", "&MuseSampler"), museSamplerItems, "menu-musesampler");
     }
 
-    if (globalConfiguration()->devModeEnabled()) {
+    if (mu::appshell::developerUiVisible(globalConfiguration()->devModeEnabled())) {
         MenuItemList actionsItems {
             makeMenuItem(DIAGNOSTICS_SHOW_ACTIONS_COMMAND),
             makeMenuItem(DIAGNOSTICS_SHOW_RCOMMANDS_COMMAND)

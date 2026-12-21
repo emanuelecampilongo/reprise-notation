@@ -30,6 +30,17 @@
 namespace mu::appshell {
 using DockName = QString;
 
+// Retail packages must not show development entry points even when an
+// older installation has a saved developer preference. Do not edit it.
+inline constexpr bool developerUiVisible([[maybe_unused]] bool enabled)
+{
+#ifdef REPRISE_WINDOWS_STORE
+    return false;
+#else
+    return enabled;
+#endif
+}
+
 inline const muse::Uri HOME_URI("musescore://home");
 inline const muse::Uri NOTATION_URI("musescore://notation");
 

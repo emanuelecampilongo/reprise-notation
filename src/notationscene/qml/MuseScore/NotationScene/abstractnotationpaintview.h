@@ -140,6 +140,7 @@ public:
     INotationPlaybackPtr notationPlayback() const override;
 
     QQuickItem* asItem() override;
+    void setToolHoverTracking(bool enabled) override;
 
     void scheduleRedraw(const muse::RectF& rect = muse::RectF()) override;
 
@@ -293,6 +294,7 @@ private:
     muse::draw::Transform m_matrix;
 
     bool m_loadCalled = false;
+    bool m_toolHoverTracking = false;
     std::unique_ptr<NotationViewInputController> m_inputController;
     std::unique_ptr<INotationViewInputHook> m_inputHook;
     QQuickItem* m_automationLinesContainer = nullptr;

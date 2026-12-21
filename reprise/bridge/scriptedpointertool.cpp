@@ -25,6 +25,9 @@
 #include <QStyleHints>
 #include <QPainter>
 #include <QPainterPath>
+#include <QPixmap>
+#include <QPolygonF>
+#include <QtMath>
 #include <QQuickPaintedItem>
 #include <QQuickWindow>
 
@@ -972,9 +975,10 @@ bool GestureHost::beginMarkMarquee(qreal x, qreal y, const QStringList& types, b
     return true;
 }
 
-bool GestureHost::selectedItemOverlay(const EngravingItem& item) const
+mu::notation::SelectedItemOverlayFilter GestureHost::selectedItemOverlayFilter() const
 {
-    return !m_outlineTypes.isEmpty() && matchesRectangleType(&item, m_outlineTypes);
+    if (m_outlineTypes.isEmpty()) return {};
+    return [types = m_outlineTypes](const EngravingItem& item) { return matchesRectangleType(&item, types); };
 }
 
 QString GestureHost::selectMarkMarquee(qreal x, qreal y, bool allowEntries, bool preferEntries, bool firstEntryPerStaff)
@@ -1146,6 +1150,43 @@ bool GestureHost::selectMarkMarqueeClick(qreal x, qreal y, bool additive)
     return selectFilteredMeasureAt(x, y, m_rectangleTypes);
 }
 
+namespace {
+bool hasMatchingAttachedMark(const ChordRest& entry, const QStringList& types)
+{
+    const auto hasMark = [&types](const auto& range) {
+        return std::any_of(range.begin(), range.end(), [&types](const auto* mark) {
+            return matchesRectangleType(mark, types);
+        });
+    };
+    if (hasMark(entry.el())) return true;
+    if (!entry.isChord()) return false;
+    const auto* chord = toChord(&entry);
+    return hasMark(chord->articulations()) || std::any_of(chord->notes().begin(), chord->notes().end(),
+                                                       [&](const auto* note) { return hasMark(note->el()); });
+}
+
+QCursor additionCursor(qreal dpr)
+{
+    QPixmap pixmap(QSize(qCeil(32 * dpr), qCeil(32 * dpr)));
+    pixmap.setDevicePixelRatio(dpr);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    const QPolygonF arrow{{1, 1}, {1, 22}, {6, 17}, {10, 24}, {14, 22}, {10, 15}, {17, 15}};
+    painter.setPen(QPen(QColor(32, 34, 38), 1.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::white);
+    painter.drawPolygon(arrow);
+    painter.setPen(QPen(Qt::white, 1.0));
+    painter.setBrush(QColor(48, 50, 56));
+    painter.drawRoundedRect(QRectF(15, 13, 15, 15), 4, 4);
+    painter.setPen(QPen(QColor(255, 173, 103), 1.55, Qt::SolidLine, Qt::RoundCap));
+    painter.drawLine(QPointF(19, 20.5), QPointF(26, 20.5));
+    painter.drawLine(QPointF(22.5, 17), QPointF(22.5, 24));
+    painter.end();
+    return QCursor(pixmap, 1, 1);
+}
+}
+
 bool GestureHost::selectUnmarkedRhythmAt(qreal x, qreal y, qreal radius)
 {
     if (m_phase != Phase::Release || !rectangleTypesValid(m_rectangleTypes) || !qIsFinite(x) || !qIsFinite(y)) return false;
@@ -1157,17 +1198,7 @@ bool GestureHost::selectUnmarkedRhythmAt(qreal x, qreal y, qreal radius)
     const auto anchor = m_anchors.hitRhythm(QPointF(x, y), radius, true);
     auto* entry = anchor ? m_anchors.resolveRhythm(*anchor) : nullptr;
     if (!entry || !entry->visible() || entry->generated()) return false;
-    const auto hasMark = [this](const auto& range) {
-        return std::any_of(range.begin(), range.end(), [this](const auto* mark) {
-            return matchesRectangleType(mark, m_rectangleTypes);
-        });
-    };
-    if (hasMark(entry->el())) return false;
-    if (entry->isChord()) {
-        const auto* chord = mu::engraving::toChord(entry);
-        if (hasMark(chord->articulations())) return false;
-        for (const auto* note : chord->notes()) if (hasMark(note->el())) return false;
-    }
+    if (hasMatchingAttachedMark(*entry, m_rectangleTypes)) return false;
     EngravingItem* target = entry;
     if (entry->isChord()) {
         target = hit && hit->isNote() && mu::engraving::toNote(hit)->chord() == entry
@@ -1534,7 +1565,14 @@ ScriptedPointerTool::ScriptedPointerTool(IControlledView& view, const INotationC
     : m_view(view), m_host(view, config, project), m_project(std::move(project)), m_extensions(std::move(extensions)),
     m_uri(std::move(uri)), m_script(std::move(script)), m_toolOption(std::move(toolOption)), m_inputSource(inputSource)
 {
-    m_host.configureStorage(scopedBundleSettingsPath(storageScope), scopedBundleSettingsPath(m_uri.toString()));
+    m_hoverSettingsPath = scopedBundleSettingsPath(m_uri.toString());
+    m_host.configureStorage(scopedBundleSettingsPath(storageScope), m_hoverSettingsPath);
+    if (m_inputSource == ScriptInputSource::Pointer) {
+        scopedBundleSettingsChanged().onNotify(this, [this]() {
+            m_hoverPolicy.reset();
+            clearHover();
+        });
+    }
 }
 
 bool ScriptedPointerTool::ensureSession()
@@ -3162,6 +3200,8 @@ void ScriptedPointerTool::pollFixedMidi()
 
 void ScriptedPointerTool::resetInputState()
 {
+    clearHover();
+    m_hoverPolicy.reset();
     m_completedFilteredClick = false;
     m_filteredClickContinuation = false;
     m_profilePointerTimer.stop();
@@ -3262,9 +3302,93 @@ bool ScriptedPointerTool::begin(const QMouseEvent& event)
     return false;
 }
 
-bool ScriptedPointerTool::selectedItemOverlay(const EngravingItem& item) const
+void ScriptedPointerTool::hover(const QHoverEvent& event)
 {
-    return !m_loadFailed && m_extensions->isEnabled(m_uri) && m_host.selectedItemOverlay(item);
+    const auto notation = m_project ? m_project->currentNotation() : nullptr;
+    auto* view = m_view.asItem();
+    const auto interaction = m_view.notationInteraction();
+    const auto scale = m_view.currentScaling();
+    if (m_pointerLease || m_inputSource != ScriptInputSource::Pointer || !view || !view->window()
+        || m_view.isNoteEnterMode() || event.modifiers() != Qt::NoModifier
+        || QGuiApplication::mouseButtons() != Qt::NoButton || QGuiApplication::modalWindow()
+        || !std::isfinite(scale) || scale <= 0 || !liveSelectionScore(notation, m_view)
+        || !interaction || interaction->isTextEditingStarted() || interaction->isEditingElement()
+        || interaction->isGripEditStarted() || interaction->isDragStarted() || !ensureSession()) {
+        clearHover();
+        return;
+    }
+    if (!m_hoverPolicy) {
+        auto callback = m_callbacks.property(QStringLiteral("additionCursor"));
+        m_hoverPolicy.emplace();
+        if (callback.isCallable()) {
+            const auto settings = ScopedBundleSettings(m_hoverSettingsPath).read().value(QStringLiteral("value")).toMap();
+            // The script receives settings values only. It cannot consume the
+            // hover, start a gesture or modify selection/notation here.
+            const auto request = callback.call({m_session->toScriptValue(settings)});
+            if (request.isObject() && !request.isError()) {
+                const auto types = request.property(QStringLiteral("types"));
+                const auto unmarked = request.property(QStringLiteral("onlyUnmarked"));
+                const auto count = types.property(QStringLiteral("length")).toUInt();
+                if (types.isArray() && count > 0 && count <= 16 && unmarked.isBool()) {
+                    QStringList parsed;
+                    for (quint32 i = 0; i < count; ++i) {
+                        const auto type = types.property(i);
+                        if (!type.isString()) break;
+                        parsed.append(type.toString());
+                    }
+                    if (quint32(parsed.size()) == count && rectangleTypesValid(parsed)) {
+                        m_hoverPolicy = HoverCursorPolicy{std::move(parsed), unmarked.toBool()};
+                    }
+                }
+            }
+        }
+    }
+    const auto& [types, onlyUnmarked] = *m_hoverPolicy;
+    if (types.isEmpty()) return;
+
+    const auto* score = notation->elements()->msScore();
+    const auto pos = m_view.toLogical(event.position());
+    const auto hits = interaction->hitElements(pos, float(7 / scale));
+    const ChordRest* target = nullptr;
+    for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
+        const auto* item = *it;
+        if (!item || !item->visible() || item->generated() || item->score() != score) continue;
+        if (matchesRectangleType(item, types) && item->hitShape().contains(pos - item->canvasPos())) {
+            clearHover();
+            return;
+        }
+        if (target) continue;
+        const auto* rhythm = item->isNote() ? toNote(item)->chord() : (item->isChordRest() ? toChordRest(item) : nullptr);
+        if (rhythm && rhythm->visible() && !rhythm->generated() && !rhythm->isMMRest()
+            && !(rhythm->isChord() && toChord(rhythm)->isGrace())) target = rhythm;
+    }
+    if (!target || (onlyUnmarked && hasMatchingAttachedMark(*target, types))) {
+        clearHover();
+        return;
+    }
+
+    const auto current = view->cursor();
+    if (current.shape() != Qt::ArrowCursor) return; // Native drag/edit cursors always win.
+    const auto cursor = additionCursor(view->window()->effectiveDevicePixelRatio());
+    m_hoverCursorPixmapKey = cursor.pixmap().cacheKey();
+    view->setCursor(cursor);
+}
+
+void ScriptedPointerTool::clearHover()
+{
+    if (!m_hoverCursorPixmapKey) return;
+    if (auto* view = m_view.asItem(); view && view->cursor().pixmap().cacheKey() == m_hoverCursorPixmapKey) {
+        view->unsetCursor();
+    }
+    m_hoverCursorPixmapKey = 0;
+}
+
+mu::notation::SelectedItemOverlayFilter ScriptedPointerTool::selectedItemOverlayFilter() const
+{
+    if (m_loadFailed) return {};
+    auto overlay = m_host.selectedItemOverlayFilter();
+    if (!overlay || !m_extensions->isEnabled(m_uri)) return {};
+    return overlay;
 }
 
 void ScriptedPointerTool::move(const QMouseEvent& event)

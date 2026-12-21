@@ -21,6 +21,7 @@
  */
 
 #include "maintoolbarmodel.h"
+#include "appshell/appshelltypes.h"
 
 #include "translation.h"
 
@@ -106,7 +107,7 @@ void MainToolBarModel::load()
     m_items << buildItem(muse::qtrc("appshell", "Score"), NOTATION_PAGE, m_currentUri);
     m_items << buildItem(muse::qtrc("appshell", "Publish"), PUBLISH_PAGE, m_currentUri);
 
-    if (globalConfiguration()->devModeEnabled()) {
+    if (mu::appshell::developerUiVisible(globalConfiguration()->devModeEnabled())) {
         m_items << buildItem(muse::qtrc("appshell", "DevTools"), DEVTOOLS_PAGE, m_currentUri);
     }
 

@@ -4,6 +4,23 @@ Reprise Notation is distributed through the Microsoft Store. GitHub hosts the so
 
 The [corresponding source commit](https://github.com/emanuelecampilongo/reprise-notation/tree/01dd432c84b9e8bda6f65018f545d4f05ce0c38b) and the [matching framework overlay](muse-framework-overlay.patch) identify the source inputs for the Windows 1.3.211 candidate. The version in the configuration below identifies that build; it is not a separate distribution channel.
 
+## Prepare a new Microsoft Store candidate
+
+Use the source revision, framework overlay, and product version for the new candidate. Pass all three options when configuring the app:
+
+- `-DCMAKE_BUILD_TYPE=Release` selects the compiler configuration.
+- `-DMUSE_APP_BUILD_MODE:STRING=release` selects the retail application mode. The compiler configuration alone leaves this separate setting at its default or previously cached value.
+- `-DREPRISE_WINDOWS_STORE:BOOL=ON` selects the Windows Store profile compatibility and retail UI rules. It preserves the settings identity used by previous Store versions and hides developer entries even when the profile contains an old developer-mode preference. It does not reset or rewrite that preference.
+
+After a successful configure, and again before packaging, run the guard on the exact build directory used to produce the payload:
+
+```powershell
+cmake "-DREPRISE_APP_BUILD_DIR:PATH=$out/app" -P "$root/buildscripts/packaging/Windows/Verify-RepriseStoreBuild.cmake"
+if ($LASTEXITCODE -ne 0) { throw 'Reprise Store build mode verification failed.' }
+```
+
+Record both app flags with the candidate's provenance. A valid cache alone does not establish that an old staged executable was rebuilt: stage from the verified build and test the resulting package. Test both a fresh Windows profile and an upgrade with a previously saved developer-mode preference. Verify developer commands are absent in the retail UI and unrelated preferences remain intact; do not reset user settings to make the check pass.
+
 ## Build on Windows
 
 Use a Visual Studio 2026 x64 Developer PowerShell, CMake with Ninja, Python, Node.js, and Qt 6.10.2 MSVC x64. Start from the [official MuseScore Windows build instructions](https://github.com/musescore/MuseScore/wiki/Compiling-MuseScore) for prerequisites. For the corresponding Windows source, download the [matching framework overlay](muse-framework-overlay.patch), then check out commit `01dd432c84b9e8bda6f65018f545d4f05ce0c38b` in a clean clone of this repository. Keep the patch outside that checkout. Run `git submodule update --init --recursive` and check that `muse` is at `ec2eb0d5cb70a889fbd530856f4bfc3cca1b7aef` and `muse_deps` at `4dc7c4db3a6156cbf09738815b5768e77f0cc603`. At the framework root, set $patch to the absolute path of the downloaded patch file and apply the full overlay **once**, not on top of the individual development patches:

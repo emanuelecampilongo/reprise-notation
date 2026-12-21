@@ -159,6 +159,17 @@ function create(context) {
     function acceptsModifiedPointer(host, modifier) {
         return modifier === "shift" && behavior(host, "leftRectangleSelection") && behavior(host, "filteredMarkSelection");
     }
-    return { key, begin, move, finish, inputReset, acceptsModifiedPointer };
+    function additionCursor(settings) {
+        const flags = settings && settings.finaleBehaviors || {};
+        if (context === "A") {
+            if (flags.leftRectangleSelection === false || flags.filteredMarkSelection === false
+                || flags.singleArticulationClick === false) return null;
+            return {types: markTypes, onlyUnmarked: true};
+        }
+        // An expression still uses a double-click; this is a target cue, not
+        // a change in which event invokes the editor.
+        return {types: markTypes, onlyUnmarked: false};
+    }
+    return { key, begin, move, finish, inputReset, acceptsModifiedPointer, additionCursor };
 }
 exports = { create };

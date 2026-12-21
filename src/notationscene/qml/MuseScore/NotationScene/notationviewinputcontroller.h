@@ -93,6 +93,7 @@ public:
     virtual INotationPlaybackPtr notationPlayback() const = 0;
 
     virtual QQuickItem* asItem() = 0;
+    virtual void setToolHoverTracking(bool) {}
 
     virtual void scheduleRedraw(const muse::RectF& rect = muse::RectF()) = 0;
 };

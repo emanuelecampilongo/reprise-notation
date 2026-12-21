@@ -3,8 +3,10 @@
 
 #include "onsetaudition.h"
 #include "async/asyncable.h"
+#include "engraving/dom/chord.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
+#include "engraving/dom/note.h"
 #include "engraving/dom/segment.h"
 #include "engraving/tests/utils/scorerw.h"
 #include "notation/tests/mocks/notationplaybackmock.h"
@@ -125,4 +127,57 @@ TEST(OnsetAudition, PianoStavesShareRoutingButOnlySelectedStaffEventsAreSent)
     EXPECT_FALSE(auditionOnset(*onset, staff_idx_t(1), 160, controller, playback));
     EXPECT_FALSE(auditionOnset(*onset, staff_idx_t(1), 401, controller, playback));
 }
+
+TEST(OnsetAudition, IncludesSustainingVoicesAndWrittenTieContinuations)
+{
+    const auto score = std::unique_ptr<MasterScore>(ScoreRW::readScore(
+        muse::String::fromUtf8(engraving_tests_DATA_ROOT "/../../../reprise/tests/fixtures/audition-sounding-notes.mscx"), true));
+    ASSERT_TRUE(score && score->nstaves() == 2);
+    const auto* measure = score->firstMeasure();
+    ASSERT_TRUE(measure && measure->nextMeasure());
+    const auto* first = measure->first(SegmentType::ChordRest);
+    const auto* second = first ? first->next(SegmentType::ChordRest) : nullptr;
+    const auto* third = second ? second->next(SegmentType::ChordRest) : nullptr;
+    const auto* nextBar = measure->nextMeasure()->first(SegmentType::ChordRest);
+    const auto* nextBarSecond = nextBar ? nextBar->next(SegmentType::ChordRest) : nullptr;
+    ASSERT_TRUE(first && second && third && nextBar && nextBarSecond);
+
+    const auto* upperSustain = first->element(1);
+    const auto* lowerSustain = first->element(VOICES);
+    ASSERT_TRUE(upperSustain && upperSustain->isChord());
+    ASSERT_TRUE(lowerSustain && lowerSustain->isChord());
+    const auto combined = auditionGroups(*second, std::nullopt);
+    ASSERT_EQ(combined.size(), 1u);
+    EXPECT_THAT(combined.begin()->second, ::testing::ElementsAre(second->element(0), upperSustain, lowerSustain));
+    const auto upperOnly = auditionGroups(*second, staff_idx_t(0));
+    ASSERT_EQ(upperOnly.size(), 1u);
+    EXPECT_THAT(upperOnly.begin()->second, ::testing::ElementsAre(second->element(0), upperSustain));
+    const auto lowerOnly = auditionGroups(*second, staff_idx_t(1));
+    ASSERT_EQ(lowerOnly.size(), 1u);
+    EXPECT_THAT(lowerOnly.begin()->second, ::testing::ElementsAre(lowerSustain));
+    EXPECT_TRUE(auditionGroups(*third, staff_idx_t(1)).empty());
+    const auto thirdUpper = auditionGroups(*third, staff_idx_t(0));
+    ASSERT_EQ(thirdUpper.size(), 1u);
+    EXPECT_THAT(thirdUpper.begin()->second, ::testing::ElementsAre(third->element(0)));
+
+    const auto* continuation = nextBar->element(VOICES);
+    ASSERT_TRUE(continuation && continuation->isChord());
+    ASSERT_TRUE(toChord(continuation)->upNote()->tieBack());
+    const auto tiedLower = auditionGroups(*nextBarSecond, staff_idx_t(1));
+    ASSERT_EQ(tiedLower.size(), 1u);
+    EXPECT_THAT(tiedLower.begin()->second, ::testing::ElementsAre(continuation));
+
+    auto* sustainingChord = toChord(score->firstMeasure()->first(SegmentType::ChordRest)->element(1));
+    ASSERT_EQ(sustainingChord->notes().size(), 2u);
+    auto* mutedNote = sustainingChord->downNote();
+    const auto* playingNote = sustainingChord->upNote();
+    ASSERT_NE(mutedNote, playingNote);
+    ASSERT_EQ(playingNote->pitch(), toChord(second->element(0))->upNote()->pitch());
+    mutedNote->setPlay(false);
+    const auto partial = auditionGroups(*second, staff_idx_t(0));
+    ASSERT_EQ(partial.size(), 1u);
+    EXPECT_THAT(partial.begin()->second, ::testing::ElementsAre(second->element(0), playingNote));
+    mutedNote->setPlay(true);
+}
+
 }

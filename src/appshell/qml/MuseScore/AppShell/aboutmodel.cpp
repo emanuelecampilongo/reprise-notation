@@ -21,6 +21,7 @@
  */
 
 #include "aboutmodel.h"
+#include "appshell/appshelltypes.h"
 #include "reprise_product_version.h"
 
 #include <QClipboard>
@@ -140,7 +141,9 @@ void AboutModel::copyRevisionToClipboard() const
 
 void AboutModel::toggleDevMode()
 {
+#ifndef REPRISE_WINDOWS_STORE
     globalConfiguration()->setDevModeEnabled(!globalConfiguration()->devModeEnabled());
+#endif
 }
 
 QVariantMap AboutModel::makeUrl(const QUrl& url, bool showPath) const

@@ -625,3 +625,21 @@ test("MetaTools reuses a preference within one callback but rechecks it on the n
     tool.key("press", "A", true, false, false, host);
     assert.deepEqual(calls, [], "a MetaTool letter never probes the Delete preference");
 });
+
+test("the addition cursor is a read-only hint and respects click preferences", () => {
+    const script = { exports: {}, require(name) {
+        assert.equal(name, "./policy.js");
+        return p;
+    }};
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, "gesture.js"), "utf8"), script);
+    const articulation = script.exports.create("A");
+    const expression = script.exports.create("E");
+    assert.deepEqual(json(articulation.additionCursor({})), {
+        types: ["articulation", "ornament", "fermata", "fingering"], onlyUnmarked: true
+    });
+    for (const preference of ["singleArticulationClick", "leftRectangleSelection", "filteredMarkSelection"]) {
+        assert.equal(articulation.additionCursor({finaleBehaviors: {[preference]: false}}), null);
+    }
+    assert.equal(expression.additionCursor({finaleBehaviors: {singleArticulationClick: false}}).onlyUnmarked, false);
+    assert.ok(expression.additionCursor({}).types.includes("dynamic"));
+});

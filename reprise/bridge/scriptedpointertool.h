@@ -92,7 +92,7 @@ public:
     Q_INVOKABLE bool selectUnmarkedRhythmAt(qreal x, qreal y, qreal radiusInViewPixels);
     Q_INVOKABLE bool applyMarqueeMark(const QString& kind, const QString& code, bool oncePerStaff);
     bool mayDeferMarqueeEditor() const { return m_marqueeSelectionSucceeded; }
-    bool selectedItemOverlay(const mu::engraving::EngravingItem& item) const;
+    mu::notation::SelectedItemOverlayFilter selectedItemOverlayFilter() const;
     Q_INVOKABLE bool previewElementRectangle(qreal x, qreal y);
     Q_INVOKABLE bool selectElementRectangle(qreal x, qreal y);
     Q_INVOKABLE bool selectFilteredMeasureAt(qreal x, qreal y, const QStringList& types);
@@ -211,10 +211,12 @@ public:
 
     bool begin(const QMouseEvent& event) override;
     bool completedClickAllowsDoublePress() const override { return m_completedFilteredClick; }
-    bool selectedItemOverlay(const mu::engraving::EngravingItem& item) const override;
+    mu::notation::SelectedItemOverlayFilter selectedItemOverlayFilter() const override;
     void move(const QMouseEvent& event) override;
     void finish(const QMouseEvent& event) override;
     void cancel() override;
+    void hover(const QHoverEvent& event) override;
+    void clearHover() override;
     bool key(const QKeyEvent& event) override;
     bool profileNoteKey(const QKeyEvent& event, bool allowCursorTarget);
     bool ownsScopedInputDialog() const { return bool(m_inputArticulationChooserLifetime) || m_rhythmicDialogActive; }
@@ -254,6 +256,13 @@ private:
 
     std::function<bool()> m_pointerLease;
     QVariantMap m_profileSettings;
+    QString m_hoverSettingsPath;
+    struct HoverCursorPolicy {
+        QStringList types;
+        bool onlyUnmarked = false;
+    };
+    std::optional<HoverCursorPolicy> m_hoverPolicy;
+    qint64 m_hoverCursorPixmapKey = 0;
     std::unique_ptr<muse::extensions::IExtensionSession> m_session;
     QJSValue m_callbacks;
     QJSValue m_hostApi;

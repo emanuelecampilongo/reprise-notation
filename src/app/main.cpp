@@ -121,7 +121,9 @@ int main(int argc, char** argv)
 
     QGuiApplication::styleHints()->setMousePressAndHoldInterval(250);
 
-#ifdef MUSE_APP_UNSTABLE
+    // The previous Store packages used this Qt profile identity. Keep it
+    // independent of the product mode so an update preserves user data.
+#if defined(MUSE_APP_UNSTABLE) || defined(REPRISE_WINDOWS_STORE)
     QCoreApplication::setApplicationName(MUSE_APP_NAME_MACHINE_READABLE MUSE_APP_VERSION_MAJOR "Development");
 #else
     QCoreApplication::setApplicationName(MUSE_APP_NAME_MACHINE_READABLE MUSE_APP_VERSION_MAJOR);

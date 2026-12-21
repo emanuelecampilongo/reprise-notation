@@ -23,9 +23,20 @@ bool PointerToolRouter::handleEvent(QEvent& event, bool canStartGesture)
     }
 
     switch (event.type()) {
+    case QEvent::HoverEnter:
+    case QEvent::HoverMove:
+        if (canStartGesture && !m_ownsPointerSequence && m_tool) {
+            m_tool->hover(static_cast<const QHoverEvent&>(event));
+        }
+        return false;
+    case QEvent::HoverLeave:
+        if (m_tool) m_tool->clearHover();
+        return false;
     case QEvent::MouseButtonPress:
+        if (m_tool) m_tool->clearHover();
         return press(static_cast<const QMouseEvent&>(event), canStartGesture);
     case QEvent::MouseButtonDblClick:
+        if (m_tool) m_tool->clearHover();
         if (m_ownsPointerSequence && static_cast<const QMouseEvent&>(event).button() == Qt::LeftButton) {
             // Some Qt delivery paths notify both press and double-click for
             // the same second button-down. That is not another pointer grab.
@@ -56,6 +67,7 @@ bool PointerToolRouter::handleEvent(QEvent& event, bool canStartGesture)
         return m_suppressMouseContextMenu && static_cast<const QContextMenuEvent&>(event).reason() == QContextMenuEvent::Mouse;
     case QEvent::ShortcutOverride:
     case QEvent::KeyPress:
+        if (event.type() == QEvent::KeyPress && m_tool) m_tool->clearHover();
         if (m_ownsPointerSequence && static_cast<const QKeyEvent&>(event).key() == Qt::Key_Escape) {
             if (event.type() == QEvent::KeyPress) {
                 cancelGesture();

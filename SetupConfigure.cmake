@@ -41,6 +41,14 @@ message(STATUS "MUSESCORE_BUILD_NUMBER: ${CMAKE_BUILD_NUMBER}")
 string(TOUPPER ${MUSESCORE_BUILD_CONFIGURATION} BUILD_CONFIGURATION)
 string(TOUPPER ${MUSE_APP_BUILD_MODE} BUILD_MODE)
 
+option(REPRISE_WINDOWS_STORE "Build the Windows Store edition with its installed profile identity" OFF)
+if(REPRISE_WINDOWS_STORE)
+    if(NOT OS_IS_WIN OR NOT BUILD_MODE STREQUAL "RELEASE")
+        message(FATAL_ERROR "REPRISE_WINDOWS_STORE requires Windows and MUSE_APP_BUILD_MODE=release")
+    endif()
+    add_compile_definitions(REPRISE_WINDOWS_STORE)
+endif()
+
 ###########################################
 # Setup by mode
 ###########################################

@@ -45,11 +45,23 @@ public:
         return accepts && (!doubleOnly || event.type() == QEvent::MouseButtonDblClick);
     }
     void move(const QMouseEvent&) override { ++moves; }
+    void hover(const QHoverEvent&) override { ++hovers; }
+    void clearHover() override { ++hoverClears; }
+    int hovers = 0;
+    int hoverClears = 0;
     void finish(const QMouseEvent&) override { ++releases; }
     void cancel() override { ++cancellations; }
 
     bool key(const QKeyEvent&) override { ++keys; return acceptsKey; }
     bool completedClickAllowsDoublePress() const override { return permitsDouble; }
+    mu::notation::SelectedItemOverlayFilter selectedItemOverlayFilter() const override
+    {
+        ++overlayRequests;
+        if (!offersOverlay) return {};
+        return [](const mu::engraving::EngravingItem&) { return true; };
+    }
+    bool offersOverlay = false;
+    mutable int overlayRequests = 0;
     bool permitsDouble = false;
     void resetInputState() override { ++resets; epoch.invalidate(); }
     ScopedInputEpoch epoch;
@@ -63,6 +75,27 @@ public:
     int releases = 0;
     int cancellations = 0;
 };
+
+TEST(PointerHoverTests, CursorHintsNeverConsumeTheEventOrInterruptACapturedDrag)
+{
+    PointerToolRouter router;
+    auto tool = std::make_shared<TestTool>();
+    router.setTool(tool);
+    const QPointF pos(40, 50);
+    QHoverEvent hover(QEvent::HoverMove, pos, pos, pos);
+    QHoverEvent leave(QEvent::HoverLeave, pos, pos, pos);
+    EXPECT_FALSE(router.handleEvent(hover, true));
+    EXPECT_EQ(tool->hovers, 1);
+    EXPECT_FALSE(router.handleEvent(leave, true));
+    EXPECT_EQ(tool->hoverClears, 1);
+    QMouseEvent press(QEvent::MouseButtonPress, pos, pos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+    ASSERT_TRUE(router.handleEvent(press, true));
+    EXPECT_EQ(tool->hoverClears, 2);
+    EXPECT_FALSE(router.handleEvent(hover, true));
+    EXPECT_EQ(tool->hovers, 1);
+    EXPECT_TRUE(router.ownsPointerSequence());
+    EXPECT_EQ(tool->moves, 0);
+}
 
 TEST(ScopedInputEpoch, RealRouterFocusAndToolReplacementInvalidateThePriorEvent)
 {
@@ -99,6 +132,27 @@ protected:
     PointerToolRouter router;
     std::shared_ptr<TestTool> tool = std::make_shared<TestTool>();
 };
+
+TEST_F(PointerToolRouterTests, SelectedItemOverlayFilterIsOptionalAndFollowsTheCurrentTool)
+{
+    EXPECT_FALSE(router.selectedItemOverlayFilter());
+    EXPECT_EQ(tool->overlayRequests, 1);
+
+    tool->offersOverlay = true;
+    const auto overlay = router.selectedItemOverlayFilter();
+    EXPECT_TRUE(overlay);
+    EXPECT_EQ(tool->overlayRequests, 2);
+
+    auto replacement = std::make_shared<TestTool>();
+    router.setTool(replacement);
+    EXPECT_FALSE(router.selectedItemOverlayFilter());
+    EXPECT_EQ(replacement->overlayRequests, 1);
+    EXPECT_EQ(tool->overlayRequests, 2);
+
+    router.setTool(nullptr);
+    EXPECT_FALSE(router.selectedItemOverlayFilter());
+    EXPECT_EQ(replacement->overlayRequests, 1);
+}
 
 TEST_F(PointerToolRouterTests, IneligibleDeclinedAndUnregisteredGesturesPassThrough)
 {

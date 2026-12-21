@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "onsetaudition.h"
 
+#include <algorithm>
 #include <utility>
 #include "async/asyncable.h"
 
 #include "engraving/dom/chord.h"
 #include "engraving/dom/measure.h"
+#include "engraving/dom/note.h"
 #include "engraving/dom/score.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/utils.h"
@@ -24,18 +26,43 @@ OnsetAuditionGroups auditionGroups(const Segment& onset, std::optional<staff_idx
         || measure->isMMRest() || (target && *target >= score->nstaves())) {
         return groups;
     }
-    for (staff_idx_t staff = 0; staff < score->nstaves(); ++staff) {
-        if ((target && staff != *target) || !measure->visible(staff)) {
+    const auto tick = onset.tick();
+    const staff_idx_t firstStaff = target.value_or(0);
+    const staff_idx_t endStaff = target ? firstStaff + 1 : score->nstaves();
+    for (staff_idx_t staff = firstStaff; staff < endStaff; ++staff) {
+        if (!measure->visible(staff)) {
             continue;
         }
         for (track_idx_t track = staff * VOICES; track < (staff + 1) * VOICES; ++track) {
-            const auto* item = onset.element(track);
-            if (!item || !item->isChord() || !item->isPlayable()) {
-                continue;
-            }
-            const auto id = makeInstrumentTrackId(item);
-            if (id.isValid()) {
-                groups[id].push_back(item);
+            // Different staves and voices can be sustaining while the pointer
+            // crosses another attack. Find the last event in this voice, not
+            // just events that start at the sampled segment. Limit lookback to
+            // this measure: a duration crossing the barline has a written
+            // continuation here, and empty voices must not scan the score.
+            for (const Segment* seg = &onset; seg; seg = seg->prev()) {
+                if (!seg->enabled() || !seg->isChordRestType()) {
+                    continue;
+                }
+                const auto* item = seg->element(track);
+                if (!item || !item->isChordRest()) {
+                    continue;
+                }
+                // A rest or an expired/muted chord ends the search; never
+                // resurrect an earlier chord in the same voice.
+                if (item->isChord() && item->isPlayable() && toChord(item)->endTick() > tick) {
+                    const auto id = makeInstrumentTrackId(item);
+                    if (id.isValid()) {
+                        const auto& notes = toChord(item)->notes();
+                        if (!notes.empty() && std::all_of(notes.cbegin(), notes.cend(), [](const Note* note) { return note->play(); })) {
+                            groups[id].push_back(item);
+                        } else {
+                            for (const auto* note : notes) {
+                                if (note->play()) groups[id].push_back(note);
+                            }
+                        }
+                    }
+                }
+                break;
             }
         }
     }

@@ -207,9 +207,10 @@ public:
         return tool && m_state->customInputOverlay ? tool->renderInputOverlay(geometry) : std::vector<muse::RectF>{};
     }
     Qt::MouseButtons rectangleSelectionButtons() const override { return m_state->rectangleButtons; }
-    bool selectedItemOverlay(const mu::engraving::EngravingItem& item) const override
+    mu::notation::SelectedItemOverlayFilter selectedItemOverlayFilter() const override
     {
-        return m_state->ordinaryPointer && !m_noteEntryContext && m_state->router.selectedItemOverlay(item);
+        if (!m_state->ordinaryPointer || m_noteEntryContext) return {};
+        return m_state->router.selectedItemOverlayFilter();
     }
     void cancelGesture() override { m_state->entryAudition.suspend(); m_state->router.cancelGesture(); }
     void mouseUngrabbed() override { m_state->entryAudition.mouseUngrabbed(); m_state->router.mouseUngrabbed(); }
@@ -1037,6 +1038,7 @@ private:
         } else {
             state.router.setTool(nullptr);
         }
+        state.view.setToolHoverTracking(state.ordinaryPointer);
         if (state.customInputOverlay != hadMeasureCursor) state.view.scheduleRedraw();
     }
 

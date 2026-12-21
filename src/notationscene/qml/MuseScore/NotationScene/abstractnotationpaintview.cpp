@@ -625,6 +625,12 @@ INotationAutomationPtr AbstractNotationPaintView::notationAutomation() const
     return m_notation ? m_notation->masterNotation()->automation() : nullptr;
 }
 
+void AbstractNotationPaintView::setToolHoverTracking(bool enabled)
+{
+    m_toolHoverTracking = enabled;
+    setAcceptHoverEvents(isNoteEnterMode() || m_toolHoverTracking);
+}
+
 void AbstractNotationPaintView::onNoteInputStateChanged()
 {
     TRACEFUNC;
@@ -633,7 +639,7 @@ void AbstractNotationPaintView::onNoteInputStateChanged()
     if (m_inputHook) {
         m_inputHook->noteEntryModeChanged(isMainView() && !readonly() && !publishMode() && !automationMode() && noteEntry);
     }
-    setAcceptHoverEvents(noteEntry);
+    setAcceptHoverEvents(noteEntry || m_toolHoverTracking);
     updateLoopMarkers();
     updateShadowNoteVisibility();
     scheduleRedraw();
@@ -785,9 +791,12 @@ void AbstractNotationPaintView::paint(QPainter* qp)
     // Paint in view coordinates so tiny corner marks stay legible at any zoom.
     if (editDecorations) {
         const auto selection = notationSelection();
-        const QColor accent(uiConfiguration()->currentTheme().values[muse::ui::ACCENT_COLOR].toString());
-        if (selection && !selection->isNone() && !selection->isRange() && accent.isValid()) {
+        const auto overlay = (selection && !selection->isNone() && !selection->isRange())
+                             ? m_inputHook->selectedItemOverlayFilter() : SelectedItemOverlayFilter{};
+        const QColor accent = overlay ? QColor(uiConfiguration()->currentTheme().values[muse::ui::ACCENT_COLOR].toString()) : QColor{};
+        if (overlay && accent.isValid()) {
             const QTransform scoreToView = qp->worldTransform();
+            const QRectF viewRect = rect.toQRectF();
             qp->save();
             qp->resetTransform();
             qp->setRenderHint(QPainter::Antialiasing);
@@ -798,13 +807,13 @@ void AbstractNotationPaintView::paint(QPainter* qp)
                 if (++visited > 4096 || painted >= 256) {
                     break;
                 }
-                if (!item || !item->visible() || !m_inputHook->selectedItemOverlay(*item)) {
+                if (!item || !item->visible() || !overlay(*item)) {
                     continue;
                 }
                 const QRectF bounds = scoreToView.mapRect(item->canvasBoundingRect().toQRectF());
                 if (!(qIsFinite(bounds.x()) && qIsFinite(bounds.y()) && qIsFinite(bounds.width())
                       && qIsFinite(bounds.height()) && !bounds.isEmpty()
-                      && bounds.adjusted(-6, -6, 6, 6).intersects(rect.toQRectF()))) {
+                      && bounds.adjusted(-6, -6, 6, 6).intersects(viewRect))) {
                     continue;
                 }
                 const QPointF center = bounds.center();

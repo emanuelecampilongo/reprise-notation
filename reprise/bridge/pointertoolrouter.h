@@ -3,6 +3,7 @@
 
 #include "notationscene/qml/MuseScore/NotationScene/inotationviewinputhook.h"
 
+class QHoverEvent;
 class QKeyEvent;
 class QMouseEvent;
 
@@ -28,9 +29,11 @@ public:
     virtual void finish(const QMouseEvent& event) = 0;
     virtual void cancel() = 0;
     virtual bool key(const QKeyEvent&) { return false; }
+    virtual void hover(const QHoverEvent&) {}
+    virtual void clearHover() {}
     virtual void resetInputState() {}
     virtual bool completedClickAllowsDoublePress() const { return false; }
-    virtual bool selectedItemOverlay(const mu::engraving::EngravingItem&) const { return false; }
+    virtual mu::notation::SelectedItemOverlayFilter selectedItemOverlayFilter() const { return {}; }
 };
 
 class PointerToolRouter final : public mu::notation::INotationViewInputHook
@@ -42,7 +45,10 @@ public:
     void mouseUngrabbed() override;
     void suspend();
     bool ownsPointerSequence() const { return m_ownsPointerSequence; }
-    bool selectedItemOverlay(const mu::engraving::EngravingItem& item) const { return m_tool && m_tool->selectedItemOverlay(item); }
+    mu::notation::SelectedItemOverlayFilter selectedItemOverlayFilter() const override
+    {
+        return m_tool ? m_tool->selectedItemOverlayFilter() : mu::notation::SelectedItemOverlayFilter{};
+    }
 
 private:
     bool press(const QMouseEvent& event, bool canStartGesture);
