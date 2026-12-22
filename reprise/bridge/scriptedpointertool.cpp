@@ -26,7 +26,6 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
-#include <QPolygonF>
 #include <QtMath>
 #include <QQuickPaintedItem>
 #include <QQuickWindow>
@@ -1167,23 +1166,27 @@ bool hasMatchingAttachedMark(const ChordRest& entry, const QStringList& types)
 
 QCursor additionCursor(qreal dpr)
 {
+    // Keep a standard-size transparent canvas for native cursor support.
+    // The compact cross is symmetric around the logical click hotspot.
     QPixmap pixmap(QSize(qCeil(32 * dpr), qCeil(32 * dpr)));
     pixmap.setDevicePixelRatio(dpr);
     pixmap.fill(Qt::transparent);
     QPainter painter(&pixmap);
     painter.setRenderHint(QPainter::Antialiasing);
-    const QPolygonF arrow{{1, 1}, {1, 22}, {6, 17}, {10, 24}, {14, 22}, {10, 15}, {17, 15}};
-    painter.setPen(QPen(QColor(32, 34, 38), 1.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.setBrush(Qt::white);
-    painter.drawPolygon(arrow);
-    painter.setPen(QPen(Qt::white, 1.0));
-    painter.setBrush(QColor(48, 50, 56));
-    painter.drawRoundedRect(QRectF(15, 13, 15, 15), 4, 4);
-    painter.setPen(QPen(QColor(255, 173, 103), 1.55, Qt::SolidLine, Qt::RoundCap));
-    painter.drawLine(QPointF(19, 20.5), QPointF(26, 20.5));
-    painter.drawLine(QPointF(22.5, 17), QPointF(22.5, 24));
+    QPainterPath cross;
+    cross.moveTo(16, 9);
+    cross.lineTo(16, 23);
+    cross.moveTo(9, 16);
+    cross.lineTo(23, 16);
+    const auto paintStroke = [&](const QColor& color, qreal width) {
+        painter.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawPath(cross);
+    };
+    paintStroke(QColor(249, 249, 249), 5.8);
+    paintStroke(QColor(41, 43, 46), 4.0);
+    paintStroke(QColor(236, 121, 45), 2.4);
     painter.end();
-    return QCursor(pixmap, 1, 1);
+    return QCursor(pixmap, 16, 16);
 }
 }
 
