@@ -1184,7 +1184,7 @@ void NotationNoteInput::updateInputState()
     NoteInputState& is = score()->inputState();
     is.update(score()->selection());
 
-    if (!configuration()->addAccidentalDotsArticulationsToNextNoteEntered()) {
+    if (!configuration()->effectiveAddAccidentalDotsArticulationsToNextNoteEntered()) {
         is.setAccidentalType(AccidentalType::NONE);
         is.setDots(0);
         is.setArticulationIds({});

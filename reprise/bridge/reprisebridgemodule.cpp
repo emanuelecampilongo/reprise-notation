@@ -267,7 +267,11 @@ public:
     {
     }
 
-    ~InputHookProvider() override { if (!m_inlineTicket.isEmpty()) ScopedEditorOffer::revoke(m_inlineTicket); }
+    ~InputHookProvider() override
+    {
+        if (m_configuration) m_configuration->setNoteEntryMarkTargetOverride(this, std::nullopt);
+        if (!m_inlineTicket.isEmpty()) ScopedEditorOffer::revoke(m_inlineTicket);
+    }
 
     void init(const muse::modularity::ContextPtr& context)
     {
@@ -311,10 +315,12 @@ public:
                 if (!m_activeUri.isValid()) refreshViews();
             });
         }
+        refreshNoteInputMarkTarget();
     }
 
     std::unique_ptr<mu::notation::INotationViewInputHook> create(mu::notation::IControlledView& view) override
     {
+        refreshNoteInputMarkTarget();
         auto state = std::make_shared<ViewRouter::State>(ViewRouter::State { view, {}, {}, false, {}, {}, {}, false, scoreDisplayColors(), rectangleSelectionButtons(), {}, {} });
         std::erase_if(m_views, [](const auto& weak) { return weak.expired(); });
         m_views.push_back(state);
@@ -864,8 +870,29 @@ private:
         return buttons;
     }
 
+    void refreshNoteInputMarkTarget()
+    {
+        if (!m_configuration) return;
+        std::optional<bool> next;
+        const auto owner = installedPreferenceAuthority(installedProduct);
+        if (owner.check && owner.check() && m_extensions) {
+            const muse::Uri uri(installedProduct.uri);
+            const auto& manifest = m_extensions->manifest(uri);
+            const auto rule = manifest.contributes.find("noteInputMarkTarget");
+            if (rule != manifest.contributes.end() && rule->second.size() == 1
+                && contributionPreferenceEnabled(manifest, "noteInputMarkTarget", uri)) {
+                const auto& row = rule->second.front();
+                const auto target = row.at("behavior").toQString();
+                if (target == QStringLiteral("previous")) next = false;
+                else if (target == QStringLiteral("next")) next = true;
+            }
+        }
+        m_configuration->setNoteEntryMarkTargetOverride(this, next);
+    }
+
     void refreshScoreDisplayColors()
     {
+        refreshNoteInputMarkTarget();
         const auto colors = scoreDisplayColors();
         const auto rectangleButtons = rectangleSelectionButtons();
         for (const auto& weak : m_views) {

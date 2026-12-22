@@ -86,6 +86,19 @@ function scenario() {
     return {snapshot, open};
 }
 
+test("note-mark target opt-out is a plugin-owned setting and preserves other preferences", () => {
+    const {snapshot, open} = scenario();
+    const before = snapshot();
+    const {host, editor} = open();
+    editor.setFinaleBehavior("noteMarksOnPrevious", false);
+    assert.equal(host.apply(), true);
+    const after = snapshot();
+    assert.deepEqual(after.native, before.native);
+    const expected = clone(before.bundles.productStorage.value);
+    expected.finaleBehaviors.noteMarksOnPrevious = false;
+    assert.deepEqual(after.bundles.productStorage.value, expected);
+});
+
 test("synthetic 1.3.201 profile survives view, Cancel and OK without edits", () => {
     const {snapshot, open} = scenario();
     const before = snapshot();

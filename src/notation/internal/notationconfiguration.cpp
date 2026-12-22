@@ -271,8 +271,7 @@ void NotationConfiguration::init()
         m_defaultNoteInputMethodChanged.notify();
     });
 
-    // Reprise defaults to applying these marks to the previous note entered.
-    settings()->setDefaultValue(ADD_ACCIDENTAL_ARTICULATIONS_DOTS_TO_NEXT_NOTE_ENTERED, Val(false));
+    settings()->setDefaultValue(ADD_ACCIDENTAL_ARTICULATIONS_DOTS_TO_NEXT_NOTE_ENTERED, Val(true));
     settings()->valueChanged(ADD_ACCIDENTAL_ARTICULATIONS_DOTS_TO_NEXT_NOTE_ENTERED).onReceive(this, [this](const Val&) {
         m_addAccidentalDotsArticulationsToNextNoteEnteredChanged.notify();
     });
@@ -848,6 +847,25 @@ async::Notification NotationConfiguration::defaultNoteInputMethodChanged() const
 bool NotationConfiguration::addAccidentalDotsArticulationsToNextNoteEntered() const
 {
     return settings()->value(ADD_ACCIDENTAL_ARTICULATIONS_DOTS_TO_NEXT_NOTE_ENTERED).toBool();
+}
+
+bool NotationConfiguration::effectiveAddAccidentalDotsArticulationsToNextNoteEntered() const
+{
+    const bool native = addAccidentalDotsArticulationsToNextNoteEntered();
+    const auto target = m_noteEntryMarkTargetOverride.value();
+    if (!target || native == *target) return native;
+    // Explicit native choices (including a native preferences dialog draft)
+    // always win. An extension supplies only the missing default.
+    if (native != settings()->defaultValue(ADD_ACCIDENTAL_ARTICULATIONS_DOTS_TO_NEXT_NOTE_ENTERED).toBool()
+        || settings()->hasStoredValue(ADD_ACCIDENTAL_ARTICULATIONS_DOTS_TO_NEXT_NOTE_ENTERED)) {
+        return native;
+    }
+    return *target;
+}
+
+void NotationConfiguration::setNoteEntryMarkTargetOverride(const void* owner, std::optional<bool> targetNext)
+{
+    m_noteEntryMarkTargetOverride.set(owner, targetNext);
 }
 
 void NotationConfiguration::setAddAccidentalDotsArticulationsToNextNoteEntered(bool value)

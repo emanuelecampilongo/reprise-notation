@@ -587,6 +587,8 @@ ColumnLayout {
                      "Con Articolazioni, fai clic su una nota senza segni per aprire il selettore"],
                     ["slurDoubleClickNextEntry", "With the slur selected, double-click a note to link it to the next note",
                      "Con la legatura di frase selezionata, fai doppio clic su una nota per legarla alla successiva"],
+                    ["noteMarksOnPrevious", "Default to applying entry marks to the previous note (saved native preferences take precedence)",
+                     "Applica di base alterazioni, articolazioni e punti alla nota appena inserita (le preferenze native salvate hanno priorità)"],
                     ["writtenDurationDot", "Keep the written duration when adding a dot with the keypad",
                      "Mantieni la durata scritta con il punto del tastierino"],
                     ["shortenExistingChord", "Change the duration of a written note or chord by clicking its notehead",

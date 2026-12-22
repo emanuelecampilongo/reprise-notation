@@ -28,6 +28,7 @@
     "rightRectangleSelection": [{ "behavior": "rectangle", "setting": "finaleBehaviors.rightRectangleSelection" }],
     "toolEscape": [{ "behavior": "release-and-clear", "setting": "finaleBehaviors.escapeToSelection" }],
     "pointerOnNoteInput": [{ "behavior": "exclusive", "setting": "finaleBehaviors.exclusiveNoteInput" }],
+    "noteInputMarkTarget": [{ "behavior": "previous", "setting": "finaleBehaviors.noteMarksOnPrevious" }],
     "toolbarVisibility": [{"hideAllKey":"hideRepriseToolbar","actionOverridesKey":"toolbarButtonOverrides","moduleHiddenActionsKey":"hiddenToolbarActions"}],
     "toolbarIcons": [
       {

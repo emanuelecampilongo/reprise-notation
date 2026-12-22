@@ -120,11 +120,8 @@ void StartupScenario::runOnSplashScreen()
     if (reprise.restoreScheduled()) {
         const auto defaults = muse::modularity::globalIoc()->resolve<IInstalledExtensionDefaults>("appshell");
         const auto ui = muse::modularity::globalIoc()->resolve<muse::ui::IUiConfiguration>("appshell");
-        const auto notation = muse::modularity::globalIoc()->resolve<mu::notation::INotationConfiguration>("appshell");
         const auto state = muse::modularity::ioc(iocContext())->resolve<muse::ui::IUiState>("appshell");
-        if (ui && notation && state && (!defaults || defaults->restoreInstalledDefaults()) && reprise.restoreDefaultsIfConfirmed(true)) {
-            // Only a confirmed restore may overwrite a saved note-input preference.
-            notation->setAddAccidentalDotsArticulationsToNextNoteEntered(false);
+        if (ui && state && (!defaults || defaults->restoreInstalledDefaults()) && reprise.restoreDefaultsIfConfirmed(true)) {
             ui->setFollowSystemTheme(false);
             ui->setCurrentTheme(muse::ui::DARK_THEME_CODE);
             state->setPageState(QStringLiteral("Notation"), {});

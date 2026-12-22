@@ -1132,3 +1132,36 @@ index 0e68ac4..1e8c39a 100644
      bool m_hasUnsavedChanges = false;
      std::map<rcommand::Command, Shortcut> m_modifiedShortcuts;
  };
+diff --git a/framework/global/settings.cpp b/framework/global/settings.cpp
+index cb9ca27..a5ec8b9 100644
+--- a/framework/global/settings.cpp
++++ b/framework/global/settings.cpp
+@@ -217,6 +217,14 @@ const Val& Settings::defaultValue(const Key& key) const
+     return findItem(key).defaultValue;
+ }
+ 
++bool Settings::hasStoredValue(const Key& key) const
++{
++#ifdef MUSE_MODULE_MULTIWINDOWS
++    muse::mi::ReadResourceLockGuard resource_lock(multiwindowsProvider.get(), SETTINGS_RESOURCE_NAME);
++#endif
++    return qsettings()->contains(QString::fromStdString(key.key));
++}
++
+ void Settings::setSharedValue(const Key& key, const Val& value)
+ {
+     setLocalValue(key, value);
+diff --git a/framework/global/settings.h b/framework/global/settings.h
+index bc734ce..873ba22 100644
+--- a/framework/global/settings.h
++++ b/framework/global/settings.h
+@@ -91,6 +91,9 @@ public:
+ 
+     const Val& value(const Key& key) const;
+     const Val& defaultValue(const Key& key) const;
++    // True when this key is present in the settings backend, independently
++    // of its registered default or current transaction value. Does not write.
++    bool hasStoredValue(const Key& key) const;
+ 
+     //! NOTE Will be write to global config and sync between all instances
+     void setSharedValue(const Key& key, const Val& value);

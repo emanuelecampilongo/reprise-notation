@@ -11,6 +11,7 @@ Use the source revision, framework overlay, and product version for the new cand
 - `-DCMAKE_BUILD_TYPE=Release` selects the compiler configuration.
 - `-DMUSE_APP_BUILD_MODE:STRING=release` selects the retail application mode. The compiler configuration alone leaves this separate setting at its default or previously cached value.
 - `-DREPRISE_WINDOWS_STORE:BOOL=ON` selects the Windows Store profile compatibility and retail UI rules. It preserves the settings identity used by previous Store versions and hides developer entries even when the profile contains an old developer-mode preference. It does not reset or rewrite that preference.
+- `-DMUE_BUILD_REPRISE_BRIDGE:BOOL=ON` is required in a fresh build directory. The consolidated extension and reader flags alone do not enable the bridge. Verify the installed extension and reader before packaging.
 
 After a successful configure, and again before packaging, run the guard on the exact build directory used to produce the payload:
 
@@ -67,3 +68,7 @@ Run these checks against the actual candidate package, not just an unpackaged bu
 - In Preferences, use **Create desktop shortcut** on a clean desktop, repeat it to check that no duplicate appears, and exercise an old Reprise Store shortcut left from an update. The new link should use the Windows app identity rather than a version-specific executable path. Verify that a different link with the same name or an existing link with launch arguments is not overwritten.
 - Before packing, stage the Reprise document PNGs with [Copy-RepriseDocumentIcons.ps1](Copy-RepriseDocumentIcons.ps1). After packing, run [Test-RepriseDocumentIcons.ps1](Test-RepriseDocumentIcons.ps1) against the actual MSIX. A mismatched embedded icon or manifest reference blocks release. Confirm that the application executable also embeds the Reprise document icons.
 - In Explorer, check both .mscz and .mscx after a Store update and on a clean profile. Repeat with MuseScore installed after Reprise, choosing Reprise as the default. Do not mask a packaging problem by clearing the icon cache or editing associations.
+
+## Current extension policy overlay (1.3.214)
+The 1.3.211 values above identify the historical build. The current overlay extends the settings API with a read-only stored-value query and leaves policy choices to the extension. A new build requires the bridge and consolidated bundle explicitly.
+Current framework overlay SHA-256: 4F884CF550D87F20C08EAD0457BCFEAF33B2D6A92B3721C1E31D1C9177ADC362. Verified framework tree: b8ad05e5b78dd63613eea5b018ae2ee2377ee318.

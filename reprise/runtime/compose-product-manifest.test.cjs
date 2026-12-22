@@ -83,6 +83,7 @@ test("one identity, distinct action codes and one included settings contribution
     }
     assert.deepEqual(manifest.contributes.toolEscape, [{behavior: "release-and-clear", setting: "finaleBehaviors.escapeToSelection"}]);
     assert.deepEqual(manifest.contributes.pointerOnNoteInput, [{behavior: "exclusive", setting: "finaleBehaviors.exclusiveNoteInput"}]);
+    assert.deepEqual(manifest.contributes.noteInputMarkTarget, [{behavior: "previous", setting: "finaleBehaviors.noteMarksOnPrevious"}]);
     assert.deepEqual(manifest.contributes.toolbarVisibility, [{
         hideAllKey: "hideRepriseToolbar", actionOverridesKey: "toolbarButtonOverrides", moduleHiddenActionsKey: "hiddenToolbarActions"
     }]);
@@ -130,6 +131,8 @@ test("rejects invalid toolbar density, unsafe localization or localization of hi
     fails(contributes => { contributes.toolbarVisibility[0].moduleHiddenActionsKey = "hideRepriseToolbar"; }, /Invalid toolbar visibility key/);
     fails(contributes => { contributes.toolbarVisibility[0].storageId = "foreign"; }, /Invalid toolbar visibility fields/);
     fails(contributes => { contributes.pointerOnNoteInput = [{behavior: "take-input"}]; }, /Invalid pointer note-input transition/);
+    fails(contributes => { contributes.noteInputMarkTarget = [{behavior: "invalid"}]; }, /Invalid note-input mark target declaration/);
+    fails(contributes => { contributes.noteInputMarkTarget = [{behavior: "next", path: "other.js"}]; }, /Invalid note-input mark target declaration/);
     fails(contributes => { contributes.pointerOnNoteInput = [{behavior: "release", path: "other.js"}]; }, /Invalid pointer note-input transition/);
     fails(contributes => { contributes.measureContextMenu[0].code = "normal-mode"; }, /existing contextual macro/);
     fails(contributes => { contributes.measureContextMenu.push(contributes.measureContextMenu[0]); }, /Duplicate measure action/);

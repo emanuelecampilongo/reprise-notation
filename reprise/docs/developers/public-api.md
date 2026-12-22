@@ -52,6 +52,10 @@ A profile can export `profilePlaybackKeys` (up to 16 portable, unmodified key na
 A `toggle-selected-dot` request may omit its value for bounded retiming, or supply `"native-gap"` for the native overwrite operation in eligible note-name input. The extension selects which key issues the request; the host checks scope, entry, duration and Undo. A profile declares `profileSelectionEntrySequences` (up to 16 portable single-stroke sequences) and a `start-simple-entry` request supplies a validated duration identifier; the host requires the exact matching live native set-duration command, not a duplicated key-to-duration table. Selection activation likewise uses `profileSelectionActivationKeys` (up to 16 portable unmodified keys), with the host checking the focused single selection and the live native binding.
 
 An armed rhythmic extension can export `fixedMidiCancelKeys` (up to 16 portable, unmodified key names). The host stops the fixed-duration latch on any declared cancellation key and always on Escape. Physical MIDI data, token, device identity, cursor and revision validation remain native; the extension decides the mode from the captured facts.
+### Extension-owned note input mark target
+
+An authorized installed extension can contribute `noteInputMarkTarget` with `behavior` set to `"previous"` or `"next"` and a scoped Boolean `setting`. The bridge installs a revocable runtime default only while the contribution is enabled. Explicit stored native choices and a changed native preference draft take precedence. Conflicting active owners fall back to the native value. The Reprise plugin exposes a checkbox to enable its previous-note default or follow the native setting, without writing or resetting the native preference.
+
 ## Which binding do I look up?
 
 | Working context | Where to look |

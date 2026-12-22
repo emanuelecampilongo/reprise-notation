@@ -32,7 +32,7 @@ function readManifest(root, folder) {
     assert.ok(["form", "macros"].includes(manifest.type));
     assert.ok(Array.isArray(manifest.actions) && manifest.actions.length);
     assert.ok(!manifest.contributes || (folder === product && Object.keys(manifest.contributes).every(
-        key => ["toolbarIcons", "toolbarLabels", "toolbarLayout", "toolbarDividers", "measureContextMenu", "measureContextPolicy", "toolEscape", "pointerOnNoteInput", "toolbarVisibility", "leftRectangleSelection", "rightRectangleSelection"].includes(key))),
+        key => ["toolbarIcons", "toolbarLabels", "toolbarLayout", "toolbarDividers", "measureContextMenu", "measureContextPolicy", "toolEscape", "pointerOnNoteInput", "noteInputMarkTarget", "toolbarVisibility", "leftRectangleSelection", "rightRectangleSelection"].includes(key))),
         "Product contributions need a separate explicit review");
     return manifest;
 }
@@ -222,6 +222,10 @@ function composePlan(sourceModules) {
     if (pointerOnNoteInput !== undefined) {
         validateTransition(pointerOnNoteInput, ["release", "exclusive"], "Invalid pointer note-input transition");
     }
+    const noteInputMarkTarget = identity.contributes?.noteInputMarkTarget;
+    if (noteInputMarkTarget !== undefined) {
+        validateTransition(noteInputMarkTarget, ["previous", "next"], "Invalid note-input mark target declaration");
+    }
     const toolbarVisibility = identity.contributes?.toolbarVisibility;
     if (toolbarVisibility !== undefined) {
         assert.ok(Array.isArray(toolbarVisibility) && toolbarVisibility.length === 1, "Invalid toolbar visibility declaration");
@@ -247,6 +251,7 @@ function composePlan(sourceModules) {
         scoreDisplayColors: require("./modules/product-info/score-display-colors.js").rules(),
         ...(toolbarVisibility === undefined ? {} : {toolbarVisibility}),
         ...(pointerOnNoteInput === undefined ? {} : {pointerOnNoteInput}),
+        ...(noteInputMarkTarget === undefined ? {} : {noteInputMarkTarget}),
         toolbarIcons: icons,
         toolbarLabels: toolbarCodes.map(code => localized.get(code)),
         toolbarLayout,

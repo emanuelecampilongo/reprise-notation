@@ -80,6 +80,7 @@ target_sources(notation PRIVATE
     internal/notationaccessibility.cpp
     internal/notationconfiguration.cpp
     internal/notationconfiguration.h
+    internal/scopedbooleansettingoverride.h
     internal/notationcontextconfiguration.cpp
     internal/notationcontextconfiguration.h
     internal/notationautomation.cpp

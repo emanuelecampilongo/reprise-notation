@@ -30,6 +30,7 @@
 #include "engraving/iengravingconfiguration.h"
 
 #include "../inotationconfiguration.h"
+#include "scopedbooleansettingoverride.h"
 
 namespace mu::notation {
 class NotationConfiguration : public INotationConfiguration, public muse::async::Asyncable
@@ -152,6 +153,8 @@ public:
     muse::async::Notification defaultNoteInputMethodChanged() const override;
 
     bool addAccidentalDotsArticulationsToNextNoteEntered() const override;
+    bool effectiveAddAccidentalDotsArticulationsToNextNoteEntered() const override;
+    void setNoteEntryMarkTargetOverride(const void* owner, std::optional<bool> targetNext) override;
     void setAddAccidentalDotsArticulationsToNextNoteEntered(bool value) override;
     muse::async::Notification addAccidentalDotsArticulationsToNextNoteEnteredChanged() const override;
 
@@ -260,6 +263,7 @@ private:
 
     muse::async::Notification m_defaultNoteInputMethodChanged;
     muse::async::Notification m_addAccidentalDotsArticulationsToNextNoteEnteredChanged;
+    ScopedBooleanSettingOverride m_noteEntryMarkTargetOverride;
     muse::async::Notification m_tupletCommandsSelectedDurationAsChanged;
     muse::async::Notification m_useNoteInputCursorInInputByDurationChanged;
     muse::async::Notification m_isMidiInputEnabledChanged;

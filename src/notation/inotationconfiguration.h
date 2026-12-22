@@ -151,6 +151,13 @@ public:
     virtual muse::async::Notification defaultNoteInputMethodChanged() const = 0;
 
     virtual bool addAccidentalDotsArticulationsToNextNoteEntered() const = 0;
+    // A revocable owner-scoped input policy may override the effective target
+    // without modifying the saved native preference.
+    virtual bool effectiveAddAccidentalDotsArticulationsToNextNoteEntered() const
+    {
+        return addAccidentalDotsArticulationsToNextNoteEntered();
+    }
+    virtual void setNoteEntryMarkTargetOverride(const void*, std::optional<bool>) {}
     virtual void setAddAccidentalDotsArticulationsToNextNoteEntered(bool value) = 0;
     virtual muse::async::Notification addAccidentalDotsArticulationsToNextNoteEnteredChanged() const = 0;
 

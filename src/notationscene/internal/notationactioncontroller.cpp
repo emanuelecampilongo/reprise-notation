@@ -1059,7 +1059,7 @@ muse::Ret NotationActionController::toggleDots(uint dots)
         startNoteInput();
     }
 
-    if (!noteInput->isNoteInputMode() || !configuration()->addAccidentalDotsArticulationsToNextNoteEntered()) {
+    if (!noteInput->isNoteInputMode() || !configuration()->effectiveAddAccidentalDotsArticulationsToNextNoteEntered()) {
         interaction->toggleDotsForSelection(dots);
         return muse::make_ok();
     }
@@ -1452,7 +1452,7 @@ muse::Ret NotationActionController::toggleAccidental(const ToggleAccidentalComma
             startNoteInput();
         }
 
-        if (noteInput->isNoteInputMode() && configuration()->addAccidentalDotsArticulationsToNextNoteEntered()) {
+        if (noteInput->isNoteInputMode() && configuration()->effectiveAddAccidentalDotsArticulationsToNextNoteEntered()) {
             noteInput->setAccidental(type);
         } else {
             interaction->toggleAccidentalForSelection(type);
@@ -1492,7 +1492,7 @@ void NotationActionController::toggleArticulation(SymbolId articulationSymbolId)
         startNoteInput();
     }
 
-    if (noteInput->isNoteInputMode() && configuration()->addAccidentalDotsArticulationsToNextNoteEntered()) {
+    if (noteInput->isNoteInputMode() && configuration()->effectiveAddAccidentalDotsArticulationsToNextNoteEntered()) {
         noteInput->setArticulation(articulationSymbolId);
     } else {
         interaction->toggleArticulationForSelection(articulationSymbolId);

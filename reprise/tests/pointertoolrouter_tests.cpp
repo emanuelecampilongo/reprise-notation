@@ -6,6 +6,7 @@
 
 #include "markmarqueehit.h"
 #include "hovercursorartwork.h"
+#include "notation/internal/scopedbooleansettingoverride.h"
 #include <QJSEngine>
 
 #include "pointertoolrouter.h"
@@ -77,6 +78,27 @@ public:
     int releases = 0;
     int cancellations = 0;
 };
+
+TEST(ScopedBooleanSettingOverrideTests, OwnersCanBeRevokedIndependentlyAndConflictsUseNative)
+{
+    mu::notation::ScopedBooleanSettingOverride policy;
+    int first = 0, second = 0, third = 0;
+    EXPECT_FALSE(policy.value());
+    policy.set(&first, false);
+    ASSERT_TRUE(policy.value());
+    EXPECT_FALSE(*policy.value());
+    policy.set(&second, false);
+    policy.set(&first, std::nullopt);
+    ASSERT_TRUE(policy.value());
+    EXPECT_FALSE(*policy.value());
+    policy.set(&third, true);
+    EXPECT_FALSE(policy.value());
+    policy.set(&second, std::nullopt);
+    ASSERT_TRUE(policy.value());
+    EXPECT_TRUE(*policy.value());
+    policy.set(&third, std::nullopt);
+    EXPECT_FALSE(policy.value());
+}
 
 TEST(PointerHoverTests, CursorArtworkComesFromTheExtensionAndRejectsInvalidInput)
 {
