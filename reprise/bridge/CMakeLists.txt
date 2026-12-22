@@ -87,6 +87,7 @@ target_sources(reprise_bridge PRIVATE
     reprisebridgemodule.h
     scriptedpointertool.cpp
     scriptedpointertool.h
+    hovercursorartwork.h
     scopedkeyboardplatform.cpp
     scopedkeyboardplatform.h
     rhythmicentry.cpp

@@ -8,6 +8,19 @@ const spaceModes = {
     "ctrl-shift": {name:"scrub-staff", fallback:""}
 };
 
+// The profile admits its own physical playback key and fallback policy.
+// The host validates that any requested fallback still owns the live sequence.
+const profilePlaybackKeys = ["Space"];
+const profileSelectionActivationKeys = ["Return", "Enter"];
+const profileSelectionEntrySequences = Array.from({length:8}, (_, i) => "Num+" + (i + 1));
+function profilePlaybackBinding(input) {
+    if (!profilePlaybackKeys.includes(input.key)) return null;
+    const spec = Object.prototype.hasOwnProperty.call(spaceModes, input.modifiers)
+        ? spaceModes[input.modifiers] : null;
+    if (!spec || (input.noteEntry && !spec.name.startsWith("scrub"))) return null;
+    return spec.fallback;
+}
+
 const { resolveShortcut } = require("./score-shortcuts.js");
 const { selectedTabEdit } = require("./selected-tab-edit.js");
 const BeamPolicy = require("./finale-beam-policy.js");
@@ -29,7 +42,8 @@ function selectionToolFor(type) {
 // The bridge only offers a focused, unarmed score with one selected element
 // and no competing native shortcut. Plugin-specific user shortcuts also win.
 function profileSelectionActivation(input) {
-    if (!behaviorEnabled(input.settings, "selectionDoubleClick")
+    if (!profileSelectionActivationKeys.includes(input.base)
+        || !behaviorEnabled(input.settings, "selectionDoubleClick")
         || resolveShortcut(input.settings, input.physical, "score")
         || resolveShortcut(input.settings, input.base, "score")) return null;
     if (input.type === "Note" || input.type === "Chord") return {kind:"start-note-input"};
@@ -86,7 +100,7 @@ function cursorNote(engraving, score, chord) {
 // Simple Entry bindings choose an existing editor or the host's ordinary
 // interval command. Eligibility is checked against the actual score by the host.
 function profileEntryCommand(input) {
-    if (input.inputMethod === "selection-keypad") {
+    if (input.inputMethod === "selection-start") {
         const match = input.keypad && input.modifier === "plain" && /^Num[+]([1-8])$/.exec(input.physical);
         if (!match || resolveShortcut(input.settings, input.physical, "score")) return null;
         const durations = ["", "64th", "32nd", "16th", "eighth", "quarter", "half", "whole", "breve"];
@@ -185,7 +199,8 @@ function profileEntryCommand(input) {
         // A plain dot edits the written duration, not the pending entry tool.
         if (behaviorEnabled(input.settings, "writtenDurationDot")
             && input.modifier === "plain" && (sequence === "." || sequence === "Num+."))
-            return {kind:"toggle-selected-dot"};
+            return input.keypad && sequence === "Num+."
+                ? {kind:"toggle-selected-dot", value:"native-gap"} : {kind:"toggle-selected-dot"};
         const durationKey = /^Alt\+(?:Num\+)?([1-8])$/.exec(sequence);
         if (durationKey) {
             return {kind:"retime-selected-entry", value:values[Number(durationKey[1])]};
@@ -456,4 +471,5 @@ function profileNoteInputPointer(input) {
         ? "retime-to-prepared-duration" : "";
 }
 
-exports = {createSelectionPointer, profileSelectionActivation, create, profileNoteKey, profileEntryCommand, profileNoteInputPointer, behaviorEnabled};
+exports = {createSelectionPointer, profileSelectionActivation, create, profileNoteKey, profileEntryCommand, profileNoteInputPointer, behaviorEnabled, profilePlaybackKeys, profilePlaybackBinding,
+    profileSelectionActivationKeys, profileSelectionEntrySequences};

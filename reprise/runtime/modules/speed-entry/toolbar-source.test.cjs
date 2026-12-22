@@ -117,6 +117,7 @@ test("plugin draws one crossbar from the same staged pitch used to enter a note"
     const tool = ctx.exports;
     assert.equal(tool.pointerInNoteInput, true);
     assert.equal(tool.noteInputPointerPolicy, "cursor-only");
+    assert.equal(JSON.stringify(tool.fixedMidiCancelKeys), '["CapsLock"]');
     const host = {captureInputPosition:()=>true, captureStart:()=>{throw new Error("Do not require a notehead hit");}, platformDragDistance:()=>5,
         enterNoteInputAtCapturedPosition:()=>true, displayedStepAt: y => y === 70 ? 2 : 0};
     const geometry = {staffSpace:10, measureWidth:120, measureLeft:10, entryTop:56,

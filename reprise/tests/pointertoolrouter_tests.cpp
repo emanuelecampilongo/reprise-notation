@@ -5,6 +5,8 @@
 #include <QRectF>
 
 #include "markmarqueehit.h"
+#include "hovercursorartwork.h"
+#include <QJSEngine>
 
 #include "pointertoolrouter.h"
 #include "scopedkeyevent.h"
@@ -75,6 +77,24 @@ public:
     int releases = 0;
     int cancellations = 0;
 };
+
+TEST(PointerHoverTests, CursorArtworkComesFromTheExtensionAndRejectsInvalidInput)
+{
+    QJSEngine engine;
+    const auto valid = engine.evaluate(QStringLiteral("({size:32, hotX:7, hotY:9, segments:[[7,2,7,18]], strokes:[{color:'#224466',width:2.5}]})"));
+    const auto artwork = HoverCursorArtwork::parse(valid);
+    ASSERT_TRUE(artwork);
+    EXPECT_EQ(artwork->size, 32);
+    EXPECT_EQ(artwork->hotspot, QPoint(7, 9));
+    EXPECT_EQ(artwork->strokes.front().color, QColor("#224466"));
+    EXPECT_DOUBLE_EQ(artwork->strokes.front().width, 2.5);
+    for (const auto* invalid : {"null", "({size:2000})", "({size:32,hotX:32,hotY:5,segments:[[1,2,3,4]],strokes:[{color:'#000000',width:1}]})",
+                               "({size:32,hotX:0,hotY:0,segments:[[1,2,3,NaN]],strokes:[{color:'#000000',width:1}]})",
+                               "({size:32,hotX:0,hotY:0,segments:[[1,2,3,4]],strokes:[{color:'red',width:1}]})",
+                               "({size:32,hotX:0,hotY:0,segments:[[1,2,3,4]],strokes:[{color:'#123456',width:Infinity}]})"}) {
+        EXPECT_FALSE(HoverCursorArtwork::parse(engine.evaluate(QString::fromLatin1(invalid)))) << invalid;
+    }
+}
 
 TEST(PointerHoverTests, CursorHintsNeverConsumeTheEventOrInterruptACapturedDrag)
 {

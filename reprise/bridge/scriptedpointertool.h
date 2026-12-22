@@ -15,6 +15,7 @@
 #include "extensions/iextensionsprovider.h"
 #include "extensions/iextensionsession.h"
 #include "notationanchors.h"
+#include "hovercursorartwork.h"
 #include "onsetaudition.h"
 #include "pointertoolrouter.h"
 #include "scopedinputobservation.h"
@@ -241,6 +242,7 @@ private:
 
     bool ensureSession();
     bool profileKey(const QKeyEvent& event, bool noteEntryAudition = false);
+    bool admitsProfilePlaybackKey(const QKeyEvent& event);
     bool profileSelectionActivation(const QKeyEvent& event);
     void sampleProfilePointer();
     bool profileNativeInputKey(const QKeyEvent& event, const mu::notation::INotationPtr& notation, const QString& sequence);
@@ -256,10 +258,17 @@ private:
 
     std::function<bool()> m_pointerLease;
     QVariantMap m_profileSettings;
+    std::vector<int> m_profilePlaybackKeys;
+    std::vector<int> m_profileSelectionActivationKeys;
+    QStringList m_profileSelectionEntrySequences;
+    std::vector<int> m_fixedMidiCancelKeys;
     QString m_hoverSettingsPath;
     struct HoverCursorPolicy {
         QStringList types;
         bool onlyUnmarked = false;
+        std::optional<HoverCursorArtwork> artwork;
+        std::optional<QCursor> cursor;
+        qreal cursorDpr = 0;
     };
     std::optional<HoverCursorPolicy> m_hoverPolicy;
     qint64 m_hoverCursorPixmapKey = 0;

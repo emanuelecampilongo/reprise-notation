@@ -5,9 +5,23 @@ const test = require("node:test");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+test("Playback key and fallback choices belong to the profile, including entry context", () => {
+    const {profilePlaybackKeys, profilePlaybackBinding} = scope.exports;
+    assert.equal(JSON.stringify(profilePlaybackKeys), '["Space"]');
+    for (const [modifiers, fallback] of [["plain","play"], ["shift","play-selection"], ["ctrl","pause-and-select"], ["ctrl-shift",""]]) {
+        assert.equal(profilePlaybackBinding({key:"Space", modifiers, noteEntry:false}), fallback);
+        assert.equal(profilePlaybackBinding({key:"Space", modifiers, noteEntry:true}),
+            modifiers.startsWith("ctrl") ? fallback : null);
+    }
+    assert.equal(profilePlaybackBinding({key:"A", modifiers:"ctrl"}), null);
+    assert.equal(profilePlaybackBinding({key:"Space", modifiers:"ctrl-alt"}), null);
+});
+
 test("Selection activation shares note and marking targets, not range or pointer-surface actions", () => {
     const activate = scope.exports.profileSelectionActivation;
     const input = {physical:"Return", base:"Return", settings:{}};
+    assert.equal(JSON.stringify(scope.exports.profileSelectionActivationKeys), '["Return","Enter"]');
+    assert.equal(activate({...input, base:"X", physical:"X", type:"Note"}), null);
     for (const [type, action] of [
         ["Note", "start-note-input"], ["Chord", "start-note-input"],
         ["Dynamic", "metatools-select-expression-tool"], ["Fermata", "metatools-select-articulation-tool"],
@@ -899,6 +913,8 @@ test("optional Finale duration behaviors are independent and default on", () => 
     const input = {inputMethod:"by-note-name",staffGroup:"standard",target:"notehead",preparedIsShorter:true};
     const dot = {physical:"Num+.",modifier:"plain",hasTimedEntry:true,isNote:true,keypad:true};
     assert.equal(simpleEntry(dot)?.kind, "toggle-selected-dot");
+    assert.equal(simpleEntry(dot)?.value, "native-gap");
+    assert.equal(simpleEntry({...dot, physical:".", keypad:false})?.value, undefined);
     assert.equal(scope.exports.profileNoteInputPointer(input), "retime-to-prepared-duration");
     const noDot = {finaleBehaviors:{writtenDurationDot:false}};
     assert.equal(simpleEntry({...dot, settings:noDot}), null);
@@ -965,10 +981,11 @@ test("disabling playback clicks and measure-copy gestures is independent of curs
 
 test("Selection starts Simple Entry only on plain numeric keypad durations", () => {
     const offer = scope.exports.profileEntryCommand;
-    const input = {inputMethod:"selection-keypad", keypad:true, modifier:"plain"};
+    const input = {inputMethod:"selection-start", keypad:true, modifier:"plain"};
     const durations = ["64th", "32nd", "16th", "eighth", "quarter", "half", "whole", "breve"];
     for (const [i, value] of durations.entries()) {
         const physical = "Num+" + (i + 1);
+        assert.equal(scope.exports.profileSelectionEntrySequences[i], physical);
         assert.equal(offer({...input,physical}).kind, "start-simple-entry");
         assert.equal(offer({...input,physical}).value, value);
         assert.equal(offer({...input,physical,keypad:false}), null);

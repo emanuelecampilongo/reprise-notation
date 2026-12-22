@@ -635,11 +635,15 @@ test("the addition cursor is a read-only hint and respects click preferences", (
     const articulation = script.exports.create("A");
     const expression = script.exports.create("E");
     assert.deepEqual(json(articulation.additionCursor({})), {
-        types: ["articulation", "ornament", "fermata", "fingering"], onlyUnmarked: true
+        types: ["articulation", "ornament", "fermata", "fingering"], onlyUnmarked: true,
+        artwork: {size: 32, hotX: 16, hotY: 16,
+            segments: [[16, 9, 16, 23], [9, 16, 23, 16]],
+            strokes: [{color: "#f9f9f9", width: 5.8}, {color: "#292b2e", width: 4}, {color: "#ec792d", width: 2.4}]}
     });
     for (const preference of ["singleArticulationClick", "leftRectangleSelection", "filteredMarkSelection"]) {
         assert.equal(articulation.additionCursor({finaleBehaviors: {[preference]: false}}), null);
     }
     assert.equal(expression.additionCursor({finaleBehaviors: {singleArticulationClick: false}}).onlyUnmarked, false);
     assert.ok(expression.additionCursor({}).types.includes("dynamic"));
+    assert.deepEqual(json(expression.additionCursor({}).artwork), json(articulation.additionCursor({}).artwork));
 });

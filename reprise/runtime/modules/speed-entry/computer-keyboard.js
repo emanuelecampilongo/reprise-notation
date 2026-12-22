@@ -235,6 +235,7 @@ exports = {
     begin, move, finish, inputOverlay, pointerInNoteInput:cursorOnlyPointer,
     noteInputPointerPolicy:cursorOnlyPointer ? "cursor-only" : "native",
     usesScopedKeyboardState:true, rhythmKey,
+    fixedMidiCancelKeys:["CapsLock"],
     scopedRhythmicNativeOverrides:{"Ctrl+9":"command://notation/add-nonuplet"},
     fixedMidiBatch, rhythmicEntryResult:policy.entryResult,
     inputReset:()=>{ startingPoint = null; midiLatch = null; midiGroups = []; policy.reset(); }

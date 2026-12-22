@@ -1164,30 +1164,6 @@ bool hasMatchingAttachedMark(const ChordRest& entry, const QStringList& types)
                                                        [&](const auto* note) { return hasMark(note->el()); });
 }
 
-QCursor additionCursor(qreal dpr)
-{
-    // Keep a standard-size transparent canvas for native cursor support.
-    // The compact cross is symmetric around the logical click hotspot.
-    QPixmap pixmap(QSize(qCeil(32 * dpr), qCeil(32 * dpr)));
-    pixmap.setDevicePixelRatio(dpr);
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    painter.setRenderHint(QPainter::Antialiasing);
-    QPainterPath cross;
-    cross.moveTo(16, 9);
-    cross.lineTo(16, 23);
-    cross.moveTo(9, 16);
-    cross.lineTo(23, 16);
-    const auto paintStroke = [&](const QColor& color, qreal width) {
-        painter.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-        painter.drawPath(cross);
-    };
-    paintStroke(QColor(249, 249, 249), 5.8);
-    paintStroke(QColor(41, 43, 46), 4.0);
-    paintStroke(QColor(236, 121, 45), 2.4);
-    painter.end();
-    return QCursor(pixmap, 16, 16);
-}
 }
 
 bool GestureHost::selectUnmarkedRhythmAt(qreal x, qreal y, qreal radius)
@@ -1599,6 +1575,38 @@ bool ScriptedPointerTool::ensureSession()
             return false;
         }
         m_callbacks = m_session->exports();
+        // Read the profile's declared playback keys once per script session,
+        // not on the hot path of unrelated keyboard input.
+        const auto declaredKeys = [this](const char* property) {
+            std::vector<int> result;
+            const auto keys = m_callbacks.property(QString::fromLatin1(property));
+            if (!keys.isArray() || keys.property(QStringLiteral("length")).toUInt() > 16) return result;
+            for (quint32 i = 0, count = keys.property(QStringLiteral("length")).toUInt(); i < count; ++i) {
+                const auto key = keys.property(i);
+                if (!key.isString() || key.toString().size() > 32) continue;
+                const auto portable = QKeySequence::fromString(key.toString(), QKeySequence::PortableText);
+                if (portable.count() == 1 && portable[0].keyboardModifiers() == Qt::NoModifier
+                    && portableScopedShortcut(portable[0].key(), Qt::NoModifier) == key.toString()) {
+                    result.push_back(portable[0].key());
+                }
+            }
+            return result;
+        };
+        m_profilePlaybackKeys = declaredKeys("profilePlaybackKeys");
+        m_profileSelectionActivationKeys = declaredKeys("profileSelectionActivationKeys");
+        m_fixedMidiCancelKeys = declaredKeys("fixedMidiCancelKeys");
+        const auto entries = m_callbacks.property(QStringLiteral("profileSelectionEntrySequences"));
+        if (entries.isArray() && entries.property(QStringLiteral("length")).toUInt() <= 16) {
+            for (quint32 i = 0, count = entries.property(QStringLiteral("length")).toUInt(); i < count; ++i) {
+                const auto entry = entries.property(i);
+                if (!entry.isString() || entry.toString().size() > 64) continue;
+                const auto sequence = QKeySequence::fromString(entry.toString(), QKeySequence::PortableText);
+                if (sequence.count() == 1
+                    && portableScopedShortcut(sequence[0].key(), sequence[0].keyboardModifiers()) == entry.toString()) {
+                    m_profileSelectionEntrySequences.append(entry.toString());
+                }
+            }
+        }
         if (!m_callbacks.property(QStringLiteral("begin")).isCallable()
             || !m_callbacks.property(QStringLiteral("move")).isCallable()
             || !m_callbacks.property(QStringLiteral("finish")).isCallable()) {
@@ -1807,8 +1815,8 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event, bool selec
     if (noteEntry && (!cursor.noteEntryMode() || !cursor.isValid())) return false;
     const auto& selected = score->selection().elements();
     auto* element = selected.size() == 1 ? selected.front() : nullptr;
-    if (!noteEntry && selectionMode && keypad && mods == Qt::NoModifier
-        && normalizedKey >= Qt::Key_1 && normalizedKey <= Qt::Key_8) {
+    if (!noteEntry && selectionMode && !m_session && !ensureSession()) return false;
+    if (!noteEntry && selectionMode && m_profileSelectionEntrySequences.contains(sequence)) {
         if (score->selection().isRange() || (!selected.empty()
             && (!element || !element->staff() || !element->part() || element->part()->isSharedPart()
                 || (!element->isNote() && !element->isRest())))) return false;
@@ -1818,8 +1826,8 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event, bool selec
         auto policy = m_callbacks.property(QStringLiteral("profileEntryCommand"));
         if (!policy.isCallable()) return false;
         const auto answer = policy.call({m_session->toScriptValue(QVariantMap{
-            {"inputMethod", QStringLiteral("selection-keypad")}, {"keypad", true},
-            {"modifier", QStringLiteral("plain")}, {"physical", sequence}, {"settings", m_profileSettings}
+            {"inputMethod", QStringLiteral("selection-start")}, {"keypad", keypad},
+            {"modifier", modifier}, {"physical", sequence}, {"settings", m_profileSettings}
         })});
         if (!answer.isObject() || answer.isError()
             || answer.property(QStringLiteral("kind")).toString() != QStringLiteral("start-simple-entry")) return false;
@@ -1830,10 +1838,18 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event, bool selec
             {"quarter", DurationType::V_QUARTER}, {"half", DurationType::V_HALF},
             {"whole", DurationType::V_WHOLE}, {"breve", DurationType::V_BREVE}
         };
-        const auto& duration = durations[normalizedKey - Qt::Key_1];
-        if (id != QLatin1StringView(duration.first)) return false;
-        const auto stock = std::string("command://notation/set-duration/") + duration.first;
-        const auto tab = std::string("command://notation/set-duration-") + duration.first + "-tab";
+        // The script chooses the duration; the bridge validates the request
+        // and the live stock command, without assigning digits to durations.
+        const auto* duration = static_cast<const std::pair<const char*, DurationType>*>(nullptr);
+        for (const auto& candidate : durations) {
+            if (id == QLatin1StringView(candidate.first)) {
+                duration = &candidate;
+                break;
+            }
+        }
+        if (!duration) return false;
+        const auto stock = std::string("command://notation/set-duration/") + duration->first;
+        const auto tab = std::string("command://notation/set-duration-") + duration->first + "-tab";
         bool stockKeypad = false;
         for (const auto& shortcut : registry->shortcutsForSequence(sequence.toStdString())) {
             const auto code = shortcut.command.toString();
@@ -1854,7 +1870,7 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event, bool selec
             }
         }
         if (event.type() == QEvent::KeyPress && !event.isAutoRepeat()
-            && noteInput->prepareDuration(duration.second)) {
+            && noteInput->prepareDuration(duration->second)) {
             noteInput->startNoteInput(mu::notation::NoteInputMethod::BY_NOTE_NAME, true);
         }
         return true;
@@ -1953,7 +1969,10 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event, bool selec
         if (commit) m_selectedTabFretting.editDigit(*toNote(element), *undo, digit, timeout, cursor.cursorRevision());
         return true;
     }
-    if (kind == QStringLiteral("toggle-selected-dot") && value.isUndefined() && entry
+    const bool boundedDot = value.isUndefined();
+    const bool gapDot = value.isString() && value.toString() == QStringLiteral("native-gap");
+    if (kind == QStringLiteral("toggle-selected-dot") && (boundedDot || gapDot) && entry
+        && (!gapDot || (noteEntry && cursor.usingNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME)))
         && !entry->isFullMeasureRest()
         && (cursor.staffGroup() == StaffGroup::STANDARD
             || (cursor.staffGroup() == StaffGroup::TAB && entry->isChord()))) {
@@ -1961,8 +1980,7 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event, bool selec
         if (duration.dots() > 1 || duration.isMeasure()) return true;
         duration.setDots(duration.dots() ? 0 : 1);
         if (commit) {
-            if (noteEntry && cursor.usingNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME)
-                && keypad && sequence == QStringLiteral("Num+.")) {
+            if (gapDot) {
                 retimeSelectedEntryWithNativeGap(*entry, *undo, duration);
             } else {
                 retimeExplicitEntry(*entry, *undo, duration);
@@ -2533,6 +2551,13 @@ bool ScriptedPointerTool::profileSelectionActivation(const QKeyEvent& event)
 #endif
 }
 
+bool ScriptedPointerTool::admitsProfilePlaybackKey(const QKeyEvent& event)
+{
+    if (!m_pointerLease || (!m_session && !ensureSession())) return false;
+    return std::find(m_profilePlaybackKeys.cbegin(), m_profilePlaybackKeys.cend(), event.key())
+           != m_profilePlaybackKeys.cend();
+}
+
 bool ScriptedPointerTool::profileAuditionKey(const QKeyEvent& event)
 {
     if (!m_view.isNoteEnterMode()) return false;
@@ -2540,17 +2565,19 @@ bool ScriptedPointerTool::profileAuditionKey(const QKeyEvent& event)
     if (event.key() == Qt::Key_Escape || type == QEvent::KeyRelease) {
         return isProfileAuditionTracking() && profileKey(event, true);
     }
-    const auto mods = profileModifiers(event.modifiers());
-    return event.key() == Qt::Key_Space && (type == QEvent::KeyPress || type == QEvent::ShortcutOverride)
-           && (mods == QStringLiteral("ctrl") || mods == QStringLiteral("ctrl-shift"))
-           && profileKey(event, true);
+    return (type == QEvent::KeyPress || type == QEvent::ShortcutOverride)
+           && admitsProfilePlaybackKey(event) && profileKey(event, true);
 }
 
 bool ScriptedPointerTool::profileKey(const QKeyEvent& event, bool noteEntryAudition)
 {
 #ifdef MUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW
-    if (event.key() == Qt::Key_Return || event.key() == Qt::Key_Enter) return profileSelectionActivation(event);
-    if (event.key() != Qt::Key_Space && event.key() != Qt::Key_Escape) return false;
+    if (!noteEntryAudition && m_pointerLease && (m_session || ensureSession())
+        && std::find(m_profileSelectionActivationKeys.cbegin(), m_profileSelectionActivationKeys.cend(), event.key())
+           != m_profileSelectionActivationKeys.cend()) {
+        return profileSelectionActivation(event);
+    }
+    if (event.key() != Qt::Key_Escape && !admitsProfilePlaybackKey(event)) return false;
     if (!m_pointerLease || !m_pointerLease()) { resetInputState(); return false; }
     const auto notation = m_project->currentNotation();
     const auto interaction = m_view.notationInteraction();
@@ -2570,23 +2597,46 @@ bool ScriptedPointerTool::profileKey(const QKeyEvent& event, bool noteEntryAudit
     const bool release = event.type() == QEvent::KeyRelease;
     const QString phase = event.type() == QEvent::ShortcutOverride ? QStringLiteral("override")
                         : release ? QStringLiteral("release") : QStringLiteral("press");
-    std::string sequence;
-    std::string required;
+    const auto key = event.key() == Qt::Key_Escape ? QStringLiteral("Escape")
+                     : portableScopedShortcut(event.key(), Qt::NoModifier);
+    const auto sequence = portableScopedShortcut(event.key(), event.modifiers());
+    const QVariantMap offer{{"key",key}, {"physical",sequence}, {"phase",phase},
+                            {"modifiers",modifiers}, {"noteEntry",noteEntryAudition}};
+    auto binding = m_callbacks.property(QStringLiteral("profilePlaybackBinding"));
+    const auto proposed = binding.isCallable() ? binding.call({m_session->toScriptValue(offer)}) : QJSValue();
+    std::optional<std::string> fallback;
     QString safeName;
-    using namespace mu::playback;
-    if (modifiers == QStringLiteral("plain")) {
-        sequence = "Space"; required = PLAY_TOGGLE_COMMAND.toString(); safeName = QStringLiteral("play");
-    } else if (modifiers == QStringLiteral("shift")) {
-        sequence = "Shift+Space"; required = PLAY_SELECTION_COMMAND.toString(); safeName = QStringLiteral("play-selection");
-    } else if (modifiers == QStringLiteral("ctrl")) {
-        sequence = "Ctrl+Space"; required = PAUSE_AND_SELECT_COMMAND.toString(); safeName = QStringLiteral("pause-and-select");
-    } else if (modifiers == QStringLiteral("ctrl-shift")) {
-        sequence = "Ctrl+Shift+Space";
+    if (proposed.isString() && !sequence.isEmpty()) {
+        // These are the only native transport operations this capability may replay.
+        // Which physical sequence requests one of them is entirely script policy.
+        const auto name = proposed.toString();
+        using namespace mu::playback;
+        std::optional<std::string> required;
+        if (name.isEmpty()) required = std::string();
+        else if (name == QStringLiteral("play")) required = PLAY_TOGGLE_COMMAND.toString();
+        else if (name == QStringLiteral("play-selection")) required = PLAY_SELECTION_COMMAND.toString();
+        else if (name == QStringLiteral("pause-and-select")) required = PAUSE_AND_SELECT_COMMAND.toString();
+        if (required) {
+            fallback = scopedNativeFallback(registry->shortcutsForSequence(sequence.toStdString()), *required, "NOTATION_TEXT_EDITING");
+            if (fallback) {
+                const auto physicalSequence = QKeySequence::fromString(sequence, QKeySequence::PortableText);
+                for (const auto& shortcut : registry->shortcuts()) {
+                    for (const auto& candidate : shortcut.sequences) {
+                        if (candidate.find(',') == std::string::npos) continue;
+                        const auto prefix = QKeySequence::fromString(QString::fromStdString(candidate), QKeySequence::PortableText);
+                        if (physicalSequence.matches(prefix) == QKeySequence::PartialMatch) {
+                            fallback.reset();
+                            break;
+                        }
+                    }
+                    if (!fallback) break;
+                }
+            }
+            safeName = name;
+        }
     }
-    const auto fallback = sequence.empty() ? std::nullopt
-        : scopedNativeFallback(registry->shortcutsForSequence(sequence), required, "NOTATION_TEXT_EDITING");
     const auto nativeBinding = fallback && !fallback->empty() ? safeName : QString();
-    const QVariantMap input{{"active",true}, {"key",event.key() == Qt::Key_Space ? "Space" : "Escape"},
+    const QVariantMap input{{"active",true}, {"key",key},
         {"phase",phase}, {"modifiers",modifiers}, {"repeat",event.isAutoRepeat()}, {"blocked",!fallback || !playback->isPlayAllowed()},
         {"playing",playback->isPlaying()}, {"nativeFallback",nativeBinding}, {"noteEntry",noteEntryAudition}};
     auto callback = m_callbacks.property(QStringLiteral("profileKey"));
@@ -2613,7 +2663,7 @@ bool ScriptedPointerTool::profileKey(const QKeyEvent& event, bool noteEntryAudit
         }
     }
     const auto request = answer.property(QStringLiteral("fallback"));
-    if (!noteEntryAudition && event.key() == Qt::Key_Space && release && request.isString() && !nativeBinding.isEmpty()
+    if (!noteEntryAudition && event.key() != Qt::Key_Escape && release && request.isString() && !nativeBinding.isEmpty()
         && request.toString() == nativeBinding && m_pointerLease()
         && m_project->currentNotation() == notation && m_view.asItem()->hasActiveFocus()) {
         if (nativeBinding == QStringLiteral("play")) playback->togglePlay();
@@ -2717,7 +2767,13 @@ bool ScriptedPointerTool::rhythmicKey(const QKeyEvent& event)
     if (event.type() == QEvent::KeyPress && !event.isAutoRepeat() && !m_rhythmicDialogActive) {
         m_rhythmicOfferLifetime.reset();
     }
-    if (event.key() == Qt::Key_CapsLock || event.key() == Qt::Key_Escape) stopFixedMidi();
+    // Escape is always a native safety cancellation. The active extension
+    // declares additional physical keys that cancel its fixed-duration latch.
+    if (event.key() == Qt::Key_Escape
+        || (m_fixedMidiTimer.isActive()
+            && std::find(m_fixedMidiCancelKeys.cbegin(), m_fixedMidiCancelKeys.cend(), event.key()) != m_fixedMidiCancelKeys.cend())) {
+        stopFixedMidi();
+    }
     const auto input = normalizeRhythmicKeyEvent(event);
     if (!input) {
         return false;
@@ -2989,8 +3045,7 @@ bool ScriptedPointerTool::rhythmicKey(const QKeyEvent& event)
         if (heldMode) {
             // Held input is captured on the duration-key event; the dialog
             // never substitutes pitches from a later device state.
-            if (!held || !port || !snapshot.contains(QStringLiteral("capsLock"))
-                || snapshot.value(QStringLiteral("capsLock")).toBool()) return true;
+            if (!held || !port) return true;
             size_t i = 0;
             for (int pitch = 0; pitch < 128; ++pitch) {
                 unsigned velocity = 0;
@@ -3340,14 +3395,20 @@ void ScriptedPointerTool::hover(const QHoverEvent& event)
                         parsed.append(type.toString());
                     }
                     if (quint32(parsed.size()) == count && rectangleTypesValid(parsed)) {
-                        m_hoverPolicy = HoverCursorPolicy{std::move(parsed), unmarked.toBool()};
+                        auto artwork = HoverCursorArtwork::parse(request.property(QStringLiteral("artwork")));
+                        if (artwork) {
+                            m_hoverPolicy->types = std::move(parsed);
+                            m_hoverPolicy->onlyUnmarked = unmarked.toBool();
+                            m_hoverPolicy->artwork = std::move(artwork);
+                        }
                     }
                 }
             }
         }
     }
-    const auto& [types, onlyUnmarked] = *m_hoverPolicy;
-    if (types.isEmpty()) return;
+    auto& policy = *m_hoverPolicy;
+    const auto& types = policy.types;
+    if (types.isEmpty() || !policy.artwork) return;
 
     const auto* score = notation->elements()->msScore();
     const auto pos = m_view.toLogical(event.position());
@@ -3365,16 +3426,20 @@ void ScriptedPointerTool::hover(const QHoverEvent& event)
         if (rhythm && rhythm->visible() && !rhythm->generated() && !rhythm->isMMRest()
             && !(rhythm->isChord() && toChord(rhythm)->isGrace())) target = rhythm;
     }
-    if (!target || (onlyUnmarked && hasMatchingAttachedMark(*target, types))) {
+    if (!target || (policy.onlyUnmarked && hasMatchingAttachedMark(*target, types))) {
         clearHover();
         return;
     }
 
     const auto current = view->cursor();
     if (current.shape() != Qt::ArrowCursor) return; // Native drag/edit cursors always win.
-    const auto cursor = additionCursor(view->window()->effectiveDevicePixelRatio());
-    m_hoverCursorPixmapKey = cursor.pixmap().cacheKey();
-    view->setCursor(cursor);
+    const auto dpr = view->window()->effectiveDevicePixelRatio();
+    if (!policy.cursor || policy.cursorDpr != dpr) {
+        policy.cursor = policy.artwork->render(dpr);
+        policy.cursorDpr = dpr;
+    }
+    m_hoverCursorPixmapKey = policy.cursor->pixmap().cacheKey();
+    view->setCursor(*policy.cursor);
 }
 
 void ScriptedPointerTool::clearHover()

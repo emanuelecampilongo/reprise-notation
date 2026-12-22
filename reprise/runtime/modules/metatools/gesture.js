@@ -159,16 +159,23 @@ function create(context) {
     function acceptsModifiedPointer(host, modifier) {
         return modifier === "shift" && behavior(host, "leftRectangleSelection") && behavior(host, "filteredMarkSelection");
     }
+    // Cursor artwork belongs to this extension; the host only validates and
+    // rasterizes its bounded vector description at the monitor's pixel ratio.
+    const additionArtwork = {
+        size: 32, hotX: 16, hotY: 16,
+        segments: [[16, 9, 16, 23], [9, 16, 23, 16]],
+        strokes: [{color: "#f9f9f9", width: 5.8}, {color: "#292b2e", width: 4}, {color: "#ec792d", width: 2.4}]
+    };
     function additionCursor(settings) {
         const flags = settings && settings.finaleBehaviors || {};
         if (context === "A") {
             if (flags.leftRectangleSelection === false || flags.filteredMarkSelection === false
                 || flags.singleArticulationClick === false) return null;
-            return {types: markTypes, onlyUnmarked: true};
+            return {types: markTypes, onlyUnmarked: true, artwork: additionArtwork};
         }
         // An expression still uses a double-click; this is a target cue, not
         // a change in which event invokes the editor.
-        return {types: markTypes, onlyUnmarked: false};
+        return {types: markTypes, onlyUnmarked: false, artwork: additionArtwork};
     }
     return { key, begin, move, finish, inputReset, acceptsModifiedPointer, additionCursor };
 }

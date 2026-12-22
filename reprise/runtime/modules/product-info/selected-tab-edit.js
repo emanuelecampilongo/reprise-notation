@@ -27,7 +27,8 @@ function selectedTabEdit(input) {
             return {kind:"retime-selected-entry", value:"128th"};
     }
     if (input.modifier === "plain" && (sequence === "." || sequence === "Num+."))
-        return {kind:"toggle-selected-dot"};
+        return input.keypad && sequence === "Num+."
+            ? {kind:"toggle-selected-dot", value:"native-gap"} : {kind:"toggle-selected-dot"};
     return null;
 }
 exports = {selectedTabEdit};

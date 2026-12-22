@@ -29,6 +29,6 @@ test("selected TAB durations are distinct from the pending duration tool", () =>
     for (const key of ["`","'"])
         assert.deepEqual(pick({physical:"Ctrl+Alt+"+key, modifier:"ctrl-alt"}), {kind:"retime-selected-entry", value:"128th"});
     assert.deepEqual(pick({physical:".",modifier:"plain"}), {kind:"toggle-selected-dot"});
-    assert.deepEqual(pick({physical:"Num+.",modifier:"plain",keypad:true}), {kind:"toggle-selected-dot"});
+    assert.deepEqual(pick({physical:"Num+.",modifier:"plain",keypad:true}), {kind:"toggle-selected-dot", value:"native-gap"});
     assert.equal(pick({physical:"Ctrl+Num+.",modifier:"ctrl",keypad:true}), null);
 });

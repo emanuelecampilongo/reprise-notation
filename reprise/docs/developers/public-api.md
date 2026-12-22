@@ -29,6 +29,29 @@ const tools = require("MuseApi.NotationGestures");
 
 **Example and outcome.** In an approved action, `tools.openSelectedMeasureEditor("Picker.qml", "Change clef")` opens the clef editor only when authorized and the selection is eligible. Opening the form leaves the staff untouched. Applying a valid clef invokes a scoped edit; Cancel or stale selection leaves the score unchanged. Follow the [installed caller](../../runtime/modules/clef-picker/choose.js) for the actual locals and the [first workshop](workshops.md) for reproduction.
 
+## Declarative pointer artwork
+
+A pointer tool can return an `additionCursor(settings)` hint with `types`, `onlyUnmarked` and an `artwork` object. The extension owns the appearance, not the bridge. The host checks eligibility, validates artwork, rasterizes it at the monitor's device pixel ratio, and caches the result. It does not consume hover events or replace native drag/edit cursors. Missing or invalid artwork suppresses the custom hint.
+
+```js
+return { types: ["articulation"], onlyUnmarked: true,
+    artwork: {
+        size: 32, hotX: 16, hotY: 16,
+        segments: [[16, 9, 16, 23], [9, 16, 23, 16]],
+        strokes: [{color: "#333333", width: 4}, {color: "#ffffff", width: 2}]
+    }
+};
+```
+
+The square canvas size is an integer from 16 to 64 logical pixels; the integer hotspot must be inside it. Each of up to 32 independent segments is `[x1, y1, x2, y2]` in canvas coordinates. Up to eight ordered strokes use a six-digit RGB color and a positive width of at most 16 logical pixels. Stroke caps and joins are rounded. The contract does not grant file access or score writes.
+
+### Scoped profile key and duration choices
+
+A profile can export `profilePlaybackKeys` (up to 16 portable, unmodified key names) and `profilePlaybackBinding(input)` (return `"play"`, `"play-selection"`, `"pause-and-select"`, `""` for no replay, or `null` to decline). Input includes `key`, `physical`, `phase`, `modifiers`, and `noteEntry`. The host verifies the exact live shortcut and multistroke prefixes, focus and lease before accepting or replaying a native command. Escape and loss of the lease remain native cancellation paths. The actual shortcut and choice of fallback belong to the extension.
+
+A `toggle-selected-dot` request may omit its value for bounded retiming, or supply `"native-gap"` for the native overwrite operation in eligible note-name input. The extension selects which key issues the request; the host checks scope, entry, duration and Undo. A profile declares `profileSelectionEntrySequences` (up to 16 portable single-stroke sequences) and a `start-simple-entry` request supplies a validated duration identifier; the host requires the exact matching live native set-duration command, not a duplicated key-to-duration table. Selection activation likewise uses `profileSelectionActivationKeys` (up to 16 portable unmodified keys), with the host checking the focused single selection and the live native binding.
+
+An armed rhythmic extension can export `fixedMidiCancelKeys` (up to 16 portable, unmodified key names). The host stops the fixed-duration latch on any declared cancellation key and always on Escape. Physical MIDI data, token, device identity, cursor and revision validation remain native; the extension decides the mode from the captured facts.
 ## Which binding do I look up?
 
 | Working context | Where to look |
