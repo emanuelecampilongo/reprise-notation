@@ -36,12 +36,18 @@ if (OS_IS_WIN)
     if (CC_IS_MSVC)
         # MSVC recognizes a *.rc file and will invoke the resource compiler to link it
         set(WINDOWS_ICONS_RC ${PROJECT_SOURCE_DIR}/share/icons/windows_icons.rc)
+        # Rebuild the resource when branding assets change, not only when the RC does.
+        set_property(SOURCE ${WINDOWS_ICONS_RC} APPEND PROPERTY OBJECT_DEPENDS
+            ${PROJECT_SOURCE_DIR}/share/icons/AppIcon/RepriseAppIcon.ico
+            ${PROJECT_SOURCE_DIR}/share/icons/ScoreIcon/RepriseScoreIcon.ico)
     elseif(CC_IS_MINGW)
         set(WINDOWS_ICONS_RC ${PROJECT_BINARY_DIR}/windows_icons_rc.o)
         add_custom_command(
             OUTPUT ${PROJECT_BINARY_DIR}/windows_icons_rc.o
             COMMAND ${CMAKE_RC_COMPILER} -i windows_icons.rc -o ${PROJECT_BINARY_DIR}/windows_icons_rc.o
             DEPENDS ${PROJECT_SOURCE_DIR}/share/icons/windows_icons.rc
+                ${PROJECT_SOURCE_DIR}/share/icons/AppIcon/RepriseAppIcon.ico
+                ${PROJECT_SOURCE_DIR}/share/icons/ScoreIcon/RepriseScoreIcon.ico
             WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/share/icons
             )
         set_source_files_properties(${PROJECT_BINARY_DIR}/windows_icons_rc.o PROPERTIES generated true)
