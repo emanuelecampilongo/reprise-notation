@@ -979,7 +979,7 @@ if (!onset || !onset.onset) return false;
 Q_INVOKABLE bool auditionSampledOnset(bool selectedStaffOnly, int milliseconds)
 ```
 
-Plays a one-shot preview for 40–400 ms at the sampled onset. Does not move the playback cursor.
+Plays a one-shot preview for 40-400 ms at the sampled onset, including sounding notes from earlier onsets and written tie continuations. All eligible native instrument tracks are temporarily admitted to idle audio processing before their off-stream events are sent. The scope expires after the event and a bounded release grace period. Does not move the playback cursor or change mixer settings.
 
 ### `holdSampledOnset`
 
@@ -987,7 +987,7 @@ Plays a one-shot preview for 40–400 ms at the sampled onset. Does not move the
 Q_INVOKABLE bool holdSampledOnset(bool selectedStaffOnly)
 ```
 
-Consumes a sampled onset in the active move phase, releases the previous held preview, and starts the new onset using the native instrument. The single-staff request is scoped to the gesture’s captured staff; a hover gesture can start a fresh sample on another staff. A silent or ineligible position releases the previous preview. Deduplicate visits by onset, and include staff identity when the policy allows moving between staves. This is an audition, not a cursor or score edit.
+Consumes a sampled onset in the active move phase, releases the previous held preview, and starts the new onset using the native instrument. The single-staff request is scoped to the gesture’s captured staff; a hover gesture can start a fresh sample on another staff. A silent or ineligible position releases the previous preview. Deduplicate visits by onset, and include staff identity when the policy allows moving between staves. The off-stream track scope is retained while this gesture is active, including independent instrument tracks beyond the native two-track idle optimization. It is not a mixer setting or a transport operation. This is an audition, not a cursor or score edit.
 
 ### `stopHeldAudition`
 

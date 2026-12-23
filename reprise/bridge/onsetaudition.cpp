@@ -2,6 +2,10 @@
 #include "onsetaudition.h"
 
 #include <algorithm>
+#include <atomic>
+#include <QCoreApplication>
+#include <QTimer>
+#include "audio/main/iplayback.h"
 #include <utility>
 #include "async/asyncable.h"
 
@@ -69,12 +73,89 @@ OnsetAuditionGroups auditionGroups(const Segment& onset, std::optional<staff_idx
     return groups;
 }
 
+namespace {
+std::atomic<uint64_t> nextIdleScope{1};
+
+OnsetAuditionGroups audibleGroups(const Segment& onset, std::optional<staff_idx_t> staff,
+                                 const mu::playback::IPlaybackController& state)
+{
+    auto groups = auditionGroups(onset, staff);
+    const auto& tracks = state.instrumentTrackIdMap();
+    std::erase_if(groups, [&](const auto& group) {
+        return !tracks.contains(group.first) || state.currentTrackControlParams(group.first).muted;
+    });
+    return groups;
+}
+
+muse::audio::TrackIdList trackIds(const OnsetAuditionGroups& groups, const mu::playback::IPlaybackController& state)
+{
+    muse::audio::TrackIdList result;
+    result.reserve(groups.size());
+    const auto& tracks = state.instrumentTrackIdMap();
+    for (const auto& group : groups) {
+        result.push_back(tracks.at(group.first));
+    }
+    return result;
+}
+}
+
+IdlePreviewScope::~IdlePreviewScope()
+{
+    release();
+}
+
+void IdlePreviewScope::retain(const std::shared_ptr<muse::audio::IPlayback>& audio,
+                              const muse::audio::TrackIdList& tracks)
+{
+    if (!audio || tracks.empty()) {
+        return;
+    }
+    if (m_scope && m_audio.lock() != audio) {
+        release();
+    }
+    if (!m_scope) {
+        m_scope = nextIdleScope.fetch_add(1, std::memory_order_relaxed);
+        m_audio = audio;
+    }
+    const auto before = m_tracks.size();
+    m_tracks.insert(tracks.begin(), tracks.end());
+    if (m_tracks.size() != before) {
+        audio->setIdleProcessingScope(m_scope, muse::audio::TrackIdList(m_tracks.begin(), m_tracks.end()));
+    }
+}
+
+void IdlePreviewScope::release(int graceMs)
+{
+    const auto scope = std::exchange(m_scope, 0);
+    const auto weak = std::exchange(m_audio, {});
+    m_tracks.clear();
+    if (!scope) {
+        return;
+    }
+    auto clear = [weak, scope]() {
+        if (const auto audio = weak.lock()) {
+            audio->setIdleProcessingScope(scope, {});
+        }
+    };
+    if (auto* app = QCoreApplication::instance(); app && graceMs > 0) {
+        QTimer::singleShot(graceMs, app, std::move(clear));
+    } else {
+        clear();
+    }
+}
+
 HeldOnsetAudition::~HeldOnsetAudition()
 {
     stop();
 }
 
 void HeldOnsetAudition::stop()
+{
+    releaseNotes();
+    m_idleScope.release();
+}
+
+void HeldOnsetAudition::releaseNotes()
 {
     auto release = std::exchange(m_release, {});
     for (auto& item : release) {
@@ -83,19 +164,19 @@ void HeldOnsetAudition::stop()
 }
 
 bool HeldOnsetAudition::change(const Segment& onset, std::optional<staff_idx_t> staff,
-                               const mu::playback::IPlaybackController& state, mu::notation::INotationPlayback& playback)
+                               const mu::playback::IPlaybackController& state, mu::notation::INotationPlayback& playback,
+                               const std::shared_ptr<muse::audio::IPlayback>& audio)
 {
-    stop();
+    releaseNotes();
     if (!state.isPlaybackInited() || state.isPlaying() || state.currentMasterControlParams().muted) {
+        m_idleScope.release();
         return false;
     }
 
     using namespace muse::mpe;
-    const auto& tracks = state.instrumentTrackIdMap();
-    for (const auto& [id, items] : auditionGroups(onset, staff)) {
-        if (!tracks.contains(id) || state.currentTrackControlParams(id).muted) {
-            continue;
-        }
+    const auto groups = audibleGroups(onset, staff, state);
+    m_idleScope.retain(audio, trackIds(groups, state));
+    for (const auto& [id, items] : groups) {
         // Capture the exact native note-on events synchronously on the notation
         // thread. Retain only value-based note-offs and their original stream,
         // never score pointers (the score can change before release).
@@ -123,26 +204,30 @@ bool HeldOnsetAudition::change(const Segment& onset, std::optional<staff_idx_t> 
             m_release.push_back(std::move(release));
         }
     }
-    return !m_release.empty();
+    if (m_release.empty()) {
+        m_idleScope.release();
+        return false;
+    }
+    return true;
 }
 
 bool auditionOnset(const Segment& onset, std::optional<staff_idx_t> staff, int milliseconds,
-                   const mu::playback::IPlaybackController& state, mu::notation::INotationPlayback& playback)
+                   const mu::playback::IPlaybackController& state, mu::notation::INotationPlayback& playback,
+                   const std::shared_ptr<muse::audio::IPlayback>& audio)
 {
     if (milliseconds < 40 || milliseconds > 400 || !state.isPlaybackInited() || state.isPlaying()
         || state.currentMasterControlParams().muted) {
         return false;
     }
-    const auto& tracks = state.instrumentTrackIdMap();
-    bool triggered = false;
-    for (const auto& [id, items] : auditionGroups(onset, staff)) {
-        if (tracks.contains(id) && !state.currentTrackControlParams(id).muted) {
-            // Off-stream events expire by duration. Never flush other
-            // previews, move the transport or change mixer controls.
-            playback.triggerEventsForItems(items, milliseconds * 1000, false);
-            triggered = true;
-        }
+    const auto groups = audibleGroups(onset, staff, state);
+    IdlePreviewScope scope;
+    scope.retain(audio, trackIds(groups, state));
+    for (const auto& [id, items] : groups) {
+        // Off-stream events expire by duration. Never flush other
+        // previews, move the transport or change mixer controls.
+        playback.triggerEventsForItems(items, milliseconds * 1000, false);
     }
-    return triggered;
+    scope.release(milliseconds + 750);
+    return !groups.empty();
 }
 }

@@ -1,3 +1,461 @@
+diff --git a/framework/audio/common/rpc/irpcchannel.h b/framework/audio/common/rpc/irpcchannel.h
+index 512883d..51cd0f7 100644
+--- a/framework/audio/common/rpc/irpcchannel.h
++++ b/framework/audio/common/rpc/irpcchannel.h
+@@ -135,6 +135,9 @@ enum class MsgCode {
+     // Transport
+     TransportEventReceived,
+ 
++    // Explicit idle processing, not a transport operation.
++    SetIdleProcessingScope,
++
+     // Streams
+     FirstStream = 100,
+     PlaybackDataMainStream,
+@@ -233,6 +236,7 @@ inline std::string to_string(MsgCode m)
+ 
+     // Transport
+     case MsgCode::TransportEventReceived: return "TransportEventReceived";
++    case MsgCode::SetIdleProcessingScope: return "SetIdleProcessingScope";
+ 
+     // Streams
+     case MsgCode::FirstStream: return "FirstStream";
+diff --git a/framework/audio/engine/internal/audiocontext.cpp b/framework/audio/engine/internal/audiocontext.cpp
+index ef06efb..9851466 100644
+--- a/framework/audio/engine/internal/audiocontext.cpp
++++ b/framework/audio/engine/internal/audiocontext.cpp
+@@ -114,7 +114,7 @@ void AudioContext::onModeChanged(const ProcessMode mode)
+ {
+     ONLY_AUDIO_ENGINE_THREAD;
+     if (mode == ProcessMode::Idle) {
+-        m_mixer->setTracksToProcessWhenIdle(m_tracksToProcessWhenIdle);
++        setNativeIdleProcessingTracks(m_tracksToProcessWhenIdle);
+     }
+ 
+     //! NOTE will be set on all nodes in the chain
+@@ -193,7 +193,7 @@ RetVal2<TrackId, TrackParams> AudioContext::addTrack(const std::string& trackNam
+             tracksToProcess.insert({ m_prevActiveTrackId, trackId });
+         }
+ 
+-        m_mixer->setTracksToProcessWhenIdle(tracksToProcess);
++        setNativeIdleProcessingTracks(tracksToProcess);
+         m_prevActiveTrackId = trackId;
+     };
+ 
+@@ -400,6 +400,9 @@ void AudioContext::removeTrack(const TrackId trackId)
+     m_mixer->removeTrack(trackId);
+     m_tracks.erase(it);
+     muse::remove(m_tracksToProcessWhenIdle, trackId);
++    if (m_idleProcessingScopes.removeTrack(trackId)) {
++        updateIdleProcessingTracks();
++    }
+ 
+     if (m_prevActiveTrackId == trackId) {
+         m_prevActiveTrackId = INVALID_TRACK_ID;
+@@ -508,6 +511,35 @@ std::vector<AudioSourceNodePtr> AudioContext::allTracksSources() const
+     return result;
+ }
+ 
++void AudioContext::setNativeIdleProcessingTracks(const std::unordered_set<TrackId>& tracks)
++{
++    m_idleProcessingScopes.setNative(tracks);
++    updateIdleProcessingTracks();
++}
++
++void AudioContext::updateIdleProcessingTracks()
++{
++    m_mixer->setTracksToProcessWhenIdle(m_idleProcessingScopes.effective());
++}
++
++void AudioContext::setIdleProcessingScope(uint64_t scope, const TrackIdList& tracks)
++{
++    ONLY_AUDIO_ENGINE_THREAD;
++    if (scope == 0) {
++        return;
++    }
++    TrackIdList valid;
++    valid.reserve(tracks.size());
++    for (const TrackId id : tracks) {
++        if (id > MASTER_TRACK_ID && track(id)) {
++            valid.push_back(id);
++        }
++    }
++    if (m_idleProcessingScopes.setScope(scope, valid)) {
++        updateIdleProcessingTracks();
++    }
++}
++
+ void AudioContext::onShouldProcessDuringSilenceChanged(const TrackId trackId, bool shouldProcess)
+ {
+     ONLY_AUDIO_ENGINE_THREAD;
+@@ -517,7 +549,7 @@ void AudioContext::onShouldProcessDuringSilenceChanged(const TrackId trackId, bo
+         muse::remove(m_tracksToProcessWhenIdle, trackId);
+     }
+ 
+-    m_mixer->setTracksToProcessWhenIdle(m_tracksToProcessWhenIdle);
++    setNativeIdleProcessingTracks(m_tracksToProcessWhenIdle);
+ }
+ 
+ // Sources
+diff --git a/framework/audio/engine/internal/audiocontext.h b/framework/audio/engine/internal/audiocontext.h
+index a9a1119..c5eda38 100644
+--- a/framework/audio/engine/internal/audiocontext.h
++++ b/framework/audio/engine/internal/audiocontext.h
+@@ -33,6 +33,7 @@
+ #include "iexecoperation.h"
+ #include "igettracksource.h"
+ #include "mixer.h"
++#include "idleprocessingscopes.h"
+ #include "nodes/playheadnode.h"
+ #include "nodes/trackchain.h"
+ 
+@@ -83,6 +84,7 @@ public:
+ 
+     void setSourceParams(const TrackId trackId, const AudioSourceParams& params) override;
+     void setControlParams(const TrackId trackId, const ControlParams& params) override;
++    void setIdleProcessingScope(uint64_t scope, const TrackIdList& tracks) override;
+     void setFxChainParams(const TrackId trackId, const AudioFxChain& params) override;
+     void setAuxSendsParams(const TrackId trackId, const AuxSendsParams& params) override;
+ 
+@@ -197,6 +199,9 @@ private:
+     void onShouldProcessDuringSilenceChanged(const TrackId trackId, bool shouldProcess);
+     TrackId m_prevActiveTrackId = INVALID_TRACK_ID;
+     std::unordered_set<TrackId> m_tracksToProcessWhenIdle;
++    IdleProcessingScopes m_idleProcessingScopes;
++    void setNativeIdleProcessingTracks(const std::unordered_set<TrackId>& tracks);
++    void updateIdleProcessingTracks();
+     // -----
+ 
+     struct SaveSoundTrackProgressData {
+diff --git a/framework/audio/engine/internal/enginerpccontroller.cpp b/framework/audio/engine/internal/enginerpccontroller.cpp
+index 875f002..065cc23 100644
+--- a/framework/audio/engine/internal/enginerpccontroller.cpp
++++ b/framework/audio/engine/internal/enginerpccontroller.cpp
+@@ -431,6 +431,20 @@ void EngineRpcController::init()
+             }
+         });
+ 
++        onQuickRequest(ctxId, MsgCode::SetIdleProcessingScope, [this](const Msg& msg) {
++            ONLY_AUDIO_RPC_THREAD;
++            uint64_t scope = 0;
++            TrackIdList tracks;
++            IF_ASSERT_FAILED(RpcPacker::unpack(msg.data, scope, tracks) && scope != 0) {
++                return make_response_ret(msg, make_ret(Err::InvalidRpcData));
++            }
++            if (auto actx = audioContext(msg.ctxId)) {
++                actx->setIdleProcessingScope(scope, tracks);
++                return make_response_ret(msg, make_ok());
++            }
++            return make_response_ret(msg, make_ret(Err::InvalidContext));
++        });
++
+         onLongRequest(ctxId, MsgCode::SetFxChainParams, [this](const Msg& msg) {
+             ONLY_AUDIO_RPC_THREAD;
+             TrackId trackId = 0;
+diff --git a/framework/audio/engine/internal/iaudiocontext.h b/framework/audio/engine/internal/iaudiocontext.h
+index b796e4f..7a45ac3 100644
+--- a/framework/audio/engine/internal/iaudiocontext.h
++++ b/framework/audio/engine/internal/iaudiocontext.h
+@@ -62,6 +62,10 @@ public:
+     virtual RetVal<TrackParams> params(const TrackId trackId) const = 0;
+     virtual void setSourceParams(const TrackId trackId, const AudioSourceParams& params) = 0;
+     virtual void setControlParams(const TrackId trackId, const ControlParams& params) = 0;
++    // Explicit, context-local request to keep tracks processing in Idle mode.
++    // Replace the caller's scope atomically; an empty list releases it.
++    // Does not alter mute, solo, transport, or the native idle policy.
++    virtual void setIdleProcessingScope(uint64_t scope, const TrackIdList& tracks) = 0;
+     virtual void setFxChainParams(const TrackId trackId, const AudioFxChain& params) = 0;
+     virtual void setAuxSendsParams(const TrackId trackId, const AuxSendsParams& params) = 0;
+ 
+diff --git a/framework/audio/engine/internal/idleprocessingscopes.h b/framework/audio/engine/internal/idleprocessingscopes.h
+new file mode 100644
+index 0000000..bfaa4ec
+--- /dev/null
++++ b/framework/audio/engine/internal/idleprocessingscopes.h
+@@ -0,0 +1,62 @@
++// SPDX-License-Identifier: GPL-3.0-only
++#pragma once
++
++#include <unordered_map>
++#include <unordered_set>
++#include "audio/common/audiotypes.h"
++
++namespace muse::audio::engine {
++// Context-local, opt-in idle processing. No ownership of score or synth objects.
++class IdleProcessingScopes
++{
++public:
++    using Tracks = std::unordered_set<TrackId>;
++
++    void setNative(const Tracks& tracks) { m_native = tracks; }
++
++    bool setScope(uint64_t scope, const TrackIdList& tracks)
++    {
++        if (!scope) {
++            return false;
++        }
++        if (tracks.empty()) {
++            return m_scopes.erase(scope) != 0;
++        }
++        Tracks requested(tracks.begin(), tracks.end());
++        auto it = m_scopes.find(scope);
++        if (it != m_scopes.end() && it->second == requested) {
++            return false;
++        }
++        m_scopes[scope] = std::move(requested);
++        return true;
++    }
++
++    bool removeTrack(TrackId track)
++    {
++        m_native.erase(track);
++        bool changed = false;
++        for (auto it = m_scopes.begin(); it != m_scopes.end();) {
++            changed = it->second.erase(track) != 0 || changed;
++            if (it->second.empty()) {
++                it = m_scopes.erase(it);
++            } else {
++                ++it;
++            }
++        }
++        return changed;
++    }
++
++    Tracks effective() const
++    {
++        Tracks result = m_native;
++        for (const auto& entry : m_scopes) {
++            result.insert(entry.second.begin(), entry.second.end());
++        }
++        return result;
++    }
++
++private:
++    Tracks m_native;
++    std::unordered_map<uint64_t, Tracks> m_scopes;
++};
++}
+\ No newline at end of file
+diff --git a/framework/audio/main/internal/playback.cpp b/framework/audio/main/internal/playback.cpp
+index 658e92c..b083b61 100644
+--- a/framework/audio/main/internal/playback.cpp
++++ b/framework/audio/main/internal/playback.cpp
+@@ -505,6 +505,16 @@ void Playback::setControlParams(const TrackId trackId, const ControlParams& para
+     channel()->send(msg);
+ }
+ 
++void Playback::setIdleProcessingScope(uint64_t scope, const TrackIdList& tracks)
++{
++    ONLY_AUDIO_MAIN_THREAD;
++    if (!isInited() || scope == 0) {
++        return;
++    }
++    Msg msg = rpc::make_request(ctxId(), MsgCode::SetIdleProcessingScope, RpcPacker::pack(scope, tracks));
++    channel()->send(msg);
++}
++
+ void Playback::setFxChainParams(const TrackId trackId, const AudioFxChain& params)
+ {
+     ONLY_AUDIO_MAIN_THREAD;
+diff --git a/framework/audio/main/internal/playback.h b/framework/audio/main/internal/playback.h
+index 4dbed2e..5ed5289 100644
+--- a/framework/audio/main/internal/playback.h
++++ b/framework/audio/main/internal/playback.h
+@@ -79,6 +79,7 @@ public:
+     // Set some params
+     void setSourceParams(const TrackId trackId, const AudioSourceParams& params) override;
+     void setControlParams(const TrackId trackId, const ControlParams& params) override;
++    void setIdleProcessingScope(uint64_t scope, const TrackIdList& tracks) override;
+     void setFxChainParams(const TrackId trackId, const AudioFxChain& params) override;
+     void setAuxSendsParams(const TrackId trackId, const AuxSendsParams& params) override;
+ 
+diff --git a/framework/audio/main/iplayback.h b/framework/audio/main/iplayback.h
+index 64d8c50..6215158 100644
+--- a/framework/audio/main/iplayback.h
++++ b/framework/audio/main/iplayback.h
+@@ -79,6 +79,10 @@ public:
+     // Set some params
+     virtual void setSourceParams(const TrackId trackId, const AudioSourceParams& params) = 0;
+     virtual void setControlParams(const TrackId trackId, const ControlParams& params) = 0;
++    // Explicit, context-local request to keep tracks processing in Idle mode.
++    // Replace the caller's scope atomically; an empty list releases it.
++    // Does not alter mute, solo, transport, or the native idle policy.
++    virtual void setIdleProcessingScope(uint64_t scope, const TrackIdList& tracks) = 0;
+     virtual void setFxChainParams(const TrackId trackId, const AudioFxChain& params) = 0;
+     virtual void setAuxSendsParams(const TrackId trackId, const AuxSendsParams& params) = 0;
+ 
+diff --git a/framework/audio/tests/CMakeLists.txt b/framework/audio/tests/CMakeLists.txt
+index 55658f7..50a0bba 100644
+--- a/framework/audio/tests/CMakeLists.txt
++++ b/framework/audio/tests/CMakeLists.txt
+@@ -41,5 +41,7 @@ set(MODULE_TEST_LINK
+ )
+ 
+ include(SetupGTest)
++# The mixer regression uses the same internal audio headers as the engine.
++target_include_directories(muse_audio_tests PRIVATE "${CMAKE_CURRENT_LIST_DIR}/..")
+ 
+ add_subdirectory(rpcpacker)
+diff --git a/framework/audio/tests/enginerpccontroller_tests.cpp b/framework/audio/tests/enginerpccontroller_tests.cpp
+index 16421f7..686476b 100644
+--- a/framework/audio/tests/enginerpccontroller_tests.cpp
++++ b/framework/audio/tests/enginerpccontroller_tests.cpp
+@@ -27,6 +27,9 @@
+ 
+ #include "audio/common/rpc/rpcpacker.h"
+ #include "audio/engine/internal/enginerpccontroller.h"
++#include "audio/engine/internal/idleprocessingscopes.h"
++#include "audio/engine/internal/mixer.h"
++#include <algorithm>
+ 
+ #include "mocks/audiocontextmock.h"
+ #include "mocks/audioenginemock.h"
+@@ -139,6 +142,96 @@ protected:
+     async::Channel<TrackId> m_trackRemoved;
+ };
+ 
++TEST(Audio_IdleProcessingScopesTests, ExplicitScopesDoNotReplaceNativeTrackPolicy)
++{
++    IdleProcessingScopes scopes;
++    scopes.setNative({4, 5, 90});
++    EXPECT_THAT(scopes.effective(), ::testing::UnorderedElementsAre(4, 5, 90));
++    EXPECT_TRUE(scopes.setScope(10, {1, 2, 3, 4, 5, 5}));
++    EXPECT_THAT(scopes.effective(), ::testing::UnorderedElementsAre(1, 2, 3, 4, 5, 90));
++    EXPECT_FALSE(scopes.setScope(10, {5, 4, 3, 2, 1}));
++    EXPECT_TRUE(scopes.setScope(11, {6, 7}));
++    scopes.setNative({8, 9});
++    EXPECT_THAT(scopes.effective(), ::testing::UnorderedElementsAre(1, 2, 3, 4, 5, 6, 7, 8, 9));
++    EXPECT_TRUE(scopes.removeTrack(3));
++    EXPECT_TRUE(scopes.setScope(10, {}));
++    EXPECT_THAT(scopes.effective(), ::testing::UnorderedElementsAre(6, 7, 8, 9));
++    EXPECT_TRUE(scopes.setScope(11, {}));
++    EXPECT_THAT(scopes.effective(), ::testing::UnorderedElementsAre(8, 9));
++    EXPECT_FALSE(scopes.setScope(0, {1, 2}));
++}
++
++namespace {
++struct ConstantAudioTestTag {
++    static constexpr const char* name = "ConstantAudioTest";
++};
++
++class ConstantAudioTestNode : public AudioNode<ConstantAudioTestTag>
++{
++public:
++    explicit ConstantAudioTestNode(float value) : m_value(value) {}
++private:
++    void doSelfProcess(float* buffer, samples_t samplesPerChannel) override
++    {
++        std::fill_n(buffer, samplesPerChannel * outputSpec().audioChannelCount, m_value);
++    }
++    const float m_value;
++};
++}
++
++TEST(Audio_IdleProcessingScopesTests, FiveTrackMixerOutputAndOriginalPlaybackPolicy)
++{
++    // Use real mixer processing on deterministic signals; no audio driver,
++    // soundfont, user projects or hardware is needed.
++    constexpr OutputSpec spec{48000, 256, 2};
++    Mixer mixer;
++    mixer.init();
++    mixer.setOutputSpec(spec);
++    mixer.setMode(ProcessMode::Idle);
++    // Keep unit test single-threaded; both native mixer branches use the same filter.
++    mixer.setNonMutedTrackCount(0);
++    std::vector<TrackChainPtr> chains;
++    for (TrackId id = 1; id <= 5; ++id) {
++        auto chain = std::make_shared<TrackChain>(id, "synthetic");
++        chain->setSource(std::make_shared<ConstantAudioTestNode>(float(id) * 0.01f));
++        chain->setOutputSpec(spec);
++        chain->setMode(ProcessMode::Idle);
++        chain->rebuild();
++        ASSERT_TRUE(mixer.addTrack(chain, {}));
++        chains.push_back(chain);
++    }
++    IdleProcessingScopes scopes;
++    scopes.setNative({4, 5}); // exact native previous/current idle optimization
++    const auto mix = [&](float expected) {
++        mixer.setTracksToProcessWhenIdle(scopes.effective());
++        std::vector<float> out(spec.samplesPerChannel * spec.audioChannelCount, 0.f);
++        mixer.process(out.data(), spec.samplesPerChannel);
++        for (const float sample : out) EXPECT_NEAR(sample, expected, 0.00001f);
++    };
++    mix(0.09f);
++    ASSERT_TRUE(scopes.setScope(7, {1, 2, 3, 4, 5}));
++    mix(0.15f);
++    chains[2]->setEnabled(false); // scoped processing must not bypass a muted chain
++    mix(0.12f);
++    chains[2]->setEnabled(true);
++    ASSERT_TRUE(scopes.setScope(7, {}));
++    mix(0.09f);
++
++    mixer.setMode(ProcessMode::Playing);
++    mix(0.15f); // normal transport is unchanged even with the native idle filter
++}
++
++TEST_F(Audio_EngineRpcControllerTests, ScopedIdleProcessingRoutesEveryTrackAndReleasesOnlyItsScope)
++{
++    request(GLOBAL_CTX_ID, MsgCode::ContextInit, RpcPacker::pack(CTX_ID));
++    const uint64_t scope = 123456;
++    const TrackIdList tracks{2, 3, 4, 5, 6};
++    EXPECT_CALL(*m_audioContext, setIdleProcessingScope(scope, tracks));
++    request(CTX_ID, MsgCode::SetIdleProcessingScope, RpcPacker::pack(scope, tracks));
++    EXPECT_CALL(*m_audioContext, setIdleProcessingScope(scope, TrackIdList{}));
++    request(CTX_ID, MsgCode::SetIdleProcessingScope, RpcPacker::pack(scope, TrackIdList{}));
++}
++
+ TEST_F(Audio_EngineRpcControllerTests, ContextDeinit_CancelsAllRequestsOfContext)
+ {
+     // [GIVEN] The context is inited
+diff --git a/framework/audio/tests/mocks/audiocontextmock.h b/framework/audio/tests/mocks/audiocontextmock.h
+index 4574a8b..4630cb4 100644
+--- a/framework/audio/tests/mocks/audiocontextmock.h
++++ b/framework/audio/tests/mocks/audiocontextmock.h
+@@ -55,6 +55,7 @@ public:
+     MOCK_METHOD(RetVal<TrackParams>, params, (const TrackId), (const, override));
+     MOCK_METHOD(void, setSourceParams, (const TrackId, const AudioSourceParams&), (override));
+     MOCK_METHOD(void, setControlParams, (const TrackId, const ControlParams&), (override));
++    MOCK_METHOD(void, setIdleProcessingScope, (uint64_t, const TrackIdList&), (override));
+     MOCK_METHOD(void, setFxChainParams, (const TrackId, const AudioFxChain&), (override));
+     MOCK_METHOD(void, setAuxSendsParams, (const TrackId, const AuxSendsParams&), (override));
+ 
+diff --git a/framework/audio/tests/playback_tests.cpp b/framework/audio/tests/playback_tests.cpp
+index 3f47e34..690a4f7 100644
+--- a/framework/audio/tests/playback_tests.cpp
++++ b/framework/audio/tests/playback_tests.cpp
+@@ -172,6 +172,32 @@ protected:
+     std::map<MsgCode, NotificationHandler> m_notifications;
+ };
+ 
++TEST_F(Audio_PlaybackTests, ExplicitIdleProcessingUsesOwnContextAndAllTrackIds)
++{
++    const uint64_t scope = 123456;
++    const TrackIdList tracks{2, 3, 4, 5, 6};
++    m_playback->setIdleProcessingScope(scope, tracks);
++    EXPECT_EQ(requestCount(MsgCode::SetIdleProcessingScope), 0);
++    initContext();
++    m_playback->setIdleProcessingScope(0, tracks);
++    EXPECT_EQ(requestCount(MsgCode::SetIdleProcessingScope), 0);
++
++    m_playback->setIdleProcessingScope(scope, tracks);
++    m_playback->setIdleProcessingScope(scope, {});
++    ASSERT_EQ(requestCount(MsgCode::SetIdleProcessingScope), 2);
++    size_t index = 0;
++    for (const auto& req : m_requests) {
++        if (req.msg.code == MsgCode::SetIdleProcessingScope) {
++            uint64_t receivedScope = 0;
++            TrackIdList receivedTracks;
++            EXPECT_TRUE(RpcPacker::unpack(req.msg.data, receivedScope, receivedTracks));
++            EXPECT_EQ(req.msg.ctxId, rpc::ctxId(m_ctx));
++            EXPECT_EQ(receivedScope, scope);
++            EXPECT_EQ(receivedTracks, index++ == 0 ? tracks : TrackIdList{});
++        }
++    }
++}
++
+ TEST_F(Audio_PlaybackTests, Player_IsCreatedOncePerContext)
+ {
+     // [GIVEN] The context is inited
 diff --git a/framework/dockwindow_v2/internal/dockbase.cpp b/framework/dockwindow_v2/internal/dockbase.cpp
 index ed0187d..388b198 100644
 --- a/framework/dockwindow_v2/internal/dockbase.cpp
@@ -136,6 +594,39 @@ index 3c88293..2c428ad 100644
  };
  }
  
+diff --git a/framework/global/settings.cpp b/framework/global/settings.cpp
+index cb9ca27..a5ec8b9 100644
+--- a/framework/global/settings.cpp
++++ b/framework/global/settings.cpp
+@@ -217,6 +217,14 @@ const Val& Settings::defaultValue(const Key& key) const
+     return findItem(key).defaultValue;
+ }
+ 
++bool Settings::hasStoredValue(const Key& key) const
++{
++#ifdef MUSE_MODULE_MULTIWINDOWS
++    muse::mi::ReadResourceLockGuard resource_lock(multiwindowsProvider.get(), SETTINGS_RESOURCE_NAME);
++#endif
++    return qsettings()->contains(QString::fromStdString(key.key));
++}
++
+ void Settings::setSharedValue(const Key& key, const Val& value)
+ {
+     setLocalValue(key, value);
+diff --git a/framework/global/settings.h b/framework/global/settings.h
+index bc734ce..873ba22 100644
+--- a/framework/global/settings.h
++++ b/framework/global/settings.h
+@@ -91,6 +91,9 @@ public:
+ 
+     const Val& value(const Key& key) const;
+     const Val& defaultValue(const Key& key) const;
++    // True when this key is present in the settings backend, independently
++    // of its registered default or current transaction value. Does not write.
++    bool hasStoredValue(const Key& key) const;
+ 
+     //! NOTE Will be write to global config and sync between all instances
+     void setSharedValue(const Key& key, const Val& value);
 diff --git a/framework/midi/imidiinport.h b/framework/midi/imidiinport.h
 index 4282f6a..c50ee01 100644
 --- a/framework/midi/imidiinport.h
@@ -1132,36 +1623,3 @@ index 0e68ac4..1e8c39a 100644
      bool m_hasUnsavedChanges = false;
      std::map<rcommand::Command, Shortcut> m_modifiedShortcuts;
  };
-diff --git a/framework/global/settings.cpp b/framework/global/settings.cpp
-index cb9ca27..a5ec8b9 100644
---- a/framework/global/settings.cpp
-+++ b/framework/global/settings.cpp
-@@ -217,6 +217,14 @@ const Val& Settings::defaultValue(const Key& key) const
-     return findItem(key).defaultValue;
- }
- 
-+bool Settings::hasStoredValue(const Key& key) const
-+{
-+#ifdef MUSE_MODULE_MULTIWINDOWS
-+    muse::mi::ReadResourceLockGuard resource_lock(multiwindowsProvider.get(), SETTINGS_RESOURCE_NAME);
-+#endif
-+    return qsettings()->contains(QString::fromStdString(key.key));
-+}
-+
- void Settings::setSharedValue(const Key& key, const Val& value)
- {
-     setLocalValue(key, value);
-diff --git a/framework/global/settings.h b/framework/global/settings.h
-index bc734ce..873ba22 100644
---- a/framework/global/settings.h
-+++ b/framework/global/settings.h
-@@ -91,6 +91,9 @@ public:
- 
-     const Val& value(const Key& key) const;
-     const Val& defaultValue(const Key& key) const;
-+    // True when this key is present in the settings backend, independently
-+    // of its registered default or current transaction value. Does not write.
-+    bool hasStoredValue(const Key& key) const;
- 
-     //! NOTE Will be write to global config and sync between all instances
-     void setSharedValue(const Key& key, const Val& value);

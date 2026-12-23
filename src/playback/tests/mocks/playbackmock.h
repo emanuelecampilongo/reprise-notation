@@ -63,6 +63,7 @@ public:
 
     MOCK_METHOD(void, setSourceParams, (const TrackId trackId, const AudioSourceParams& params), (override));
     MOCK_METHOD(void, setControlParams, (const TrackId trackId, const ControlParams& params), (override));
+    MOCK_METHOD(void, setIdleProcessingScope, (uint64_t, const TrackIdList&), (override));
     MOCK_METHOD(void, setFxChainParams, (const TrackId trackId, const AudioFxChain& params), (override));
     MOCK_METHOD(void, setAuxSendsParams, (const TrackId trackId, const AuxSendsParams& params), (override));
 

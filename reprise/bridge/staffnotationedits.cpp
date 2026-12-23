@@ -7,6 +7,8 @@
 #include "typedtempo.h"
 #include "anchoredmark.h"
 #include "onsetaudition.h"
+#include "audio/main/iplayback.h"
+#include "modularity/ioc.h"
 #include "engraving/dom/chord.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/rest.h"
@@ -586,7 +588,9 @@ bool StaffNotationEdits::auditionSelectedOnset(bool selectedStaffOnly, int milli
         return false;
     }
     const auto staff = selectedStaffOnly ? std::optional<staff_idx_t>(cr->staffIdx()) : std::nullopt;
-    return auditionOnset(*cr->segment(), staff, milliseconds, *m_playback, *playback);
+    const auto context = notation->iocContext();
+    const auto audio = context ? muse::modularity::ioc(context)->resolve<muse::audio::IPlayback>("reprise_bridge") : nullptr;
+    return auditionOnset(*cr->segment(), staff, milliseconds, *m_playback, *playback, audio);
 }
 
 bool StaffNotationEdits::available() const

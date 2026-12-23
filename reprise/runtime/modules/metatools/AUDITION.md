@@ -10,9 +10,9 @@ the chosen voice belongs, not a visual cross-staff beam destination.
 This is a bounded form of 1.2.86's scrub audition, not continuous playback
 from a staff. It groups notes by native instrument track but filters the
 staff before grouping, so two piano staves can use the same instrument
-without sounding the other staff in selected-staff mode. Only chords that
-start in the selected segment are auditioned; sustained notes and later
-notes are not added. The plugin chooses 160 ms, and the typed host accepts
+without sounding the other staff in selected-staff mode. Chords sounding at the
+sampled tick include sustained notes from earlier onsets and written tie
+continuations; later attacks are not added. The plugin chooses 160 ms, and the typed host accepts
 only durations from 40 to 400 ms.
 
 The host keeps the original selection/notation/Undo scope and requires the
@@ -21,7 +21,10 @@ track mute state, including native solo resolution, and requires a registered
 instrument track. This preview does not use or change the preference for
 hearing notes while editing: it is an explicit user action. The existing
 native off-stream event path uses its normal instrument routing, and
-receives false for flushSound. The plugin does not change mixer or solo/mute
+receives false for flushSound. An explicit, context-local idle-processing
+scope retains all eligible tracks while auditioning; overlapping scopes
+are independent and release after a bounded grace period. The default
+idle optimization remains unchanged without a scope. The plugin does not change mixer or solo/mute
 settings, start, seek, stop, or pause score playback, and does not flush
 unrelated previews when the dialog closes. Events end on their own. Excerpt
 playback, drag scrub and continuous single-staff transport are outside this

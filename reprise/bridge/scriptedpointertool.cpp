@@ -67,6 +67,7 @@
 #include "notation/inotationundostack.h"
 #include "anchoredmark.h"
 #include "onsetaudition.h"
+#include "audio/main/iplayback.h"
 #include "notation/imasternotation.h"
 #include "notation/inotationplayback.h"
 #include "playback/iplaybackcontroller.h"
@@ -1433,7 +1434,8 @@ bool GestureHost::auditionSampledOnset(bool selectedStaffOnly, int milliseconds)
     const auto controller = context
                             ? muse::modularity::ioc(context)->resolve<mu::playback::IPlaybackController>("reprise_bridge") : nullptr;
     const auto staff = selectedStaffOnly ? std::optional<mu::engraving::staff_idx_t>(sample->staff()) : std::nullopt;
-    return segment && playback && controller && auditionOnset(*segment, staff, milliseconds, *controller, *playback);
+    const auto audio = context ? muse::modularity::ioc(context)->resolve<muse::audio::IPlayback>("reprise_bridge") : nullptr;
+    return segment && playback && controller && auditionOnset(*segment, staff, milliseconds, *controller, *playback, audio);
 }
 
 bool GestureHost::holdSampledOnset(bool selectedStaffOnly)
@@ -1456,7 +1458,8 @@ bool GestureHost::holdSampledOnset(bool selectedStaffOnly)
         stopHeldAudition();
         return false;
     }
-    return m_heldAudition.change(*segment, staff, *controller, *playback);
+    const auto audio = context ? muse::modularity::ioc(context)->resolve<muse::audio::IPlayback>("reprise_bridge") : nullptr;
+    return m_heldAudition.change(*segment, staff, *controller, *playback, audio);
 }
 
 bool GestureHost::playFromSampledOnset(bool selectedStaffOnly)
