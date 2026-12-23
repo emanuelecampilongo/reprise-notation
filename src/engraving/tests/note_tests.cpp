@@ -499,6 +499,87 @@ TEST_F(Engraving_NoteTests, noteLimits)
     EXPECT_TRUE(ScoreComp::saveCompareScore(score, u"notelimits-test.mscx", NOTE_DATA_DIR + u"notelimits-ref.mscx"));
 }
 
+TEST_F(Engraving_NoteTests, UniqueIntervalUsesAllSourceChordNotesAndOneUndo)
+{
+    std::unique_ptr<MasterScore> score(ScoreRW::readScore(NOTE_DATA_DIR + u"empty.mscx"));
+    ASSERT_TRUE(score);
+    const Fraction tick(0, 1);
+    auto* entry = chordRestAtTick(score.get(), tick, 0);
+    ASSERT_TRUE(entry);
+    score->setNoteRest(entry->segment(), 0, NoteVal(60), entry->ticks(), DirectionV::AUTO);
+    entry = chordRestAtTick(score.get(), tick, 0);
+    ASSERT_TRUE(entry && entry->isChord());
+    auto* chord = toChord(entry);
+    score->startCmd(TranslatableString::untranslatable("Create octave fixture"));
+    score->addInterval(8, { chord->upNote() });
+    score->endCmd();
+    ASSERT_EQ(chord->notes().size(), 2u);
+    const auto selected = chord->notes();
+    score->startCmd(TranslatableString::untranslatable("Add unique octaves"));
+    score->addInterval(8, selected, true);
+    score->endCmd();
+    ASSERT_EQ(chord->notes().size(), 3u);
+    EXPECT_EQ(chord->downNote()->pitch(), 60);
+    EXPECT_EQ(chord->upNote()->pitch(), 84);
+    score->undoRedo(true, nullptr);
+    ASSERT_EQ(chord->notes().size(), 2u);
+    EXPECT_EQ(chord->downNote()->pitch(), 60);
+    EXPECT_EQ(chord->upNote()->pitch(), 72);
+
+    score->startCmd(TranslatableString::untranslatable("Add unique octaves below"));
+    score->addInterval(-8, chord->notes(), true);
+    score->endCmd();
+    ASSERT_EQ(chord->notes().size(), 3u);
+    EXPECT_EQ(chord->downNote()->pitch(), 48);
+    EXPECT_EQ(chord->upNote()->pitch(), 72);
+}
+
+TEST_F(Engraving_NoteTests, UniqueIntervalCopiesCompleteTieFromSelectedContinuation)
+{
+    std::unique_ptr<MasterScore> score(ScoreRW::readScore(NOTE_DATA_DIR + u"empty.mscx"));
+    ASSERT_TRUE(score);
+    const Fraction quarter(1, 4);
+    for (int i = 0; i < 2; ++i) {
+        auto* entry = chordRestAtTick(score.get(), Fraction(i, 4), 0);
+        ASSERT_TRUE(entry);
+        score->setNoteRest(entry->segment(), 0, NoteVal(60), quarter, DirectionV::AUTO);
+    }
+    auto* a = toChord(chordRestAtTick(score.get(), Fraction(0, 1), 0));
+    auto* b = toChord(chordRestAtTick(score.get(), quarter, 0));
+    auto* first = a->upNote();
+    auto* last = b->upNote();
+    score->startCmd(TranslatableString::untranslatable("Create tied fixture"));
+    EXPECT_TRUE(EditTie::setExistingNoteTie(first, last, true));
+    score->endCmd();
+    ASSERT_NE(first->tieFor(), nullptr);
+    score->startCmd(TranslatableString::untranslatable("Add tied octave"));
+    score->addInterval(8, { last, first, last }, true);
+    score->endCmd();
+    ASSERT_EQ(a->notes().size(), 2u);
+    ASSERT_EQ(b->notes().size(), 2u);
+    EXPECT_EQ(a->upNote()->pitch(), 72);
+    EXPECT_EQ(b->upNote()->pitch(), 72);
+    ASSERT_NE(a->upNote()->tieFor(), nullptr);
+    EXPECT_EQ(a->upNote()->tieFor()->endNote(), b->upNote());
+    EXPECT_EQ(b->upNote()->tieBack(), a->upNote()->tieFor());
+    EXPECT_EQ(first->tieFor()->endNote(), last);
+
+    score->undoRedo(true, nullptr);
+    ASSERT_EQ(a->notes().size(), 1u);
+    ASSERT_EQ(b->notes().size(), 1u);
+    EXPECT_EQ(first->tieFor()->endNote(), last);
+    score->undoRedo(false, nullptr);
+    ASSERT_EQ(a->notes().size(), 2u);
+    ASSERT_EQ(b->notes().size(), 2u);
+
+    score->startCmd(TranslatableString::untranslatable("No duplicate tied octave"));
+    score->addInterval(8, { last }, true);
+    score->endCmd();
+    ASSERT_EQ(a->notes().size(), 2u);
+    ASSERT_EQ(b->notes().size(), 2u);
+}
+
+
 TEST_F(Engraving_NoteTests, tpcDegrees)
 {
     EXPECT_EQ(tpc2degree(Tpc::TPC_C,   Key::C),   0);

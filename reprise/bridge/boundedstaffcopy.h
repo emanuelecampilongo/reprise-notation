@@ -3,6 +3,7 @@
 #include <optional>
 #include <vector>
 
+#include "draw/types/geometry.h"
 #include "notation/inotation.h"
 #include "engraving/types/fraction.h"
 #include "engraving/types/types.h"
@@ -26,6 +27,14 @@ std::optional<CopyArea> copyableMeasureRange(const mu::notation::INotationPtr& n
 std::optional<CopyArea> measureAlignedCopyTarget(const mu::engraving::Score& score, const CopyArea& source,
                                                  mu::engraving::Fraction measureStart, mu::engraving::staff_idx_t staff,
                                                  CopyAlignment alignment = CopyAlignment::WholeMeasures);
+// Hit-test a passage destination with the native range-drop geometry, not a rhythmic onset.
+std::optional<CopyArea> measureAlignedCopyTargetAt(const mu::engraving::Score& score, const CopyArea& source,
+                                                   const muse::PointF& position, CopyAlignment alignment);
+std::optional<CopyArea> nativeCopyableRange(const mu::notation::INotationPtr& notation, CopyAlignment alignment);
+std::optional<CopyArea> nativeAlignedCopyTargetAt(const mu::engraving::Score& score, const CopyArea& source,
+                                                  const muse::PointF& position);
+bool dropNativeAlignedCopy(const mu::notation::INotationPtr& notation, const CopyArea& source,
+                           const CopyArea& target, const muse::PointF& position, CopyAlignment alignment);
 bool pasteMeasureAlignedCopy(mu::engraving::Score& score, mu::notation::INotationUndoStack& undo, const CopyArea& source,
                              const CopyArea& target, const muse::ByteArray& data);
 bool measureBoundariesMatch(const mu::engraving::Score& score, const CopyArea& source, const CopyArea& target);

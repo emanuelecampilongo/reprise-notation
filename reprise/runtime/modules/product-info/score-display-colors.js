@@ -30,6 +30,12 @@ var categories = [
 var voiceTypes = ["Note","Rest","Stem","StemSlash","Hook","Beam","Accidental","NoteDot","Arpeggio",
     "TremoloSingleChord","TremoloTwoChord","TieSegment","PartialTieSegment","LaissezVibSegment"];
 
+var defaultEnabled = true;
+function isEnabled(preference) {
+    return preference && Object.prototype.hasOwnProperty.call(preference, "enabled")
+        ? preference.enabled === true : defaultEnabled;
+}
+
 function normalizedColor(value) {
     var match = /^#(?:[\da-f]{2})?([\da-f]{6})$/i.exec(String(value));
     return match ? "#" + match[1].toUpperCase() : "";
@@ -54,4 +60,4 @@ function rules() {
 }
 
 if (typeof module !== "undefined" && module.exports)
-    module.exports = {categories, normalizedColor, colorFor, rules};
+    module.exports = {categories, defaultEnabled, isEnabled, normalizedColor, colorFor, rules};

@@ -1,0 +1,78 @@
+import QtQuick
+import QtTest
+TestCase {
+    name: "ShippedRepriseQtScript"
+    property var modules: (
+@@REPRISE_MODULES@@
+    )
+    function test_modulesParse() {
+        var ids = Object.keys(modules)
+        verify(ids.length > 10)
+        for (var i = 0; i < ids.length; ++i) {
+            var id = ids[i]
+            try { eval("(function(require){var exports = {};\n" + modules[id] + "\n;return exports;})") }
+            catch (e) { fail(id + ": " + e) }
+        }
+    }
+
+    function resolvePath(base, requested) {
+        var p = base.split("/")
+        p.pop()
+        var parts = requested.split("/")
+        for (var i = 0; i < parts.length; ++i) {
+            if (parts[i] === "..") p.pop()
+            else if (parts[i] !== ".") p.push(parts[i])
+        }
+        return p.join("/")
+    }
+
+    function load(id) {
+        verify(typeof modules[id] === "string", "missing " + id)
+        var wrapper = eval("(function(require){var exports = {};\n" + modules[id] + "\n;return exports;})")
+        return wrapper(function(requested) { return load(resolvePath(id, requested)) })
+    }
+
+    function test_finaleColorDefaultsHonorOptOut() {
+        var id = "product-info/score-display-colors.js"
+        verify(typeof modules[id] === "string")
+        var colors = eval("(function(){var module={exports:{}};\n" + modules[id] + "\n;return module.exports;})")()
+        compare(colors.defaultEnabled, true)
+        compare(colors.isEnabled({}), true)
+        compare(colors.isEnabled({enabled:false,colors:{shapes:"#AABBCC"}}), false)
+        compare(colors.isEnabled({enabled:true}), true)
+        compare(colors.isEnabled({enabled:"true"}), false)
+    }
+
+    function test_seventhsAndOctavesAreDistinct() {
+        var profile = load("product-info/finale-pointer.js")
+        for (var i = 0; i < 2; ++i) {
+            var mode = i === 0 ? "by-note-name" : "interval-selection"
+            var input = {inputMethod:mode, staffGroup:"standard", isNote:true, hasTimedEntry:true, keypad:false, modifier:"plain", key:"7", physical:"7", shiftedSlashRowDigit:"7"}
+            compare(profile.profileEntryCommand(input).value, 7)
+            input.modifier = "shift"; input.physical = "Shift+/"; input.text = "/"
+            compare(profile.profileEntryCommand(input).value, -7)
+            input.modifier = "plain"; input.key = "8"; input.physical = "8"; input.text = "8"
+            compare(profile.profileEntryCommand(input).value, 8)
+            input.modifier = "shift"; input.physical = "Shift+("; input.text = "("
+            compare(profile.profileEntryCommand(input).value, -8)
+        }
+    }
+
+    function test_profileLoadsAndCtrlClickCommits() {
+        var profile = load("product-info/finale-pointer.js")
+        verify(typeof profile.profileEntryCommand === "function")
+        compare(profile.profileSelectionEntrySequences[0], "Num+1")
+        var previews=0, commits=0
+        var host = {
+            platformDragDistance: function(){return 8},
+            previewNativeAlignedCopyAt: function(x,y,p) {
+                compare(x,60); compare(y,12); verify(p); ++previews; return true
+            },
+            commitNativeAlignedCopyAt: function(x,y){compare(x,61); compare(y,12); ++commits; return true}
+        }
+        compare(profile.begin(host,60,12,false,"","ctrl",false),true)
+        compare(profile.finish(host,61,12,false,"","ctrl",false),true)
+        compare(previews,1)
+        compare(commits,1)
+    }
+}

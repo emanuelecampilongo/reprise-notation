@@ -14,6 +14,7 @@ Item {
     required property var scoreEdits
     required property var storage
     property var paletteOrderSnapshot: ({})
+    readonly property var assignedBadges: Policy.shortcutsByMark("E", paletteOrderSnapshot.value)
     property string dropSection: ""
     property string dropId: ""
     property string dropOrigin: ""
@@ -45,8 +46,8 @@ Item {
     property string initialBpmDraft: ""
     readonly property var tempoChoices: Policy.legacyTempoChoices()
     property int tempoIndex: 0
-    // Expressions always open with every group expanded, with no Favorites section.
-    property var collapsed: ({})
+    // Existing profiles start expanded; subsequent folds are saved per group.
+    readonly property var collapsed: paletteOrderSnapshot.value?.expressionClosedGroups ?? ({})
     readonly property var hiddenGroups: paletteOrderSnapshot.value?.expressionHiddenGroups ?? ({})
     property var activePopup: null
     readonly property var dynamics: Policy.legacyDynamics().map(code => ({code}))
@@ -77,10 +78,12 @@ Item {
         return {key, kind: "playingTechnique", code, caption: italian ? it : en}
     }
     readonly property var tempi: tempoChoices.map((choice, index) => ({choice, index}))
+    // These are written indications only: never synthesize tempo playback.
+    readonly property var agogics: Policy.agogicTexts().map(code => ({key: "agogic:" + code, code, noLine: true}))
     readonly property var groups: [
         {key: "dynamic", title: textFor("Dynamics"), primary: dynamics, extras: moreDynamics},
         {key: "expressionText", title: textFor("Text indications"), primary: directions, extras: extraTechniques},
-        {key: "tempo", title: textFor("Tempo"), primary: tempi.slice(0, 7), extras: tempi.slice(7).concat(rhythmPresets)}
+        {key: "tempo", title: textFor("Tempo"), primary: tempi.concat(agogics), extras: rhythmPresets}
     ]
     readonly property var tempoChoice: tempoChoices[tempoIndex]
     property url notationFontSource: "qrc:/fonts/leland/Leland.otf"
@@ -95,8 +98,9 @@ Item {
                                       && enteredBpm >= tempoLimits.minimum && enteredBpm <= tempoLimits.maximum
     function reorderId(entry) { return entry.key ?? entry.code ?? String(entry.index) }
     function entriesFor(group) { return group.primary.concat(group.extras) }
-    function overridesFor(group) { return paletteOrderSnapshot.value?.expressionTilePlacement?.[group.key] }
+    function overridesFor(group) { return group.key === "tempo" ? undefined : paletteOrderSnapshot.value?.expressionTilePlacement?.[group.key] }
     function transferTiles(group, ids, toPrimary, before) {
+        if (group.key === "tempo") return
         const seen = paletteOrderSnapshot
         if (typeof seen.revision !== "string") return
         const next = PaletteOrder.transferPlacement(entriesFor(group), group.primary.length, overridesFor(group),
@@ -174,7 +178,10 @@ Item {
         closeMore()
         const next = Object.assign({}, collapsed)
         next[key] = !next[key]
-        collapsed = next
+        const seen = paletteOrderSnapshot
+        if (typeof seen.revision !== "string") return
+        orderConflict = !storage.compareAndSet(seen.revision, Object.assign({}, seen.value, {expressionClosedGroups: next}))
+        readPaletteOrder()
     }
     function closeMore() {
         if (activePopup?.isOpened) activePopup.close()
@@ -206,7 +213,8 @@ Item {
         backgroundRadius: 0
         drawFocusBorderInsideRect: true
         enabled: root.targetAvailable
-        readonly property string effectiveKind: entry.kind ?? kind
+        metatoolBadge: root.assignedBadges["dynamic:" + entry.code] ?? ""
+        readonly property string effectiveKind: entry.noLine ? "expressionText" : (entry.kind ?? kind)
         readonly property string identity: entry.key ?? entry.code ?? String(entry.index)
         readonly property string orderKey: root.reorderId(entry)
         property Item reorderGrid: null
@@ -278,9 +286,9 @@ Item {
                     Qt.callLater(root.moveTile, tile.reorderSection, tile.reorderRows, origin, destination)
             }
         }
-        text: entry.caption ?? (kind === "tempo" ? root.textFor(entry.choice.label) : entry.code)
+        text: entry.caption ?? (entry.choice ? root.textFor(entry.choice.label) : entry.code)
         toolTipTitle: text
-        objectName: entry.kind ? "expressionPlayback_" + identity
+        objectName: entry.noLine ? "expressionAgogic_" + entry.code : entry.kind ? "expressionPlayback_" + identity
                     : kind === "tempo" ? "expressionTempo_" + entry.index
                     : (kind === "dynamic" ? "dynamic_" : "expression_") + identity
         accentButton: inMore ? collected : effectiveKind === root.chosenKind
@@ -328,7 +336,8 @@ Item {
                 anchors.fill: parent
                 text: notation.smufl ? root.dynamicGlyph(tile.entry.code) : tile.text
                 font.family: notation.smufl ? notationFont.name : "Times New Roman"
-                font.italic: !notation.smufl && tile.effectiveKind === "expressionText"
+                font.bold: tile.kind === "tempo"
+                font.italic: !notation.smufl && tile.effectiveKind === "expressionText" && tile.kind !== "tempo"
                 font.pixelSize: notation.smufl ? Math.round(Math.min(27, Math.max(13, (width - 1) / Math.max(1, text.length) * 1.6))) : 12
                 elide: Text.ElideRight
             }
@@ -336,7 +345,7 @@ Item {
         MuseControls.ContextMenuLoader {
             id: tileMenu
             objectName: (tile.inMore ? "moreTileMenu_" : "paletteTileMenu_") + tile.orderKey
-            items: [{id: "transfer", icon: tile.inMore ? IconCode.PLUS : IconCode.MINUS, title: tile.inMore
+            items: tile.groupData.key === "tempo" ? [] : [{id: "transfer", icon: tile.inMore ? IconCode.PLUS : IconCode.MINUS, title: tile.inMore
                 ? (root.italian ? "Sposta nella griglia principale" : "Move to main grid")
                 : (root.italian ? "Sposta in Altro" : "Move to More")}]
             onHandleMenuItem: action => {

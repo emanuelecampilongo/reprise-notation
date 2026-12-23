@@ -119,6 +119,7 @@ test("Finale preset moves shadowed stock keys as a complete paired delta", () =>
     assert.deepEqual(forCommand("/enter-fret-7").removes, ["H"]);
     assert.deepEqual(forCommand("/toggle-percussion").removes, ["O"]);
     assert.deepEqual(forCommand("/repitch").adds, ["Ctrl+R"]);
+    assert.deepEqual(forCommand("/add-slur").removes, ["S"]);
     assert.deepEqual(forCommand("/reset-shapes-and-positions").removes, ["Ctrl+R"]);
     assert.deepEqual(forCommand("/apply-system-lock").adds, ["Ctrl+L"]);
     assert.deepEqual(forCommand("/add-lyrics").removes, ["Ctrl+L"]);

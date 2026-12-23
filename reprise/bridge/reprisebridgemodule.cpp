@@ -156,7 +156,8 @@ public:
                && (event.type() == QEvent::ShortcutOverride || event.type() == QEvent::KeyPress)
                && (m_state->profile->profileNoteKey(static_cast<const QKeyEvent&>(event), false)
                    || m_state->profile->profileEntryCommand(static_cast<const QKeyEvent&>(event),
-                                                          !m_state->ordinaryPointer && !m_state->rhythmic));
+                                                          !m_state->ordinaryPointer && !m_state->rhythmic,
+                                                          !m_state->rhythmic && bool(m_state->releasePointerOnNoteEntry)));
     }
     mu::engraving::rendering::PaintOptions::DefaultItemColorOverride scoreDisplayColors() const override
     {
@@ -853,8 +854,9 @@ private:
         const auto owner = installedPreferenceAuthority(installedProduct);
         if (!owner.check || !owner.check() || !m_extensions) return {};
         const auto uri = muse::Uri(installedProduct.uri);
-        const auto settings = ScopedBundleSettings(scopedBundleSettingsPath(installedProduct.uri)).read()
-                              .value(QStringLiteral("value")).toMap();
+        const auto snapshot = ScopedBundleSettings(scopedBundleSettingsPath(installedProduct.uri)).read();
+        if (!snapshot.contains(QStringLiteral("revision"))) return {}; // Unavailable storage is not a new profile.
+        const auto settings = snapshot.value(QStringLiteral("value")).toMap();
         return DeclaredScoreDisplayColors::from(m_extensions->manifest(uri), settings.value(QStringLiteral("scoreDisplayColors")).toMap());
     }
 

@@ -96,6 +96,10 @@
     "scope": "NOTATION_SELECTION",
     "shortcuts": [
       {
+        "command": "command://notation/add-slur",
+        "sequences": []
+      },
+      {
         "command": "command://notation/add-acciaccatura",
         "sequences": []
       },

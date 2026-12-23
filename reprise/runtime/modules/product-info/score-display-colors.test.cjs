@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const {categories, normalizedColor, colorFor, rules} = require("./score-display-colors.js");
+const {categories, defaultEnabled, isEnabled, normalizedColor, colorFor, rules} = require("./score-display-colors.js");
 const {composePlan} = require("../../compose-product-manifest.cjs");
 const root = path.resolve(__dirname, "../../../..");
 
@@ -23,6 +23,16 @@ test("Finale defaults are grouped by category; ties are not Smart Shapes", () =>
     assert.ok(!rows.get("repeats").barlines.includes("normal"));
 });
 
+test("Finale colors are on by default and an explicit choice wins", () => {
+    assert.equal(defaultEnabled, true);
+    assert.equal(isEnabled({}), true);
+    assert.equal(isEnabled({colors:{shapes:"#ABCDEF"}}), true);
+    assert.equal(isEnabled({enabled:true}), true);
+    assert.equal(isEnabled({enabled:false}), false);
+    assert.equal(isEnabled({enabled:"true"}), false);
+    assert.equal(isEnabled({enabled:null}), false);
+});
+
 test("valid customization is opaque and reset falls back independently", () => {
     assert.equal(normalizedColor("#80345678"), "#345678");
     assert.equal(normalizedColor("#abC123"), "#ABC123");
@@ -38,6 +48,7 @@ test("valid customization is opaque and reset falls back independently", () => {
 test("module manifest uses only valid, supported selectors from the plugin catalog", () => {
     const compiled = composePlan(path.join(root, "reprise/runtime/modules")).manifest;
     assert.deepEqual(compiled.contributes.scoreDisplayColors, rules());
+    assert.deepEqual(compiled.contributes.scoreDisplayColorsDefault, [{enabled:true}]);
     const types = fs.readFileSync(path.join(root, "src/engraving/types/typesconv.cpp"), "utf8");
     const colorSelectors = new Set();
     for (const row of rules()) {
@@ -60,7 +71,7 @@ test("editing-only paint contract never replaces selection, literal colors or ex
     assert.match(item, /if \(opt\.isPrinting\) \{[\s\S]*?return normalColor;[\s\S]*?if \(selected\(\) \|\| marked\)[\s\S]*?if \(!isVisible\)[\s\S]*?normalColor == configuration\(\)->defaultColor\(\)[\s\S]*?opt\.overrideDefaultItemColor\(/);
     assert.match(view, /m_inputHook && isMainView\(\) && !readonly\(\) && !isPrinting && !isAutomation[\s\S]*?m_inputHook->scoreDisplayColors\(\)/);
     assert.match(painting, /if \(!isPrinting && !isAutomation\) \{\s*opt\.overrideDefaultItemColor = itemColors;/);
-    assert.match(prefs, /scoreDisplayColors\.enabled === true/);
+    assert.match(prefs, /ScoreDisplayColors\.isEnabled\(scoreDisplayColors\)/);
     assert.match(prefs, /visible: root\.scoreDisplayColorsEnabled/);
     assert.match(prefs, /onClicked: root\.updateDisplayColors\(true, \(\{\}\)\)/);
 });

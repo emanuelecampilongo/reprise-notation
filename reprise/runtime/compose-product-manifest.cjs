@@ -249,6 +249,7 @@ function composePlan(sourceModules) {
         ...rectanglePolicies,
         toolEscape,
         scoreDisplayColors: require("./modules/product-info/score-display-colors.js").rules(),
+        scoreDisplayColorsDefault: [{enabled: require("./modules/product-info/score-display-colors.js").defaultEnabled}],
         ...(toolbarVisibility === undefined ? {} : {toolbarVisibility}),
         ...(pointerOnNoteInput === undefined ? {} : {pointerOnNoteInput}),
         ...(noteInputMarkTarget === undefined ? {} : {noteInputMarkTarget}),

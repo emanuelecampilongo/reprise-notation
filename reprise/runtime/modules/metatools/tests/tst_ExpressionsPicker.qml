@@ -36,7 +36,19 @@ Item {
             return mutableTarget
         }
     }
-    Metatools.ExpressionsPicker { id: picker; anchors.fill: parent; scoreEdits: port; storage: ({}); notationFontSource: Qt.resolvedUrl("../../../../../fonts/leland/Leland.otf") }
+    QtObject {
+        id: settings
+        property var saved: ({})
+        property int generation: 0
+        function read() { return {revision: String(generation), value: saved} }
+        function compareAndSet(revision, value) {
+            if (revision !== String(generation)) return false
+            saved = value
+            ++generation
+            return true
+        }
+    }
+    Metatools.ExpressionsPicker { id: picker; anchors.fill: parent; scoreEdits: port; storage: settings; notationFontSource: Qt.resolvedUrl("../../../../../fonts/leland/Leland.otf") }
     Loader { id: editLoader; anchors.fill: parent }
     Component {
         id: existingEditor
@@ -47,11 +59,6 @@ Item {
         name: "HistoricalExpressionsPicker"
         when: windowShown
         function chooseTempo(index) {
-            if (index >= 7) {
-                const popup = findChild(picker, "expressionMorePopup_tempo")
-                findChild(picker, "expressionTempoMore").clicked(null)
-                tryCompare(popup, "isOpened", true)
-            }
             const tile = findChild(picker, "expressionTempo_" + index)
             verify(tile && tile.visible)
             tile.clicked(null)
@@ -90,6 +97,15 @@ Item {
                 more.clicked(null)
                 tryCompare(popup, "isOpened", false)
             }
+        }
+
+        function test_agogicMarkIsWrittenTextWithoutPlaybackTempo() {
+            const tile = findChild(picker, "expressionAgogic_rall.")
+            verify(tile && tile.visible)
+            tile.clicked(null)
+            verify(!findChild(picker, "expressionBpm").visible)
+            findChild(picker, "dynamicsApply").clicked(null)
+            compare(port.requested, "expressionText:rall.")
         }
 
         function test_playbackTemplatesUseNativeMarkKindsWithoutBpm() {
@@ -275,12 +291,7 @@ Item {
             compare(picker.bundleDialogTitle, "Espressioni")
             compare(findChild(picker, "expressionTempo_0").text, "Semiminima = 120 BPM")
             const tempoPrimo = picker.tempoChoices.findIndex(value => value.restore === "initial")
-            findChild(picker, "expressionTempoMore").clicked(null)
-            const popup = findChild(picker, "expressionMorePopup_tempo")
-            tryCompare(popup, "isOpened", true)
             compare(findChild(picker, "expressionTempo_" + tempoPrimo).text, "tempo primo")
-            popup.close()
-            tryCompare(popup, "isOpened", false)
             compare(picker.tempoChoices[tempoPrimo].caption, "tempo primo")
             picker.languageTag = "fr_FR"
             compare(findChild(picker, "expressionTempo_0").text, "Quarter note = 120 BPM")

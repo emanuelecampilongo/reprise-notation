@@ -6,11 +6,13 @@ import Muse.Ui
 import Muse.UiComponents as MuseControls
 import "../shared-ui" as RepriseUi
 import "../shared-ui/PaletteOrder.js" as PaletteOrder
+import "../shared-ui/MeasureMetaPolicy.js" as MeasureMeta
 
 Item {
     id: root
     required property var scoreEdits
     required property var storage
+    readonly property var assignedBadges: MeasureMeta.shortcutsById("key", paletteSnapshot.value)
     property string languageTag: Qt.locale().name
     readonly property string bundleDialogTitle: tr("Change key signature")
     readonly property bool bundleDialogResizable: false
@@ -107,6 +109,7 @@ Item {
                         model: root.orderedKeys
                         delegate: Button {
                             id: keyTile
+                            RepriseUi.MetaToolBadge { text: root.assignedBadges[keyTile.orderKey] ?? "" }
                             required property var modelData
                             readonly property string orderKey: String(modelData)
                             readonly property bool isAtonal: modelData === "atonal"

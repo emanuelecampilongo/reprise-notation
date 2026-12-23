@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 pragma ComponentBehavior: Bound
 import QtQuick
+import "policy.js" as Policy
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import Muse.Ui
@@ -13,6 +14,7 @@ Item {
     required property var scoreEdits
     required property var storage
     property var paletteOrderSnapshot: ({})
+    readonly property var assignedBadges: Policy.shortcutsByMark("A", paletteOrderSnapshot.value)
     property string dropSection: ""
     property string dropId: ""
     property string dropOrigin: ""
@@ -40,7 +42,7 @@ Item {
     readonly property bool range: (scoreEdits?.hasMarkRange() ?? false)
     property var selected: null
     property var favorites: []
-    property var collapsed: ({})
+    readonly property var collapsed: paletteOrderSnapshot.value?.articulationClosedGroups ?? ({})
     readonly property var hiddenGroups: paletteOrderSnapshot.value?.articulationHiddenGroups ?? ({})
     property var currentMore: null
     readonly property bool grouped: paletteOrderSnapshot.value?.articulationGrouped !== false
@@ -129,7 +131,7 @@ Item {
     function textFor(en, it) { return /^it(?:[-_]|$)/i.test(languageTag) ? it : en; }
     function idFor(row) { return row[0] + ":" + row[1]; }
     function groupFor(row) { return row[4] === 4 ? 3 : row[4]; }
-    function permitted(row) { return !range || ["articulation", "ornament", "fermata"].includes(row[0]); }
+    function permitted(row) { return !range || ["articulation", "articulationText", "ornament", "fermata", "fingering", "guitarRightFingering", "guitarLeftFingering", "stringNumber", "arpeggio", "chordLine", "tremolo"].includes(row[0]); }
     function loadFavorites() {
         const stored = storage.read().value || ({})
         const source = stored.articulationPickerFavorites
@@ -226,7 +228,7 @@ Item {
         closeMore()
         const next = Object.assign({}, collapsed)
         next[group] = !isCollapsed(group)
-        collapsed = next
+        setGroupPreference({articulationClosedGroups: next})
     }
     function setGroupPreference(patch) {
         const seen = paletteOrderSnapshot
@@ -248,6 +250,7 @@ Item {
     component ArticulationTile: RepriseUi.PaletteTile {
         id: cell
         required property var row
+        metatoolBadge: root.assignedBadges[root.idFor(row)] ?? ""
         property bool inFavorites: false
         property bool extra: false
         property bool collected: false
@@ -633,8 +636,8 @@ Item {
             font.italic: true
             visible: root.range
             text: root.range
-                ? root.textFor("Common articulations and ornaments can apply to the selected notes together. Choose a single note for fingering, arpeggios and jazz lines.",
-                               "I segni comuni e gli abbellimenti si possono applicare alle note selezionate insieme. Scegli una sola nota per diteggiature, arpeggi e linee jazz.")
+                ? root.textFor("Choose a mark to apply to the selected notes and chords.",
+                               "Scegli un segno da applicare alle note e agli accordi selezionati.")
                 : root.textFor("Choose a mark to apply to the selected note.", "Scegli un segno da applicare alla nota selezionata.")
         }
         Flickable {

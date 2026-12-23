@@ -714,7 +714,7 @@ public:
 
     void cmdEnterRest(const TDuration& d);
     void enterRest(const TDuration& d, InputState* externalInputState = nullptr);
-    void addInterval(int, const std::vector<Note*>&);
+    void addInterval(int, const std::vector<Note*>&, bool skipExistingPitch = false);
     void cmdCreateTuplet(ChordRest*, Tuplet*);
 
     bool autoLayoutEnabled() const;

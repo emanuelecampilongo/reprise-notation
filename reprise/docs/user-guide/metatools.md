@@ -12,6 +12,8 @@ Metatools associate keys with marks while their Reprise tool is active. These ar
 4. Accept to save, or cancel to keep your previous assignments.
 5. Test the key in its tool on a disposable passage. An Expressions assignment is not an Articulations assignment, even when both use the same key.
 
+A small badge shows an assigned Metatool on supported picker tiles: Articulations, dynamics in Expressions, Clef, Key Signature, Time Signature, and Repeats. Tiles without an assignment have no badge. In the inline Smart Shape panel the badges instead show fixed tool keys.
+
 **Go to Shortcuts** switches to the normal application shortcut settings. Select **Finale 27** there to use that profile; switch back to your usual profile to restore its bindings. Reprise extensions do not require changing all of your existing shortcuts.
 
 ## Metatools: assign a key and perform its gesture

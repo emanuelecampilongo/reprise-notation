@@ -6,11 +6,13 @@ import Muse.UiComponents as MuseControls
 import Muse.Ui
 import "../shared-ui" as RepriseUi
 import "../shared-ui/PaletteOrder.js" as PaletteOrder
+import "../shared-ui/MeasureMetaPolicy.js" as MeasureMeta
 
 Item {
     id: root
     required property var scoreEdits
     required property var storage
+    readonly property var assignedBadges: MeasureMeta.shortcutsById("clef", paletteSnapshot.value)
     signal finished(bool applied)
 
     implicitWidth: 384
@@ -388,6 +390,7 @@ Item {
         required property var entry
         property bool selectedTile: false
         property bool extra: false
+        metatoolBadge: root.assignedBadges[entry.id] ?? ""
         readonly property string orderKey: entry.id
         required property int index
         readonly property int columns: extra ? otherClefs.columns : primaryGrid.columns

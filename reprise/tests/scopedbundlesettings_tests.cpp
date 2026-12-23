@@ -4,6 +4,7 @@
 #include <QJSValue>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QtTest/QTest>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QCoreApplication>
@@ -816,6 +817,104 @@ TEST(ScopedBundleSettingsTests, ActualPassageCopyQmlRespectsNativeControlValues)
     EXPECT_TRUE(writes.property(0).property(0).toBool());
     EXPECT_EQ(writes.property(0).property(1).toInt(), 1);
 }
+TEST(ScopedBundleSettingsTests, ActualExpressionBadgePassesClickAndFoldKeepsConcurrentSettings)
+{
+    QTemporaryDir directory;
+    ASSERT_TRUE(directory.isValid());
+    QQuickWindow window;
+    window.resize(670, 730);
+    NativeEditorEngine fixture(&window);
+    ScopedBundleSettings settings(directory.filePath(QStringLiteral("metatools.ini")));
+    QQmlEngine::setObjectOwnership(&settings, QQmlEngine::CppOwnership);
+    ASSERT_TRUE(settings.compareAndSet(QString(), {{QStringLiteral("unrelated"), 42}}));
+    QQmlComponent component(fixture.engine(), QUrl::fromLocalFile(
+                                QStringLiteral(reprise_bridge_tests_DATA_ROOT "/../metatools/ExpressionsPicker.qml")));
+    ASSERT_TRUE(component.isReady()) << component.errorString().toStdString();
+    const QVariantMap props{{QStringLiteral("storage"), QVariant::fromValue(static_cast<QObject*>(&settings))},
+                            {QStringLiteral("scoreEdits"), QVariant::fromValue(fixture.engine()->evaluate(
+                                QStringLiteral("({canApplySelectedMark: function(){return true;}, "
+                                               "selectedTempoInfo: function(){return ({});}})")))}};
+    const auto load = [&] {
+        std::unique_ptr<QObject> object(component.createWithInitialProperties(props));
+        if (auto* item = qobject_cast<QQuickItem*>(object.get())) {
+            item->setParentItem(window.contentItem());
+            item->setSize(QSizeF(645, 700));
+            window.show();
+            QCoreApplication::processEvents();
+        }
+        return object;
+    };
+    auto editor = load();
+    auto* item = qobject_cast<QQuickItem*>(editor.get());
+    ASSERT_TRUE(item) << component.errorString().toStdString();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    QTest::qWait(180); // Allow the initial 135 ms palette-fold polish.
+    const auto findVisual = [](auto&& self, QQuickItem* parent, const QString& name) -> QQuickItem* {
+        if (parent->objectName() == name) return parent;
+        for (auto* child : parent->childItems()) {
+            if (auto* found = self(self, child, name)) return found;
+        }
+        return nullptr;
+    };
+    auto* tile = findVisual(findVisual, item, QStringLiteral("dynamic_p"));
+    ASSERT_TRUE(tile);
+    ASSERT_TRUE(tile->isEnabled()) << "The score port must supply an eligible annotation target";
+    auto* badge = findVisual(findVisual, tile, QStringLiteral("metatoolBadge"));
+    ASSERT_TRUE(badge);
+    ASSERT_TRUE(badge->isVisible());
+    EXPECT_EQ(badge->property("text").toString(), QStringLiteral("7"));
+    ASSERT_GT(badge->width(), 0);
+    ASSERT_GT(badge->height(), 0);
+    const auto click = [&](QQuickItem* target) {
+        const auto pos = target->mapToScene(QPointF(target->width() / 2, target->height() / 2));
+        EXPECT_TRUE(QRectF(0, 0, window.width(), window.height()).contains(pos));
+        SCOPED_TRACE(::testing::Message() << target->objectName().toStdString()
+            << " at " << pos.x() << "," << pos.y() << " (" << target->width() << "x" << target->height()
+            << "), active=" << window.isActive() << ", exposed=" << window.isExposed());
+        ASSERT_EQ(target->window(), &window);
+        ASSERT_TRUE(target->isVisible());
+        ASSERT_TRUE(target->isEnabled());
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier, pos.toPoint());
+        QCoreApplication::processEvents();
+    };
+    click(badge);
+    EXPECT_EQ(item->property("chosen").toString(), QStringLiteral("p"))
+        << "Badge center " << badge->mapToScene(badge->boundingRect().center()).x() << ","
+        << badge->mapToScene(badge->boundingRect().center()).y() << "; tile enabled=" << tile->isEnabled();
+
+    const auto snapshot = settings.read();
+    auto value = snapshot.value(QStringLiteral("value")).toMap();
+    value.insert(QStringLiteral("E:7"), QString());
+    value.insert(QStringLiteral("concurrent"), 17);
+    ASSERT_TRUE(settings.compareAndSet(snapshot.value(QStringLiteral("revision")).toString(), value));
+    auto* staleHeading = findVisual(findVisual, item, QStringLiteral("expressionSection_dynamic"));
+    ASSERT_TRUE(staleHeading);
+    click(staleHeading);
+    EXPECT_TRUE(item->property("orderConflict").toBool());
+    EXPECT_EQ(settings.read().value(QStringLiteral("value")).toMap(), value);
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(badge->isVisible());
+    EXPECT_TRUE(badge->property("text").toString().isEmpty());
+
+    auto* heading = findVisual(findVisual, item, QStringLiteral("expressionSection_dynamic"));
+    ASSERT_TRUE(heading);
+    ASSERT_TRUE(heading->isVisible());
+    ASSERT_TRUE(heading->isEnabled());
+    click(heading);
+    value.insert(QStringLiteral("expressionClosedGroups"), QVariantMap{{QStringLiteral("dynamic"), true}});
+    EXPECT_EQ(settings.read().value(QStringLiteral("value")).toMap(), value);
+    editor.reset();
+    editor = load();
+    item = qobject_cast<QQuickItem*>(editor.get());
+    ASSERT_TRUE(item);
+    auto* reopenedHeading = findVisual(findVisual, item, QStringLiteral("expressionSection_dynamic"));
+    ASSERT_TRUE(reopenedHeading && reopenedHeading->parentItem());
+    const auto expanded = reopenedHeading->parentItem()->property("expanded");
+    ASSERT_TRUE(expanded.isValid());
+    EXPECT_FALSE(expanded.toBool());
+}
+
+
 TEST(ScopedBundleSettingsTests, ActualIntegratedPreferencesTabsAndDialogsPreserveDurableProfile)
 {
     QTemporaryDir directory;

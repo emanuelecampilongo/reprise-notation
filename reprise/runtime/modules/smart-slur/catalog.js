@@ -1,4 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+const metatools = Object.freeze({
+    "1":"fifteenth-above", "8":"octave-above", S:"slur", P:"pedal", T:"trill",
+    A:"accelerando", R:"ritardando", I:"diminuendo-line", J:"crescendo-line",
+    M:"palm-mute", L:"plain-line"
+});
+function assigned(key) { return Object.prototype.hasOwnProperty.call(metatools, key) ? metatools[key] : ""; }
+function shortcutFor(id) { return Object.keys(metatools).filter(key => metatools[key] === id).join("/"); }
+
 // Order of the supported entries from the historical 1.2.86 Favorites and Lines/Ornaments catalog.
 function favorites() {
     return ["slur", "crescendo", "diminuendo", "crescendo-line", "diminuendo-line",
@@ -100,7 +108,7 @@ function choice(settings) {
     return supported(settings.smartShapeChoice) ? settings.smartShapeChoice : "";
 }
 
-if (typeof exports !== "undefined") exports = {all, stockRequest, favorites, supported, cleanFavorites, moveFavorite, placeFavorite, other, choice};
+if (typeof exports !== "undefined") exports = {all, stockRequest, favorites, supported, cleanFavorites, moveFavorite, placeFavorite, other, choice, assigned, shortcutFor};
 
 // The approved 1.2.86 stock palettes, projected onto the supported Shape IDs.
 // Order in each main grid follows PaletteCreator's default tree; More follows

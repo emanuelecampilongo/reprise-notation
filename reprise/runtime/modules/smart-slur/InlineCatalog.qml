@@ -381,6 +381,7 @@ ColumnLayout {
     }
 
     component Tile: Button {
+        RepriseUi.MetaToolBadge { text: Catalog.shortcutFor(cell.shapeId) }
         id: cell
         palette: root.palette
         required property string shapeId
@@ -515,6 +516,8 @@ ColumnLayout {
         }
         onClicked: {
             if (selectedFromPopup) {
+                // Arm independently of the optional promotion/favorite action.
+                root.choose(shapeId);
                 const seen = root.moreSelection;
                 root.moreSelection = seen.includes(shapeId) ? seen.filter(id => id !== shapeId) : seen.concat(shapeId);
             } else {

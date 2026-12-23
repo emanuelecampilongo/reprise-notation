@@ -40,7 +40,11 @@ struct AnchoredMark {
     mu::engraving::TextStyleType fingeringStyle() const { return m_fingeringStyle; }
     mu::engraving::TremoloType tremolo() const { return m_tremolo; }
     int quarterBpm() const { return m_quarterBpm; }
-    bool supportsRange() const { return m_kind == Kind::Articulation || m_kind == Kind::Ornament || m_kind == Kind::Fermata; }
+    bool supportsRange() const {
+        return m_kind == Kind::Articulation || m_kind == Kind::ArticulationText || m_kind == Kind::Ornament
+               || m_kind == Kind::Fermata || m_kind == Kind::Fingering || m_kind == Kind::Arpeggio
+               || m_kind == Kind::ChordLine || m_kind == Kind::Tremolo;
+    }
     bool acceptsRest() const {
         return m_kind == Kind::Fermata || m_kind == Kind::Dynamic || m_kind == Kind::ExpressionText || m_kind == Kind::QuarterTempo
                || m_kind == Kind::PlayingTechnique || m_kind == Kind::Swing;

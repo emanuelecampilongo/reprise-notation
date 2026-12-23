@@ -43,7 +43,7 @@ ColumnLayout {
     property var desktopShortcutAction
     property var desktopShortcutNavigationPanel
     readonly property var scoreDisplayColors: state.value?.scoreDisplayColors || ({})
-    readonly property bool scoreDisplayColorsEnabled: scoreDisplayColors.enabled === true
+    readonly property bool scoreDisplayColorsEnabled: ScoreDisplayColors.isEnabled(scoreDisplayColors)
     readonly property bool shortcutsCustomized: Object.keys(state.value?.scoreShortcuts || {}).length > 0
         || ["finaleSimpleLaptop", "finaleTabExtendedFrets", "finaleTabKeypad"].some(key => state.value?.[key] === true)
     function resetShortcuts() {

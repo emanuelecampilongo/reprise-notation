@@ -249,7 +249,8 @@ if (MUSE_ENABLE_UNIT_TESTS)
     set(MODULE_TEST_DATA_ROOT ${PROJECT_SOURCE_DIR}/reprise/runtime/modules/smart-slur)
     # These regression tests load the installed-style editors, including the
     # native MuseScore controls, rather than substitutes for the QML types.
-    set(MODULE_TEST_LINK Qt::Quick reprise_bridge engraving notation project
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    set(MODULE_TEST_LINK Qt::Quick Qt6::Test reprise_bridge engraving notation project
         muse_ui_qml muse_uicomponents_qml muse_graphicaleffects_qml muse_shortcuts_qml)
     include(SetupGTest)
     if (WIN32)

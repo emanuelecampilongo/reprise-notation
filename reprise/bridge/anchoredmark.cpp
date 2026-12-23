@@ -3,6 +3,7 @@
 #include "typedtempo.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <unordered_set>
@@ -349,11 +350,78 @@ std::vector<EngravingItem*> marksAtTargets(const std::vector<ChordRest*>& anchor
     };
     std::unordered_set<const Segment*> visitedSegments;
     for (auto* anchor : anchors) {
-        if (anchor->isChord()) collect(toChord(anchor)->articulations());
+        if (anchor->isChord()) {
+            auto* chord = toChord(anchor);
+            collect(chord->articulations());
+            // Fixed chord slots and note attachments are not segment annotations.
+            if (type == ElementType::ARPEGGIO) collect(std::array<EngravingItem*, 1>{chord->arpeggio()});
+            if (type == ElementType::TREMOLO_SINGLECHORD) collect(std::array<EngravingItem*, 1>{chord->tremoloSingleChord()});
+            if (type == ElementType::FINGERING) for (auto* note : chord->notes()) collect(note->el());
+        }
+        if (type == ElementType::CHORDLINE || type == ElementType::FERMATA) collect(anchor->el());
         const auto* segment = anchor->segment();
         if (segment && visitedSegments.insert(segment).second) collect(segment->annotations());
     }
     return marks;
+}
+
+// Native note drops can hit the same Chord repeatedly for a discrete
+// selection of several noteheads. A same-type tremolo drop toggles the
+// existing tremolo off, so apply chord-slot marks exactly once per chord.
+bool applyChordSlotMarks(const INotationPtr& notation, Score& score, const EngravingItem& mark,
+                         const std::vector<ChordRest*>& anchors)
+{
+    struct Pending { Chord* chord; std::unique_ptr<EngravingItem> item; };
+    std::vector<Pending> pending;
+    const auto slot = [&](Chord* chord) -> EngravingItem* {
+        if (mark.isArpeggio()) return chord->arpeggio();
+        return chord->tremoloSingleChord();
+    };
+    for (auto* anchor : anchors) {
+        if (!anchor->isChord()) continue;
+        auto* chord = toChord(anchor);
+        // Existing two-chord tremolos are a different notation operation.
+        if (mark.type() == ElementType::TREMOLO_SINGLECHORD && chord->tremoloTwoChord()) continue;
+        if (const auto* present = slot(chord)) {
+            const bool same = mark.isArpeggio()
+                              ? toArpeggio(present)->arpeggioType() == toArpeggio(&mark)->arpeggioType()
+                              : present->subtype() == mark.subtype();
+            if (same) continue;
+        }
+        auto item = std::unique_ptr<EngravingItem>(mark.clone());
+        EditData drop;
+        drop.dropElement = item.get();
+        drop.track = chord->track();
+        auto* note = chord->upNote();
+        if (note && note->acceptDrop(drop)) pending.push_back({chord, std::move(item)});
+    }
+    if (pending.empty()) return true;
+    const auto undo = notation->undoStack();
+    undo->prepareChanges(muse::TranslatableString("undoableAction", "Add chord marks"));
+    auto* tx = score.transactionManager()->currentTransaction();
+    if (!tx) {
+        undo->rollbackChanges();
+        return false;
+    }
+    std::vector<EngravingItem*> inserted;
+    inserted.reserve(pending.size());
+    for (auto& write : pending) {
+        EditData drop;
+        auto* item = write.item.release();
+        item->styleChanged();
+        drop.dropElement = item;
+        drop.track = write.chord->track();
+        write.chord->drop(*tx, drop);
+        // Chord::drop can return null even when it adds a single tremolo.
+        if (slot(write.chord) != item) {
+            undo->rollbackChanges();
+            return false;
+        }
+        inserted.push_back(item);
+    }
+    undo->commitChanges();
+    selectInsertedMarks(notation->interaction(), inserted);
+    return true;
 }
 
 bool applyGroupPaletteMark(const INotationPtr& notation, EngravingItem* mark)
@@ -371,6 +439,7 @@ bool applyGroupPaletteMark(const INotationPtr& notation, EngravingItem* mark)
                        : item->isChordRest() ? toChordRest(item) : nullptr;
         if (anchor && anchor->score() == score && seen.insert(anchor).second) anchors.push_back(anchor);
     }
+    if (mark->isArpeggio() || mark->type() == ElementType::TREMOLO_SINGLECHORD) return applyChordSlotMarks(notation, *score, *mark, anchors);
     const auto previous = marksAtTargets(anchors, mark->type());
     const std::unordered_set<EngravingItem*> existing(previous.begin(), previous.end());
     const auto revision = undo->currentStateIndex();

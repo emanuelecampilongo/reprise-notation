@@ -58,6 +58,8 @@ public:
     Q_INVOKABLE void clearChordAnchor();
     Q_INVOKABLE int copyMarkingsTo(qreal x, qreal y, bool articulations, bool dynamics);
     Q_INVOKABLE bool previewRangeCopyAt(qreal x, qreal y);
+    Q_INVOKABLE bool previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial);
+    Q_INVOKABLE bool commitNativeAlignedCopyAt(qreal x, qreal y);
     Q_INVOKABLE bool previewMeasureAlignedRangeCopyAt(qreal x, qreal y);
     Q_INVOKABLE bool previewFilteredRangeCopyAt(qreal x, qreal y);
     Q_INVOKABLE bool commitRangeCopyAt(qreal x, qreal y);
@@ -182,6 +184,7 @@ private:
     std::optional<CopyArea> m_copySource;
     std::optional<CopyArea> m_copyTarget;
     std::optional<uint64_t> m_copyRevision;
+    bool m_nativeAlignedCopy = false;
     std::optional<PassageEditorRequest> m_passageEditorRequest;
     std::optional<NotationAnchors::RhythmAnchor> m_target;
     std::optional<NotationAnchors::OnsetAnchor> m_onsetOrigin;
@@ -221,7 +224,7 @@ public:
     bool key(const QKeyEvent& event) override;
     bool profileNoteKey(const QKeyEvent& event, bool allowCursorTarget);
     bool ownsScopedInputDialog() const { return bool(m_inputArticulationChooserLifetime) || m_rhythmicDialogActive; }
-    bool profileEntryCommand(const QKeyEvent& event, bool selectionMode = false);
+    bool profileEntryCommand(const QKeyEvent& event, bool selectionMode = false, bool pointerRelease = false);
     bool profileNoteInputPointer(const QEvent& event, bool allowStart);
     bool profileAuditionKey(const QKeyEvent& event);
     bool isProfileAuditionTracking() const { return m_profilePointerTimer.isActive(); }

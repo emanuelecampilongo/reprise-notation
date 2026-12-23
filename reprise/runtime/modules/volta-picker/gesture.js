@@ -2,15 +2,7 @@
 let press = null;
 let remembered = false;
 let held = "";
-// Validated native equivalents only: no arbitrary playback destination.
-const metatools = Object.freeze({
-    "1":["jump","dc-fine"], "2":["jump","dc-coda"],
-    "3":["jump","ds-fine"], "4":["jump","ds-coda"],
-    F:["marker","fine"], C:["marker","codab"], S:["marker","segno"]
-});
-function assigned(key) {
-    return Object.prototype.hasOwnProperty.call(metatools, key) ? metatools[key] : null;
-}
+const assigned = require("./catalog.js").assigned;
 function key(phase, logicalKey, plain, keypad, repeat) {
     if (phase === "release") {
         if (held !== logicalKey) return false;

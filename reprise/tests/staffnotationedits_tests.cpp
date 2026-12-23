@@ -5,7 +5,9 @@
 #include <map>
 #include <QDir>
 
+#include "engraving/dom/arpeggio.h"
 #include "engraving/dom/chord.h"
+#include "engraving/dom/tremolosinglechord.h"
 #include "engraving/dom/excerpt.h"
 #include "engraving/dom/input.h"
 #include "engraving/editing/transaction/undostack.h"
@@ -25,8 +27,12 @@
 #include "engraving/dom/rest.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/staff.h"
+#include "engraving/dom/system.h"
 #include "engraving/dom/timesig.h"
 #include "engraving/tests/utils/scorerw.h"
+#include "global/modularity/ioc.h"
+#include "notation/internal/notation.h"
+#include "notation/tests/mocks/notationconfigurationmock.h"
 #include "notation/internal/notationundostack.h"
 #include "notation/tests/mocks/notationelementsmock.h"
 #include "notation/tests/mocks/notationinteractionmock.h"
@@ -101,6 +107,137 @@ protected:
     std::shared_ptr<NiceMock<NotationSelectionMock> > selection = std::make_shared<NiceMock<NotationSelectionMock> >();
 };
 
+TEST(StaffCopyTargetTests, InterstaffPointResolvesWholeMeasureAndRejectsAnOverlappingOrOutOfScoreTarget)
+{
+    const std::unique_ptr<MasterScore> score(ScoreRW::readScore(muse::String(u"spanners_data/glissando01.mscx")));
+    ASSERT_TRUE(score);
+    ASSERT_EQ(score->nstaves(), 2u);
+    const auto* a = score->firstMeasure();
+    const auto* b = a ? a->nextMeasure() : nullptr;
+    ASSERT_TRUE(a && b && b->system());
+    const auto* system = b->system();
+    const auto topBounds = system->staff(0)->bbox().translated(system->canvasPos());
+    const auto secondBounds = system->staff(1)->bbox().translated(system->canvasPos());
+    ASSERT_GT(secondBounds.top(), topBounds.bottom());
+    const auto x = b->canvasBoundingRect().center().x();
+    const muse::PointF between(x, topBounds.bottom() + (secondBounds.top() - topBounds.bottom()) * 0.4);
+    const CopyArea source{a->tick(), a->ticks(), 0, 2};
+    const CopyArea target{b->tick(), a->ticks(), 0, 2};
+    EXPECT_EQ(measureAlignedCopyTargetAt(*score, source, between, CopyAlignment::WholeMeasures), std::optional(target));
+    EXPECT_EQ(measureAlignedCopyTargetAt(*score, source, between, CopyAlignment::PreserveBeatOffsets), std::optional(target));
+    const muse::PointF lowerStaff(x, secondBounds.center().y());
+    EXPECT_FALSE(measureAlignedCopyTargetAt(*score, source, lowerStaff, CopyAlignment::WholeMeasures));
+    const muse::PointF inSource(a->canvasBoundingRect().center().x(), topBounds.center().y());
+    EXPECT_FALSE(measureAlignedCopyTargetAt(*score, source, inSource, CopyAlignment::WholeMeasures));
+    const muse::PointF outside(-100, -100);
+    EXPECT_FALSE(measureAlignedCopyTargetAt(*score, source, outside, CopyAlignment::WholeMeasures));
+}
+
+TEST_F(StaffNotationEditsTests, NativeAlignedCopyDelegatesOnlyAnUnchangedEligibleRangeAndCleansUpFailure)
+{
+    const auto* a = score->firstMeasure();
+    const auto* b = a ? a->nextMeasure() : nullptr;
+    ASSERT_TRUE(a && b && b->system() && b->system()->staff(0));
+    const auto offset = Fraction(5, 8);
+    const auto length = Fraction(1, 8);
+    const CopyArea src{a->tick() + offset, length, 0, 1};
+    const CopyArea dst{b->tick() + offset, length, 0, 1};
+    const auto undoBefore = undo->currentStateIndex();
+    const muse::PointF position(b->canvasBoundingRect().center().x(),
+                                b->system()->staff(0)->bbox().center().y() + b->system()->canvasPos().y());
+    const auto range = std::make_shared<NiceMock<NotationSelectionRangeMock>>();
+    ON_CALL(*selection, isRange()).WillByDefault(Return(true));
+    ON_CALL(*selection, canCopy()).WillByDefault(Return(muse::make_ok()));
+    ON_CALL(*selection, range()).WillByDefault(Return(range));
+    ON_CALL(*range, startTick()).WillByDefault(Return(src.tick));
+    ON_CALL(*range, endTick()).WillByDefault(Return(src.tick + src.length));
+    ON_CALL(*range, startStaffIndex()).WillByDefault(Return(staff_idx_t(0)));
+    ON_CALL(*range, endStaffIndex()).WillByDefault(Return(staff_idx_t(1)));
+    auto* start = score->tick2segment(src.tick, false, SegmentType::ChordRest);
+    auto* end = score->tick2segment(src.tick + length, false, SegmentType::ChordRest);
+    ASSERT_TRUE(start && end);
+    score->selection().setRange(start, end, 0, 1);
+    score->selection().updateSelectedElements();
+    const auto data = score->selection().mimeData();
+    ASSERT_FALSE(data.empty());
+    ON_CALL(*selection, mimeData()).WillByDefault(Return(data));
+
+    EXPECT_EQ(nativeCopyableRange(notation, CopyAlignment::PreserveBeatOffsets), std::optional(src));
+    EXPECT_FALSE(nativeCopyableRange(notation, CopyAlignment::WholeMeasures));
+    EXPECT_EQ(nativeAlignedCopyTargetAt(*score, src, position), std::optional(dst));
+    EXPECT_EQ(undo->currentStateIndex(), undoBefore);
+    EXPECT_CALL(*interaction, startDropRange(src.tick, src.length, src.staff, src.staves, true)).Times(0);
+    EXPECT_FALSE(dropNativeAlignedCopy(notation, src, dst, position, CopyAlignment::WholeMeasures));
+    EXPECT_FALSE(dropNativeAlignedCopy(notation, src, src, position, CopyAlignment::PreserveBeatOffsets));
+    EXPECT_FALSE(dropNativeAlignedCopy(notation, {src.tick + length, length, 0, 1}, dst,
+                                      position, CopyAlignment::PreserveBeatOffsets));
+    ::testing::Mock::VerifyAndClearExpectations(interaction.get());
+
+    ::testing::InSequence order;
+    EXPECT_CALL(*interaction, startDropRange(src.tick, src.length, src.staff, src.staves, true)).WillOnce(Return(true));
+    EXPECT_CALL(*interaction, dropRange(data.toQByteArrayNoCopy(), position, false)).WillOnce(Return(false));
+    EXPECT_CALL(*interaction, endDrop());
+    EXPECT_FALSE(dropNativeAlignedCopy(notation, src, dst, position, CopyAlignment::PreserveBeatOffsets));
+    EXPECT_EQ(undo->currentStateIndex(), undoBefore);
+}
+
+TEST_F(StaffNotationEditsTests, NativeAlignedCopyThroughNotationPreservesOffsetAndUsesOneUndo)
+{
+    auto* a = score->firstMeasure();
+    auto* b = a ? a->nextMeasure() : nullptr;
+    ASSERT_TRUE(a && b && b->system() && b->system()->staff(0));
+    const auto offset = Fraction(5, 8);
+    const auto length = Fraction(1, 8);
+    const CopyArea src{a->tick() + offset, length, 0, 1};
+    const CopyArea dst{b->tick() + offset, length, 0, 1};
+    auto* start = score->tick2segment(src.tick, false, SegmentType::ChordRest);
+    auto* end = score->tick2segment(src.tick + length, false, SegmentType::ChordRest);
+    ASSERT_TRUE(start && end && start->element(0) && start->element(0)->isChord());
+    const int pitch = toChord(start->element(0))->upNote()->pitch();
+    score->selection().setRange(start, end, 0, 1);
+    score->selection().updateSelectedElements();
+    // The test runner initializes engraving but not the notation module.
+    // The real Notation constructor subscribes to canvasOrientation().
+    struct ScopedNotationConfiguration {
+        const std::string module = "reprise-native-copy-test";
+        bool ownsExport = false;
+
+        ScopedNotationConfiguration()
+        {
+            auto* ioc = muse::modularity::globalIoc();
+            if (!ioc->resolve<INotationConfiguration>(module)) {
+                ioc->registerExport<INotationConfiguration>(module,
+                    std::make_shared<NiceMock<NotationConfigurationMock>>());
+                ownsExport = true;
+            }
+        }
+
+        ~ScopedNotationConfiguration()
+        {
+            if (ownsExport) {
+                muse::modularity::globalIoc()->unregister<INotationConfiguration>(module);
+            }
+        }
+    } configuration;
+    ASSERT_TRUE(muse::modularity::globalIoc()->resolve<INotationConfiguration>(configuration.module));
+    auto real = std::make_shared<Notation>(nullptr, score->iocContext(), score.get());
+    const auto nativeUndo = real->undoStack();
+    const auto before = nativeUndo->currentStateIndex();
+    const muse::PointF position(b->canvasBoundingRect().center().x(),
+                                b->system()->staff(0)->bbox().center().y() + b->system()->canvasPos().y());
+    ASSERT_EQ(nativeCopyableRange(real, CopyAlignment::PreserveBeatOffsets), std::optional(src));
+    ASSERT_EQ(nativeAlignedCopyTargetAt(*score, src, position), std::optional(dst));
+    ASSERT_TRUE(dropNativeAlignedCopy(real, src, dst, position, CopyAlignment::PreserveBeatOffsets));
+    const auto* pasted = score->tick2segment(dst.tick, false, SegmentType::ChordRest);
+    ASSERT_TRUE(pasted && pasted->element(0) && pasted->element(0)->isChord());
+    EXPECT_EQ(toChord(pasted->element(0))->upNote()->pitch(), pitch);
+    EXPECT_EQ(toChord(pasted->element(0))->ticks(), length);
+    EXPECT_EQ(nativeUndo->currentStateIndex(), before + 1);
+    nativeUndo->undo(nullptr);
+    EXPECT_EQ(nativeUndo->currentStateIndex(), before);
+    EXPECT_FALSE(score->tick2segment(dst.tick, false, SegmentType::ChordRest));
+}
+
 TEST_F(StaffNotationEditsTests, PartialMeasureCopyPreservesBeatOffsetAndUndoIntoAnUnsplitRest)
 {
     auto* a = score->firstMeasure();
@@ -126,6 +263,11 @@ TEST_F(StaffNotationEditsTests, PartialMeasureCopyPreservesBeatOffsetAndUndoInto
     EXPECT_FALSE(measureAlignedCopyTarget(*score, {a->tick() + Fraction(1, 4), length, 0, 1},
                                                  b->tick(), 0, CopyAlignment::PreserveBeatOffsets));
     EXPECT_EQ(measureAlignedCopyTarget(*score, src, b->tick(), 0, CopyAlignment::PreserveBeatOffsets), std::optional(dst));
+    ASSERT_TRUE(b->system() && b->system()->staff(0));
+    const muse::PointF point(b->canvasBoundingRect().center().x(), b->system()->staff(0)->bbox().center().y()
+                              + b->system()->canvasPos().y());
+    EXPECT_EQ(measureAlignedCopyTargetAt(*score, src, point, CopyAlignment::PreserveBeatOffsets), std::optional(dst));
+    EXPECT_FALSE(measureAlignedCopyTargetAt(*score, src, point, CopyAlignment::WholeMeasures));
     EXPECT_FALSE(score->tick2segment(dst.tick, false, SegmentType::ChordRest));
     EXPECT_EQ(undo->currentStateIndex(), undoBefore); // Preview wrote nothing.
 
@@ -1652,6 +1794,72 @@ TEST_F(StaffNotationEditsTests, GroupArticulationSelectsOnlyNewMarksAndReportsEl
     undo->undo(nullptr);
     EXPECT_EQ(seeded->hasArticulation(sample), sample);
     for (size_t i = 1; i < notes.size(); ++i) EXPECT_FALSE(toNote(notes[i])->chord()->hasArticulation(sample));
+}
+
+TEST_F(StaffNotationEditsTests, MultiNoteChordSlotMarksApplyOnceAndSelectOnlyNewMarks)
+{
+    score.reset(ScoreRW::readScore(muse::String(u"all_elements_data/moonlight.mscx")));
+    ASSERT_TRUE(score);
+    source.value = score.get();
+    ON_CALL(*elements, msScore()).WillByDefault(Return(score.get()));
+
+    std::vector<Chord*> chords;
+    for (auto* bar = score->firstMeasure(); bar && chords.size() < 3; bar = bar->nextMeasure()) {
+        for (auto* segment = bar->first(); segment && chords.size() < 3; segment = segment->next()) {
+            auto* entry = segment->element(0);
+            if (!entry || !entry->isChord()) continue;
+            auto* chord = toChord(entry);
+            if (!chord->arpeggio() && !chord->tremoloSingleChord() && !chord->tremoloTwoChord()) chords.push_back(chord);
+        }
+    }
+    ASSERT_EQ(chords.size(), 3u);
+    std::vector<EngravingItem*> selected{chords[0]->upNote(), chords[1]->upNote(), chords[1]->upNote(), chords[2]->upNote()};
+    ON_CALL(*selection, elements()).WillByDefault(::testing::ReturnRef(selected));
+    EXPECT_CALL(*interaction, applyPaletteElement(::testing::_, ::testing::_)).Times(0);
+    for (const auto& test : {std::pair{QStringLiteral("arpeggio"), QStringLiteral("up")},
+                             std::pair{QStringLiteral("tremolo"), QStringLiteral("16")}}) {
+        const auto mark = AnchoredMark::parse(test.first, test.second);
+        ASSERT_TRUE(mark && mark->supportsRange());
+        const auto slot = [&](Chord* chord) -> EngravingItem* {
+            if (test.first == QStringLiteral("arpeggio")) return chord->arpeggio();
+            return chord->tremoloSingleChord();
+        };
+        selected = {chords[0]->upNote()};
+        const auto initial = undo->currentStateIndex();
+        EXPECT_FALSE(applySelectedAnchoredMark(notation, *mark, true));
+        EXPECT_EQ(undo->currentStateIndex(), initial);
+        EXPECT_EQ(slot(chords[0]), nullptr);
+        selected.push_back(chords[0]->upNote());
+        EXPECT_CALL(*interaction, select(::testing::_, SelectType::REPLACE, staff_idx_t(0)))
+            .WillOnce([&](const std::vector<EngravingItem*>& marks, SelectType, staff_idx_t) {
+                EXPECT_EQ(marks, (std::vector<EngravingItem*>{slot(chords[0])}));
+                return muse::make_ok();
+            });
+        ASSERT_TRUE(applySelectedAnchoredMark(notation, *mark, true));
+        ASSERT_EQ(undo->currentStateIndex(), initial + 1);
+        auto* existing = slot(chords[0]);
+        ASSERT_NE(existing, nullptr);
+        selected = {chords[0]->upNote(), chords[1]->upNote(), chords[1]->upNote(), chords[2]->upNote()};
+        EXPECT_CALL(*interaction, select(::testing::_, SelectType::REPLACE, staff_idx_t(0)))
+            .WillOnce([&](const std::vector<EngravingItem*>& marks, SelectType, staff_idx_t) {
+                EXPECT_EQ(marks, (std::vector<EngravingItem*>{slot(chords[1]), slot(chords[2])}));
+                return muse::make_ok();
+            });
+        const auto revision = undo->currentStateIndex();
+        ASSERT_TRUE(applySelectedAnchoredMark(notation, *mark, true));
+        EXPECT_EQ(undo->currentStateIndex(), revision + 1);
+        for (auto* chord : chords) EXPECT_NE(slot(chord), nullptr);
+        ASSERT_TRUE(applySelectedAnchoredMark(notation, *mark, true)); // Existing marks stay untouched.
+        EXPECT_EQ(undo->currentStateIndex(), revision + 1);
+        undo->undo(nullptr);
+        EXPECT_EQ(undo->currentStateIndex(), revision);
+        EXPECT_EQ(slot(chords[0]), existing);
+        EXPECT_EQ(slot(chords[1]), nullptr);
+        EXPECT_EQ(slot(chords[2]), nullptr);
+        undo->undo(nullptr);
+        EXPECT_EQ(undo->currentStateIndex(), initial);
+        for (auto* chord : chords) EXPECT_EQ(slot(chord), nullptr);
+    }
 }
 
 TEST_F(StaffNotationEditsTests, FermataCanAttachToWholeMeasureRest)

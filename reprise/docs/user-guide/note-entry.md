@@ -4,7 +4,7 @@
 
 ## Enter notes with Simple Entry or Speed Entry
 
-With the Finale 27 profile, score focus, and no active entry tool, press **Num+1–8** (with Num Lock on) from **Selection** to enter Simple Entry with that duration ready. This does not insert a note or change the duration of a selected note. Other tools and conflicting personalized shortcuts keep their own bindings.
+With the **Finale 27** profile, score focus, and no active note-entry mode, press **Num+1-8** with Num Lock on from **Selection** or a supported Reprise score tool to arm **Simple Entry** with that duration. This does not insert a note or change written durations. With an eligible range selected, Simple Entry starts at its first eligible note or rest. If no safe starting point is available, the shortcut leaves the score unchanged. Conflicting personalized shortcuts keep their existing bindings.
 
 The **Finale 27** shortcut profile adds contextual controls. It does not replace the ordinary MuseScore workflow or reproduce every Finale command. Open **Preferences > Shortcuts** to check the active profile. Keep the score focused when trying the examples; a text field, another tool or a dialog can have a different key map.
 
@@ -17,7 +17,11 @@ Use the ordinary MuseScore note-input controls for Simple Entry. A key can prepa
 | Numeric keypad **1–8** with Num Lock on | Prepare 64th, 32nd, 16th, eighth, quarter, half, whole and double whole, respectively. | Use the number row for duration entry in the laptop workflow. |
 | Top row **0–8** | Plain digits are not the standard duration row. In note input, **Ctrl+Alt+Shift+0–8** is the dedicated duration chord, from 128th to double whole. | Plain **0–8** prepare durations, from 128th to double whole. |
 | **Num+9** | Fit a triplet into the selected note or rest's existing duration. Distinct from native **Ctrl+3**. | Check the active binding in **Shortcuts**; do not assume top-row and keypad behavior are identical. |
-| Top-row **7** / **Shift+7** on an Italian keyboard | With a note selected, add an octave above/below respectively. | Top-row digits are used by the laptop duration layer instead. |
+| Top-row **7** / **Shift+7** on an Italian keyboard | With a note selected, add a seventh above/below respectively. | Top-row digits are used by the laptop duration layer instead. |
+
+**Add octaves to a selection.** Select a chord, several notes, or a passage on standard pitched staves. In **Selection** or **Simple Entry**, the standard Finale 27 profile uses top-row **8** for an octave above and **Shift+8** for an octave below. Top-row **7** and **Shift+7** add a seventh, including on the Italian keyboard. The laptop layer uses **F8** / **Shift+F8**. These are not keypad commands; custom shortcuts can take precedence.
+
+One **Undo** removes the batch additions. Originals stay in place. A complete tie can be copied from any selected member of the tie, including a continuation. A chain is skipped if its destination pitch already exists or it cannot be copied intact. The batch command does not apply to selections containing unsupported notes, such as grace notes or notes on percussion, tablature or shared parts.
 
 Turn on **Laptop keys for Finale 27 Simple Entry** in Reprise preferences if you want the laptop layer. This option does not change Speed Entry or assign a new MIDI device. If a number types a fret, you are in a tablature context, not the pitched-staff example above.
 
@@ -60,7 +64,7 @@ The device selection belongs to the normal app preferences; the Reprise setting 
 
 | Zone | What to identify | Typical failure |
 | --- | --- | --- |
-| Main number row | Standard or laptop Simple layer; context-sensitive modifiers | A 7 can add an octave on the verified Italian standard layout, not select a duration. |
+| Main number row | Standard or laptop Simple layer; context-sensitive modifiers | A 7 adds a seventh in the standard layer, not a duration. |
 | Numeric keypad | Num Lock, active tool and whether tablature keypad input is enabled | The same digit may mean a duration, fret number, triplet command, or another native shortcut. |
 | Modifier keys | Physical left Alt vs AltGr; score focus | AltGr is not the multiple-copy or Italian sharp modifier. |
 | Existing score selection | Note, rest, chord, staff range, or no selection | A selected-entry command is not interchangeable with changing a pending value. |

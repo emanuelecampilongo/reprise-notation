@@ -96,6 +96,8 @@ test("ships reader metadata and pinned notices only on explicit private staging"
     const defaultManifest = JSON.parse(fs.readFileSync(path.join(ordinary, "bundle/manifest.json")));
     assert.ok(fs.statSync(path.join(optIn, "bundle/manifest.json")).size <= 16384);
     assert.ok(fs.statSync(path.join(optIn, "bundle/volta-picker/CustomEnding.qml")).isFile());
+    assert.ok(fs.statSync(path.join(optIn, "bundle/volta-picker/catalog.js")).isFile());
+    assert.ok(fs.statSync(path.join(optIn, "bundle/shared-ui/MetaToolBadge.qml")).isFile());
     const review = JSON.parse(fs.readFileSync(path.join(optIn, "review.json")));
     assert.equal(defaultManifest.contributes["reprise.reader.v1"], undefined);
     assert.equal(fs.existsSync(path.join(ordinary, "bundle/notices")), false);

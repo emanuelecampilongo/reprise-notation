@@ -6,6 +6,7 @@
 
 #include "markmarqueehit.h"
 #include "hovercursorartwork.h"
+#include "declaredscoredisplaycolors.h"
 #include "notation/internal/scopedbooleansettingoverride.h"
 #include <QJSEngine>
 
@@ -16,6 +17,26 @@
 
 namespace reprise {
 namespace {
+TEST(DeclaredScoreDisplayColorsTests, ManifestDefaultHonorsExplicitChoiceAndRejectsInvalidDeclaration)
+{
+    using muse::Val;
+    muse::extensions::Manifest manifest;
+    manifest.contributes["scoreDisplayColors"] = { {
+        {"id", Val("expressions")}, {"color", Val("#34705C")},
+        {"types", Val(muse::ValList{ Val("Dynamic") })} } };
+    EXPECT_FALSE(DeclaredScoreDisplayColors::from(manifest, {}));
+    EXPECT_TRUE(DeclaredScoreDisplayColors::from(manifest, {{"enabled", true}}));
+    manifest.contributes["scoreDisplayColorsDefault"] = { {{"enabled", Val(true)}} };
+    EXPECT_TRUE(DeclaredScoreDisplayColors::from(manifest, {}));
+    EXPECT_TRUE(DeclaredScoreDisplayColors::from(manifest, {{"enabled", true}}));
+    EXPECT_FALSE(DeclaredScoreDisplayColors::from(manifest, {{"enabled", false}}));
+    EXPECT_FALSE(DeclaredScoreDisplayColors::from(manifest, {{"enabled", QStringLiteral("true")}}));
+    manifest.contributes["scoreDisplayColorsDefault"] = { {{"enabled", Val("true")}} };
+    EXPECT_FALSE(DeclaredScoreDisplayColors::from(manifest, {}));
+    manifest.contributes["scoreDisplayColorsDefault"] = { {{"enabled", Val(false)}} };
+    EXPECT_FALSE(DeclaredScoreDisplayColors::from(manifest, {}));
+}
+
 TEST(MarkMarqueeHitTests, AvoidsUnneededGeometryAndPreservesContainmentRules)
 {
     const QRectF target(0, 0, 10, 10);

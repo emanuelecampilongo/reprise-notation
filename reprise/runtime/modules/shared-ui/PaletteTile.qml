@@ -12,6 +12,8 @@ MuseControls.FlatButton {
     margins: 0
     drawFocusBorderInsideRect: true
     iconColor: ui.theme.fontPrimaryColor
+    property string metatoolBadge: ""
+    MetaToolBadge { text: tile.metatoolBadge }
     property bool subtleGrid: false
     property bool popupTrigger: false
     property bool dropTarget: false

@@ -57,6 +57,8 @@ For copyable calls and context, start with [Callable Reprise examples](callable-
     Q_INVOKABLE bool hasChordAnchor() const
     Q_INVOKABLE void clearChordAnchor()
     Q_INVOKABLE int copyMarkingsTo(qreal x, qreal y, bool articulations, bool dynamics)
+    Q_INVOKABLE bool previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial)
+    Q_INVOKABLE bool commitNativeAlignedCopyAt(qreal x, qreal y)
     Q_INVOKABLE bool previewRangeCopyAt(qreal x, qreal y)
     Q_INVOKABLE bool previewMeasureAlignedRangeCopyAt(qreal x, qreal y)
     Q_INVOKABLE bool previewFilteredRangeCopyAt(qreal x, qreal y)

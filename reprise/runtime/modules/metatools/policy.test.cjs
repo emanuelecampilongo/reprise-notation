@@ -24,6 +24,15 @@ function store(start = {}) {
         writes: () => writes
     };
 }
+test("palette badge honors effective assignments and disabled contexts", () => {
+    assert.equal(p.shortcutsByMark("A", {})["articulation:articStaccatoAbove"], "S");
+    const custom = p.shortcutsByMark("A", {"A:S":"", "A:H":"S"});
+    assert.equal(custom["articulation:articStaccatoAbove"], "H");
+    assert.equal(p.shortcutsByMark("A", {"!A":false})["articulation:articStaccatoAbove"], undefined);
+    assert.equal(p.shortcutsByMark("E", {})["dynamic:mf"], "5");
+    assert.ok(p.agogicTexts().includes("rall.") && p.agogicTexts().includes("rit."));
+});
+
 test("factory maps, free slots and context-isolated identifiers", () => {
     assert.equal(p.rows("A", {}, true).length, 13);
     assert.equal(p.rows("E", {}, true).length, 11);
@@ -506,7 +515,7 @@ test("Expression marquee applies a held metatool once per target staff, not once
 test("articulation lasso only selects allowed marks and Delete is consumed without falling through to note deletion", () => {
     const tool = gesture("A");
     const calls = [];
-    const families = ["articulation", "ornament", "fermata", "fingering"];
+    const families = ["articulation", "ornament", "fermata", "fingering", "Arpeggio", "TremoloSingleChord", "ChordLine"];
     const host = {
         storedSettings: () => ({}), platformDragDistance: () => 6,
         rememberScoreRangeAt: () => false,
@@ -635,7 +644,7 @@ test("the addition cursor is a read-only hint and respects click preferences", (
     const articulation = script.exports.create("A");
     const expression = script.exports.create("E");
     assert.deepEqual(json(articulation.additionCursor({})), {
-        types: ["articulation", "ornament", "fermata", "fingering"], onlyUnmarked: true,
+        types: ["articulation", "ornament", "fermata", "fingering", "Arpeggio", "TremoloSingleChord", "ChordLine"], onlyUnmarked: true,
         artwork: {size: 32, hotX: 16, hotY: 16,
             segments: [[16, 9, 16, 23], [9, 16, 23, 16]],
             strokes: [{color: "#f9f9f9", width: 5.8}, {color: "#292b2e", width: 4}, {color: "#ec792d", width: 2.4}]}

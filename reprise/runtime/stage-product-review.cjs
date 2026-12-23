@@ -10,7 +10,7 @@ const {composePlan} = require("./compose-product-manifest.cjs");
 // This is the packaged runtime inventory. It deliberately excludes test and
 // reference sources, reader prototypes, alternate MIDI policies and images.
 const runtimeFiles = Object.freeze({
-    "shared-ui": ["ActionButton.qml", "CheckToggle.qml", "PreferenceTable.qml", "ChoiceAssignmentDialog.qml", "PaletteTile.qml", "PaletteOrder.js", "PaletteReorderDrag.qml", "PalettePreviewShift.qml", "MeasureMetaPolicy.js"],
+    "shared-ui": ["ActionButton.qml", "CheckToggle.qml", "PreferenceTable.qml", "ChoiceAssignmentDialog.qml", "PaletteTile.qml", "MetaToolBadge.qml", "PaletteOrder.js", "PaletteReorderDrag.qml", "PalettePreviewShift.qml", "MeasureMetaPolicy.js"],
     "product-info": ["About.qml", "ProductPreferences.qml", "IntegratedPreferences.qml", "score-display-colors.js", "normal-mode.js", "normal-mode.png",
         "finale-pointer.js", "finale-pointer-policy.js", "score-shortcuts.js", "selected-tab-edit.js", "PassageCopy.qml", "finale-beam-policy.js", "backward-tie.js", "tie-direction.js",
         "sticky-articulation-policy.js", "sticky-articulation-routing.js", "StickyArticulationPicker.qml"],
@@ -22,7 +22,7 @@ const runtimeFiles = Object.freeze({
     "smart-slur": ["catalog.js", "Catalog.qml", "InlineCatalog.qml", "ShapePreview.qml", "exit.js", "gesture.js", "toolbar.js"],
     metatools: ["actions.js", "articulations.js", "ArticulationsPicker.qml", "Assignments.qml", "MeasureAssignments.qml", "Audition.qml", "expressions.js",
         "ExpressionsPicker.qml", "gesture.js", "policy.js", "PreferencesSection.qml", "play-from-point.js", "scrub-audition.js", "strings.js"],
-    "volta-picker": ["arm.js", "gesture.js", "choose.js", "Picker.qml", "CustomEnding.qml", "quick-actions.js",
+    "volta-picker": ["arm.js", "gesture.js", "catalog.js", "choose.js", "Picker.qml", "CustomEnding.qml", "quick-actions.js",
         "quick-simple.js", "quick-pair.js", "quick-start.js", "quick-end.js", "quick-end-start.js", "quick-custom.js"],
     "mark-copy": ["articulations.js", "dynamics.js", "both.js", "gesture.js", "range.js", "Range.qml", "point.js", "range-at-point.js"]
 });

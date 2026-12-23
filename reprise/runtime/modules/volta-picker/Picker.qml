@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import QtQuick
+import "catalog.js" as MetaTools
 import QtQuick.Window
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -361,6 +362,7 @@ Item {
     component NotationTile: RadioButton {
         id: tile
         required property var option
+        RepriseUi.MetaToolBadge { text: MetaTools.shortcutFor(tile.option.kind, tile.option.id) }
         readonly property string graphic: option.graphic || option.id || ""
         property bool compact: !!option.kind
         readonly property var stockArt: root.stockRepeatArt(option)

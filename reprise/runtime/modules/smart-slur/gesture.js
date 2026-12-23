@@ -18,14 +18,7 @@ const shapeTypes = ["SlurSegment", "HairpinSegment", "OttavaSegment", "TrillSegm
     "VibratoSegment", "PalmMuteSegment", "TextLineSegment", "PedalSegment", "GlissandoSegment",
     "GradualTempoChangeSegment"];
 // Only documented slots whose Reprise spans preserve the intended notation.
-const metatools = Object.freeze({
-    "1":"fifteenth-above", "8":"octave-above", S:"slur", P:"pedal", T:"trill",
-    A:"accelerando", R:"ritardando", I:"diminuendo-line", J:"crescendo-line",
-    M:"palm-mute", L:"plain-line"
-});
-function assigned(key) {
-    return Object.prototype.hasOwnProperty.call(metatools, key) ? metatools[key] : "";
-}
+const assigned = catalog.assigned;
 function behavior(host, setting) {
     return typeof host.bundlePreferenceEnabled !== "function" || host.bundlePreferenceEnabled("finaleBehaviors." + setting);
 }

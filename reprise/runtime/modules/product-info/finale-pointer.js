@@ -17,17 +17,17 @@ const policy = create({
     previewCopy(x, y, action) {
         const settings = portSettings(host);
         if (!behaviorEnabled(settings, "measureCopyGestures")) return null;
-        const accepted = action === "copy" && behaviorEnabled(settings, "partialCtrlClickCopy")
-            ? host.previewMeasureAlignedRangeCopyAt(x, y)
+        const accepted = action === "copy"
+            ? host.previewNativeAlignedCopyAt(x, y, behaviorEnabled(settings, "partialCtrlClickCopy"))
             : action === "filtered" ? host.previewFilteredRangeCopyAt(x, y) : host.previewRangeCopyAt(x, y);
         return accepted ? {x, y} : null;
     },
     sameDestination(target, x, y) {
-        // Copy rechecks the exact destination inside commitRangeCopyAt.
+        // Copy rechecks the exact destination inside commitNativeAlignedCopyAt.
         // Playback uses the still-live onset captured on press.
         return Math.abs(x-target.x) + Math.abs(y-target.y) < host.platformDragDistance();
     },
-    copy() { host.commitRangeCopyAt(release.x, release.y); },
+    copy() { host.commitNativeAlignedCopyAt(release.x, release.y); },
     copyDialog(action) {
         host.requestPassageCopyEditor(release.x, release.y, "PassageCopy.qml", "Passage copy", action === "filtered");
     },

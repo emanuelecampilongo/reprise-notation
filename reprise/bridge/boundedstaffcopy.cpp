@@ -2,6 +2,7 @@
 #include "boundedstaffcopy.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <set>
 
@@ -12,6 +13,7 @@
 #include "engraving/dom/measure.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/note.h"
+#include "engraving/dom/page.h"
 #include "engraving/dom/rest.h"
 #include "engraving/dom/spanner.h"
 #include "engraving/dom/spannermap.h"
@@ -23,6 +25,8 @@
 #include "engraving/dom/score.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/staff.h"
+#include "engraving/dom/system.h"
+#include "engraving/dom/utils.h"
 #include "engraving/editing/paste.h"
 #include "engraving/editing/transaction/transaction.h"
 #include "engraving/editing/transaction/undostack.h"
@@ -198,6 +202,117 @@ std::optional<CopyArea> measureAlignedCopyTarget(const Score& score, const CopyA
         }
     }
     return {};
+}
+
+static bool measureAndStaffAt(const Score& score, const muse::PointF& position, Measure*& measure, staff_idx_t& staff)
+{
+    if (!std::isfinite(position.x()) || !std::isfinite(position.y())) return false;
+    // Use the same measure/staff resolver as native range drop. A measure
+    // target does not need a ChordRest at the mouse position.
+    if (!dragPositionToMeasure(position, &score, &measure, &staff)
+        || !measure || staff >= score.nstaves() || !measure->visible(staff)) return {};
+    const auto* system = measure->system();
+    const auto* page = system ? system->page() : nullptr;
+    if (!page || !page->ldata()->bbox().contains(position - page->pos())) return {};
+
+    const auto bounds = measure->canvasBoundingRect();
+    if (position.x() < bounds.left() || position.x() > bounds.right()) return {};
+    // Accept the space between visible staves, but not the title frame or
+    // arbitrary blank space above or below a system.
+    const auto margin = measure->spatium() * 2.0;
+    for (staff_idx_t i = 0; i < score.nstaves(); ++i) {
+        const auto* staffLayout = system->staff(i);
+        if (!staffLayout || !staffLayout->show() || !score.staff(i)->show()) continue;
+        if (position.y() < staffLayout->bbox().top() + system->canvasPos().y() - margin) return {};
+        break;
+    }
+    for (size_t i = score.nstaves(); i > 0; --i) {
+        const auto* staffLayout = system->staff(i - 1);
+        if (!staffLayout || !staffLayout->show() || !score.staff(i - 1)->show()) continue;
+        if (position.y() > staffLayout->bbox().bottom() + system->canvasPos().y() + margin) return {};
+        break;
+    }
+    return true;
+}
+
+std::optional<CopyArea> measureAlignedCopyTargetAt(const Score& score, const CopyArea& source,
+                                                   const muse::PointF& position, CopyAlignment alignment)
+{
+    Measure* measure = nullptr;
+    staff_idx_t staff = muse::nidx;
+    if (!measureAndStaffAt(score, position, measure, staff)) return {};
+    return measureAlignedCopyTarget(score, source, measure->tick(), staff, alignment);
+}
+
+std::optional<CopyArea> nativeCopyableRange(const mu::notation::INotationPtr& notation, CopyAlignment alignment)
+{
+    const auto interaction = notation ? notation->interaction() : nullptr;
+    const auto selection = interaction ? interaction->selection() : nullptr;
+    const auto range = selection && selection->isRange() ? selection->range() : nullptr;
+    const auto undo = notation ? notation->undoStack() : nullptr;
+    const auto elements = notation ? notation->elements() : nullptr;
+    const auto* score = elements ? elements->msScore() : nullptr;
+    if (!range || !selection->canCopy() || !score || score->readOnly() || !undo || undo->isLocked()
+        || !score->undoStack() || score->undoStack()->hasActiveTransaction()
+        || interaction->isTextEditingStarted() || interaction->isEditingElement()
+        || interaction->isGripEditStarted() || interaction->isDragStarted()) return {};
+    const auto from = range->startTick(), to = range->endTick();
+    const auto first = range->startStaffIndex(), last = range->endStaffIndex();
+    if (last <= first || last - first > 16) return {};
+    const CopyArea area{from, to - from, first, last - first};
+    if (!inScore(area, score->endTick(), score->nstaves())) return {};
+    const auto* measure = score->tick2measure(from);
+    if (!measure || (alignment == CopyAlignment::WholeMeasures && measure->tick() != from)) return {};
+    for (int i = 0; measure && i < 128; ++i, measure = measure->nextMeasure()) {
+        if (measure->endTick() < to) continue;
+        if (alignment == CopyAlignment::WholeMeasures && measure->endTick() != to) return {};
+        return area;
+    }
+    return {};
+}
+
+std::optional<CopyArea> nativeAlignedCopyTargetAt(const Score& score, const CopyArea& source,
+                                                  const muse::PointF& position)
+{
+    if (!inScore(source, score.endTick(), score.nstaves())) return {};
+    Measure* measure = nullptr;
+    staff_idx_t staff = muse::nidx;
+    if (!measureAndStaffAt(score, position, measure, staff)) return {};
+    const auto* first = score.tick2measure(source.tick);
+    if (!first) return {};
+    const auto tick = measure->tick() + (source.tick - first->tick());
+    // Stock can fall back to the clicked segment when the offset won't fit.
+    // The aligned gesture must never silently use a different start tick.
+    if (tick >= measure->endTick()) return {};
+    const CopyArea target{tick, source.length, staff, source.staves};
+    if (!fitsCopyTarget(source, target, score.endTick(), score.nstaves())) return {};
+    for (int i = 0; measure && i < 128; ++i, measure = measure->nextMeasure()) {
+        if (measure->endTick() >= target.tick + target.length) return target;
+    }
+    return {};
+}
+
+bool dropNativeAlignedCopy(const mu::notation::INotationPtr& notation, const CopyArea& source,
+                           const CopyArea& target, const muse::PointF& position, CopyAlignment alignment)
+{
+    if (nativeCopyableRange(notation, alignment) != std::optional(source)) return false;
+    const auto* score = notation->elements()->msScore();
+    if (nativeAlignedCopyTargetAt(*score, source, position) != std::optional(target)) return false;
+    if (alignment == CopyAlignment::WholeMeasures) {
+        const auto* end = score->tick2measure(target.tick + target.length - Fraction::fromTicks(1));
+        if (!end || end->endTick() != target.tick + target.length) return false;
+    }
+    const auto interaction = notation->interaction();
+    const auto data = interaction->selection()->mimeData();
+    constexpr size_t MAX_BYTES = 16 * 1024 * 1024;
+    if (data.empty() || data.size() > MAX_BYTES
+        || !interaction->startDropRange(source.tick, source.length, source.staff, source.staves, true)) return false;
+    // Do not call updateDropRange: there is no native drag preview to render.
+    // dropRange resolves the same anchors and owns the undo transaction.
+    if (interaction->dropRange(data.toQByteArrayNoCopy(), position, false)) return true;
+    // A native early return may leave an armed drop. endDrop is idempotent.
+    interaction->endDrop();
+    return false;
 }
 
 bool measureBoundariesMatch(const Score& score, const CopyArea& source, const CopyArea& target)

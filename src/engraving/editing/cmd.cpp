@@ -26,6 +26,9 @@
 */
 
 #include <assert.h>
+#include <bitset>
+#include <unordered_map>
+#include <unordered_set>
 #include <set>
 
 #include "translation.h"
@@ -498,37 +501,16 @@ void Score::expandVoice()
 //   addInterval
 //---------------------------------------------------------
 
-void Score::addInterval(int val, const std::vector<Note*>& nl)
+void Score::addInterval(int val, const std::vector<Note*>& nl, bool skipExistingPitch)
 {
-    // Prepare note selection in case there are not selected tied notes and sort them
-    std::vector<Note*> tmpnl;
-    std::vector<Note*> _nl = nl;
-    bool selIsList = selection().isList();
-    bool selIsSingle = selIsList && _nl.size() == 1;
-    bool shouldSelectFirstNote = selIsSingle && _nl.front()->tieFor();
-
-    std::sort(_nl.begin(), _nl.end(), [](const Note* a, const Note* b) -> bool {
-        return a->tick() < b->tick();
-    });
-
-    for (Note* currNote : _nl) {
-        for (Note* n = currNote; n && !muse::contains(tmpnl, n); n = n->tieFor() ? n->tieFor()->endNote() : nullptr) {
-            if (selIsList && n->selected()) {
-                deselect(n);
-            }
-            tmpnl.emplace_back(n);
-        }
-    }
-
-    Note* prevTied = nullptr;
-    std::vector<EngravingItem*> notesToSelect;
     int deltaLine = val < 0 ? val + 1 : val - 1;
     bool accidental = m_is.noteEntryMode() && m_is.accidentalType() != AccidentalType::NONE;
     bool useOctaveRule = (deltaLine % STEP_DELTA_OCTAVE == 0) && !accidental;  // Both octaves and unison
 
-    for (Note* on : tmpnl) {
-        Chord* chord = on->chord();
-        Fraction tick = chord->tick();
+    struct IntervalPitch { NoteVal note; bool forceAccidental; bool valid; };
+    const auto calculate = [&](const Note* on) -> IntervalPitch {
+        const Chord* chord = on->chord();
+        const Fraction tick = chord->tick();
         NoteVal nval;
         bool forceAccidental = false;
         bool noteValid = false;
@@ -580,11 +562,9 @@ void Score::addInterval(int val, const std::vector<Note*>& nl)
             noteValid = pitchIsValid(nval.pitch);
         }
 
-        if (!noteValid) {
-            notesToSelect.push_back(toEngravingItem(on));
-            continue;
-        }
-
+        return {nval, forceAccidental, noteValid};
+    };
+    const auto addToChord = [&](Chord* chord, const Fraction& tick, const NoteVal& nval, bool forceAccidental) {
         Note* note = Factory::createNote(chord);
         note->setTrack(chord->track());
         note->setNval(nval, tick);
@@ -596,6 +576,130 @@ void Score::addInterval(int val, const std::vector<Note*>& nl)
             a->setRole(AccidentalRole::USER);
             undoAddElement(a);
         }
+        return note;
+    };
+    if (skipExistingPitch) {
+        // Discover each logical tie chain once. A chain is planned before edits;
+        // never borrow an existing unison as a tie endpoint or leave half a chain.
+        std::unordered_set<const Note*> visited;
+        std::unordered_map<const Chord*, std::bitset<128>> occupied;
+        std::vector<std::vector<std::pair<Note*, IntervalPitch>>> planned;
+        const auto eligible = [this](const Note* note) {
+            const auto* chord = note ? note->chord() : nullptr;
+            return chord && note->score() == this && !note->links() && note->staff()
+                   && note->staff()->staffList().size() == 1
+                   && note->staff()->staffType(note->tick())->group() == StaffGroup::STANDARD
+                   && !chord->isGrace() && chord->segment();
+        };
+        for (auto* seed : nl) {
+            if (!eligible(seed) || visited.contains(seed)) continue;
+            auto* first = seed;
+            while (const auto* back = first->tieBack()) {
+                auto* previous = back->startNote();
+                if (!eligible(previous) || previous->tick() >= first->tick() || previous->tieFor() != back
+                    || back->endNote() != first || previous->track() != first->track()) break;
+                first = previous;
+            }
+            if (visited.contains(first)) {
+                visited.insert(seed);
+                continue;
+            }
+            std::vector<std::pair<Note*, IntervalPitch>> group;
+            bool valid = !first->tieBack();
+            for (auto* source = first; source;) {
+                if (!visited.insert(source).second) {
+                    valid = false;
+                    break;
+                }
+                const auto pitch = calculate(source);
+                if (!pitch.valid || (!group.empty() && (pitch.note.pitch != group.front().second.note.pitch
+                    || pitch.note.tpc1 != group.front().second.note.tpc1 || pitch.note.tpc2 != group.front().second.note.tpc2))) {
+                    valid = false;
+                } else {
+                    auto [it, inserted] = occupied.try_emplace(source->chord());
+                    if (inserted) {
+                        for (const auto* note : source->chord()->notes()) {
+                            if (pitchIsValid(note->pitch())) it->second.set(note->pitch());
+                        }
+                    }
+                    if (it->second.test(pitch.note.pitch)) valid = false;
+                }
+                group.emplace_back(source, pitch);
+                const auto* forward = source->tieFor();
+                if (!forward) break;
+                auto* next = forward->endNote();
+                if (!eligible(next) || forward->isPartialTie() || forward->isLaissezVib() || forward->startNote() != source
+                    || next->tieBack() != forward || next->tick() <= source->tick() || next->track() != source->track()
+                    || source->chord()->endTick() != next->tick()) {
+                    valid = false;
+                    break;
+                }
+                source = next;
+            }
+            visited.insert(seed);
+            if (!valid) continue;
+            for (const auto& [source, pitch] : group) occupied.at(source->chord()).set(pitch.note.pitch);
+            planned.push_back(std::move(group));
+        }
+        std::vector<EngravingItem*> inserted;
+        for (const auto& group : planned) {
+            Note* previous = nullptr;
+            for (const auto& [source, pitch] : group) {
+                Note* note = addToChord(source->chord(), source->tick(), pitch.note, pitch.forceAccidental);
+                if (previous) {
+                    Tie* tie = Factory::createTie(previous);
+                    tie->setStartNote(previous);
+                    tie->setEndNote(note);
+                    tie->setTick(previous->tick());
+                    tie->setTick2(note->tick());
+                    tie->setTrack(previous->track());
+                    previous->setTieFor(tie);
+                    note->setTieBack(tie);
+                    undoAddElement(tie);
+                }
+                inserted.push_back(note);
+                previous = note;
+            }
+        }
+        if (!inserted.empty()) {
+            setPlayNote(true);
+            if (selection().isList()) select(inserted, SelectType::ADD, 0);
+        }
+        return;
+    }
+    // Prepare note selection in case there are not selected tied notes and sort them
+    std::vector<Note*> tmpnl;
+    std::vector<Note*> _nl = nl;
+    bool selIsList = selection().isList();
+    bool selIsSingle = selIsList && _nl.size() == 1;
+    bool shouldSelectFirstNote = selIsSingle && _nl.front()->tieFor();
+
+    std::sort(_nl.begin(), _nl.end(), [](const Note* a, const Note* b) -> bool {
+        return a->tick() < b->tick();
+    });
+
+    for (Note* currNote : _nl) {
+        for (Note* n = currNote; n && !muse::contains(tmpnl, n); n = n->tieFor() ? n->tieFor()->endNote() : nullptr) {
+            if (selIsList && n->selected()) {
+                deselect(n);
+            }
+            tmpnl.emplace_back(n);
+        }
+    }
+
+    Note* prevTied = nullptr;
+    std::vector<EngravingItem*> notesToSelect;
+    for (Note* on : tmpnl) {
+        Chord* chord = on->chord();
+        Fraction tick = chord->tick();
+        const auto [nval, forceAccidental, noteValid] = calculate(on);
+
+        if (!noteValid) {
+            notesToSelect.push_back(toEngravingItem(on));
+            continue;
+        }
+
+        Note* note = addToChord(chord, tick, nval, forceAccidental);
         if (on->tieBack() && prevTied) {
             Tie* tie = prevTied->tieFor();
             tie->setEndNote(note);

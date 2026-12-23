@@ -80,6 +80,19 @@ function marking(context, key, overrides) {
     const definition = definitionFor(context, id);
     return definition ? { kind: definition[0], code: definition[1], label: definition[2] } : null;
 }
+function shortcutsByMark(context, stored) {
+    const overrides = assignmentOverrides(stored);
+    const assigned = {};
+    if (!usesAssignedKeys(context, overrides)) return assigned;
+    for (const key of keys) {
+        const mark = marking(context, key, overrides);
+        if (mark) {
+            const id = mark.kind + ":" + mark.code;
+            assigned[id] = assigned[id] ? assigned[id] + "/" + key : key;
+        }
+    }
+    return assigned;
+}
 function legacyDynamics() {
     // Default grid order in the 1.2.86 Expressions palette.
     return ["pp", "p", "mp", "mf", "f", "ff", "fp", "sfz", "sffz", "sfp"];
@@ -89,6 +102,10 @@ function legacyExpressionTexts() {
     // Character presets from the 1.2.86 Text palette.
     return ["dolce", "cantabile", "espressivo", "marcato", "grazioso", "sostenuto",
             "agitato", "con brio", "leggiero", "maestoso", "tranquillo", "solo", "tutti"];
+}
+
+function agogicTexts() {
+    return ["rall.", "rit.", "accel.", "allarg.", "calando", "lentando", "morendo", "precipitando", "smorz.", "sost.", "string."];
 }
 
 function legacyTempoChoices() {
@@ -224,5 +241,5 @@ function holdSession() {
 }
 
 if (typeof exports !== "undefined") {
-    Object.assign(exports, { validOverrides, assignmentOverrides, usesAssignedKeys, effectiveSlot, marking, choices, rows, editSession, holdSession, legacyDynamics, legacyExpressionTexts, legacyTempoChoices });
+    Object.assign(exports, { validOverrides, assignmentOverrides, usesAssignedKeys, effectiveSlot, marking, choices, rows, editSession, holdSession, shortcutsByMark, legacyDynamics, legacyExpressionTexts, agogicTexts, legacyTempoChoices });
 }

@@ -15,7 +15,7 @@ function create(context) {
     let marquee = false;
     let marqueeMark = null;
     let shiftGesture = false;
-    const markTypes = context === "A" ? ["articulation", "ornament", "fermata", "fingering"]
+    const markTypes = context === "A" ? ["articulation", "ornament", "fermata", "fingering", "Arpeggio", "TremoloSingleChord", "ChordLine"]
         : ["dynamic", "staff-text", "Tempo", "SystemText", "RehearsalMark", "PlayTechAnnotation", "Expression"];
 
     function behavior(host, name) {

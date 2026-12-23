@@ -6,11 +6,17 @@ import Muse.UiComponents as MuseControls
 import Muse.Ui
 import "../shared-ui" as RepriseUi
 import "../shared-ui/PaletteOrder.js" as PaletteOrder
+import "../shared-ui/MeasureMetaPolicy.js" as MeasureMeta
 
 Item {
     id: root
     required property var scoreEdits
     required property var storage
+    readonly property var assignedBadges: MeasureMeta.shortcutsById("meter", paletteSnapshot.value)
+    function metatoolFor(meter) {
+        return !meter ? "" : assignedBadges[meter.appearance && meter.appearance !== "numeric"
+                                          ? meter.appearance : meter.n + "/" + meter.d] ?? ""
+    }
     property string languageTag: Qt.locale().name
     readonly property string bundleDialogTitle: tr("Change time signature")
     readonly property bool bundleDialogResizable: false
@@ -421,6 +427,7 @@ Item {
                             model: root.orderedMeters
                             delegate: RepriseUi.PaletteTile {
                                 id: meterTile
+                                metatoolBadge: root.metatoolFor(modelData)
                                 readonly property string orderKey: root.meterOrderId(modelData)
                                 required property var modelData
                                 required property int index
@@ -549,6 +556,7 @@ Item {
                                                     model: root.orderedExtras
                                                     delegate: RepriseUi.PaletteTile {
                                                         id: extraMeterTile
+                                                        metatoolBadge: root.metatoolFor(modelData)
                                                         readonly property string orderKey: root.meterOrderId(modelData)
                                                         Layout.column: index % extraGrid.columns
                                                         Layout.row: Math.floor(index / extraGrid.columns)
@@ -638,6 +646,7 @@ Item {
                     Layout.preferredWidth: 48
                     Layout.preferredHeight: 65
                     visible: root.selected < 0 && !!root.chosenExtra
+                    metatoolBadge: root.metatoolFor(root.chosenExtra)
                     text: root.chosenExtra ? root.meterLabel(root.chosenExtra) : ""
                     toolTipTitle: text
                     accentButton: true

@@ -77,6 +77,21 @@ Item {
             tileMenu.close();
         }
 
+        function test_inlineMoreArmsWithoutAddingFavorites() {
+            store.saved = ({ smartShapeChoice: "trill", smartShapeFavorites: ["trill"], smartShapeVisibleGroups: ["dynamics"] });
+            const panel = createTemporaryObject(inlinePicker, visualRoot);
+            verify(panel);
+            findChild(panel, "smartShapeMore_dynamics").clicked(null);
+            const popup = findChild(panel, "smartShapeMorePopup");
+            tryCompare(popup, "isOpened", true);
+            const id = panel.moreIds[0];
+            verify(id && id !== "trill");
+            findChild(panel, "more_" + id).clicked(null);
+            compare(panel.chosen, id);
+            compare(store.saved.smartShapeFavorites, ["trill"]);
+            popup.close();
+        }
+
         function test_inlineTransfersInBothDirectionsWithoutChangingTheScoreTool() {
             store.saved = ({ smartShapeChoice: "trill", smartShapeVisibleGroups: ["dynamics"] });
             const panel = createTemporaryObject(inlinePicker, visualRoot);

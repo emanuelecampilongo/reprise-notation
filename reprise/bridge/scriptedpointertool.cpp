@@ -361,9 +361,50 @@ bool GestureHost::previewMeasureAlignedRangeCopyAt(qreal x, qreal y)
     return previewRangeCopy(x, y, CopyAlignment::PreserveBeatOffsets);
 }
 
+bool GestureHost::previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial)
+{
+    if (m_phase != Phase::Press || m_view.isNoteEnterMode()) return false;
+    m_nativeAlignedCopy = false;
+    m_copyAlignment = allowPartial ? CopyAlignment::PreserveBeatOffsets : CopyAlignment::WholeMeasures;
+    const auto notation = m_notation.lock();
+    m_copyRevision.reset();
+    m_copySource = nativeCopyableRange(notation, m_copyAlignment);
+    m_copyTarget.reset();
+    if (!m_copySource || notation->interaction() != m_view.notationInteraction()
+        || !qIsFinite(x) || !qIsFinite(y)) return false;
+    const auto* score = notation->elements()->msScore();
+    m_copyTarget = nativeAlignedCopyTargetAt(*score, *m_copySource, m_view.toLogical(QPointF(x, y)));
+    if (!m_copyTarget) return false;
+    if (!allowPartial) {
+        const auto endTick = m_copyTarget->tick + m_copyTarget->length;
+        const auto* end = score->tick2measure(endTick - mu::engraving::Fraction::fromTicks(1));
+        if (!end || end->endTick() != endTick) return false;
+    }
+    m_copyRevision = score->undoStack()->editRevision();
+    m_nativeAlignedCopy = true;
+    m_phase = Phase::Move;
+    return true;
+}
+
+bool GestureHost::commitNativeAlignedCopyAt(qreal x, qreal y)
+{
+    if (m_phase != Phase::Release || !std::exchange(m_nativeAlignedCopy, false)
+        || m_view.isNoteEnterMode() || !qIsFinite(x) || !qIsFinite(y)) return false;
+    const auto notation = m_notation.lock();
+    const auto source = std::exchange(m_copySource, std::nullopt);
+    const auto target = std::exchange(m_copyTarget, std::nullopt);
+    const auto revision = std::exchange(m_copyRevision, std::nullopt);
+    if (!notation || notation->interaction() != m_view.notationInteraction() || !source || !target || !revision
+        || nativeCopyableRange(notation, m_copyAlignment) != source
+        || notation->elements()->msScore()->undoStack()->editRevision() != *revision) return false;
+    m_phase = Phase::Idle;
+    return dropNativeAlignedCopy(notation, *source, *target, m_view.toLogical(QPointF(x, y)), m_copyAlignment);
+}
+
 bool GestureHost::previewRangeCopy(qreal x, qreal y, CopyAlignment alignment)
 {
     if (m_phase != Phase::Press || m_view.isNoteEnterMode()) return false;
+    m_nativeAlignedCopy = false;
     m_copyAlignment = alignment;
     const auto notation = m_notation.lock();
     m_copyRevision.reset();
@@ -391,7 +432,7 @@ bool GestureHost::previewFilteredRangeCopyAt(qreal x, qreal y)
 
 bool GestureHost::commitRangeCopyAt(qreal x, qreal y)
 {
-    if (m_phase != Phase::Release || !m_copySource || !m_copyTarget || m_view.isNoteEnterMode()) return false;
+    if (m_phase != Phase::Release || m_nativeAlignedCopy || !m_copySource || !m_copyTarget || m_view.isNoteEnterMode()) return false;
     const auto notation = m_notation.lock();
     const auto source = std::exchange(m_copySource, std::nullopt);
     const auto destination = std::exchange(m_copyTarget, std::nullopt);
@@ -409,7 +450,7 @@ bool GestureHost::commitRangeCopyAt(qreal x, qreal y)
 
 bool GestureHost::requestPassageCopyEditor(qreal x, qreal y, const QString& file, const QString& title, bool markings)
 {
-    if (m_phase != Phase::Release || !m_copySource || !m_copyTarget || m_view.isNoteEnterMode()
+    if (m_phase != Phase::Release || m_nativeAlignedCopy || !m_copySource || !m_copyTarget || m_view.isNoteEnterMode()
         || m_passageEditorRequest || title.trimmed().isEmpty() || title.size() > 160) return false;
     const auto source = std::exchange(m_copySource, std::nullopt);
     const auto target = std::exchange(m_copyTarget, std::nullopt);
@@ -597,6 +638,7 @@ bool supportedRectangleType(const QString& type)
     // The calling extension chooses its own subset; no tool policy lives here.
     static const QStringList namedTypes{
         "Tempo", "SystemText", "RehearsalMark", "PlayTechAnnotation", "Expression",
+        "Arpeggio", "TremoloSingleChord", "ChordLine",
         "SlurSegment", "HairpinSegment", "OttavaSegment", "TrillSegment",
         "LetRingSegment", "VibratoSegment", "PalmMuteSegment", "TextLineSegment",
         "PedalSegment", "GlissandoSegment", "GradualTempoChangeSegment"
@@ -1522,6 +1564,7 @@ void GestureHost::clear()
     m_marqueeSelectionSucceeded = false;
     clearPreview();
     m_anchors.clear();
+    m_nativeAlignedCopy = false;
     m_copySource.reset();
     m_copyTarget.reset();
     m_copyRevision.reset();
@@ -1743,7 +1786,7 @@ bool ScriptedPointerTool::profileNoteInputPointer(const QEvent& event, bool allo
 #endif
 }
 
-bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event, bool selectionMode)
+bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event, bool selectionMode, bool pointerRelease)
 {
 #ifdef MUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW
     using namespace mu::engraving;
@@ -1815,11 +1858,66 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event, bool selec
     if (noteEntry && (!cursor.noteEntryMode() || !cursor.isValid())) return false;
     const auto& selected = score->selection().elements();
     auto* element = selected.size() == 1 ? selected.front() : nullptr;
-    if (!noteEntry && selectionMode && !m_session && !ensureSession()) return false;
-    if (!noteEntry && selectionMode && m_profileSelectionEntrySequences.contains(sequence)) {
-        if (score->selection().isRange() || (!selected.empty()
-            && (!element || !element->staff() || !element->part() || element->part()->isSharedPart()
-                || (!element->isNote() && !element->isRest())))) return false;
+    if (!keypad && (score->selection().isRange() || selected.size() > 1 || (element && element->isChord()))
+        && ((!noteEntry && selectionMode)
+            || (noteEntry && cursor.usingNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME)))) {
+        if (!ensureSession()) return false;
+        auto policy = m_callbacks.property(QStringLiteral("profileEntryCommand"));
+        if (!policy.isCallable()) return false;
+        const auto answer = policy.call({m_session->toScriptValue(QVariantMap{
+            {"inputMethod", QStringLiteral("interval-selection")}, {"keypad", keypad},
+            {"key", keyText}, {"modifier", modifier}, {"physical", sequence},
+            {"text", event.text()}, {"settings", m_profileSettings}
+        })});
+        if (!answer.isObject() || answer.isError()
+            || answer.property(QStringLiteral("kind")).toString() != QStringLiteral("interval")) return false;
+        const auto value = answer.property(QStringLiteral("value"));
+        const auto expected = answer.property(QStringLiteral("stock"));
+        const int interval = value.toInt();
+        if (!value.isNumber() || value.toNumber() != interval || interval < -9 || interval == 0
+            || interval == -1 || interval > 9 || !expected.isString()) return false;
+        const auto stock = expected.toString().toStdString();
+        if (!stock.empty() && !stock.starts_with("command://notation/set-duration/")) return false;
+        const auto registry = muse::modularity::globalIoc()->resolve<muse::shortcuts::ICommandShortcutsRegister>("reprise_bridge");
+        if (!registry) return false;
+        const QKeySequence physical(event.keyCombination());
+        const QKeySequence canonical(QKeyCombination(rawMods, static_cast<Qt::Key>(key)));
+        for (const auto& shortcut : registry->shortcuts()) {
+            for (const auto& binding : shortcut.sequences) {
+                if (binding.find(',') == std::string::npos) continue;
+                const auto native = QKeySequence::fromString(QString::fromStdString(binding), QKeySequence::PortableText);
+                if (physical.matches(native) == QKeySequence::PartialMatch
+                    || canonical.matches(native) == QKeySequence::PartialMatch) return false;
+            }
+        }
+        const auto canonicalText = canonical.toString(QKeySequence::PortableText).toStdString();
+        bool foundStock = stock.empty();
+        for (const auto& keySequence : {sequence.toStdString(), canonicalText}) {
+            if (keySequence.empty()) continue;
+            for (const auto& shortcut : registry->shortcutsForSequence(keySequence)) {
+                if (shortcut.scope == "NOTATION_TEXT_EDITING" || shortcut.scope == "NOTATION_TAB") continue;
+                if (stock.empty() || shortcut.scope != "NOTATION" || shortcut.command.toString() != stock) return false;
+                foundStock = true;
+            }
+        }
+        if (!foundStock) return false;
+        auto notes = score->selection().noteList();
+        if (notes.empty() && element && element->isChord()) notes = toChord(element)->notes();
+        if (notes.empty() || std::any_of(notes.begin(), notes.end(), [](const Note* note) {
+            const auto* chord = note->chord();
+            return !chord || chord->noteType() != NoteType::NORMAL || !note->staff() || !note->part()
+                   || note->part()->isSharedPart() || note->staff()->staffType(note->tick())->group() != StaffGroup::STANDARD;
+        })) return false;
+        if (event.type() == QEvent::KeyPress && !event.isAutoRepeat()) {
+            undo->prepareChanges(muse::TranslatableString("undoableAction", "Add interval"));
+            score->addInterval(interval, notes, true);
+            undo->commitChanges();
+        }
+        return true;
+    }
+    const bool mayStartEntry = !noteEntry && (selectionMode || pointerRelease);
+    if (mayStartEntry && !m_session && !ensureSession()) return false;
+    if (mayStartEntry && m_profileSelectionEntrySequences.contains(sequence)) {
         const auto noteInput = interaction->noteInput();
         const auto registry = muse::modularity::globalIoc()->resolve<muse::shortcuts::ICommandShortcutsRegister>("reprise_bridge");
         if (!noteInput || !registry || !ensureSession()) return false;
@@ -1869,9 +1967,27 @@ bool ScriptedPointerTool::profileEntryCommand(const QKeyEvent& event, bool selec
                     || baseSequence.matches(prefix) == QKeySequence::PartialMatch) return false;
             }
         }
-        if (event.type() == QEvent::KeyPress && !event.isAutoRepeat()
-            && noteInput->prepareDuration(duration->second)) {
-            noteInput->startNoteInput(mu::notation::NoteInputMethod::BY_NOTE_NAME, true);
+        // Never fall through to a duration-writing shortcut once stock ownership is proven.
+        const bool range = score->selection().isRange();
+        const bool hasSelection = range || !selected.empty();
+        EngravingItem* anchor = element;
+        if (range) {
+            anchor = score->selection().firstChordRest();
+        } else if (element && !element->isNote() && !element->isChordRest()) {
+            auto* parent = element->ownershipParentItem();
+            anchor = parent && parent->isChordRest() ? parent : nullptr;
+        } else if (!element && !selected.empty()) {
+            anchor = score->selection().firstChordRest();
+        }
+        if (hasSelection && (!anchor || !anchor->staff() || !anchor->part()
+            || anchor->part()->isSharedPart() || anchor->isMMRest()
+            || (anchor->isChord() && toChord(anchor)->isGrace())
+            || (anchor->isNote() && toNote(anchor)->chord()->isGrace()))) return true;
+        if (event.type() == QEvent::KeyPress && !event.isAutoRepeat()) {
+            if (anchor && (range || anchor != element)
+                && !interaction->select({ anchor }, SelectType::SINGLE, 0)) return true;
+            if (noteInput->prepareDuration(duration->second))
+                noteInput->startNoteInput(mu::notation::NoteInputMethod::BY_NOTE_NAME, true);
         }
         return true;
     }

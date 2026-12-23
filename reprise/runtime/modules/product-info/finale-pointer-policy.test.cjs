@@ -278,8 +278,8 @@ test("installed adapter routes the current release coordinates to the score copy
     vm.runInNewContext(fs.readFileSync(path.join(__dirname, "finale-pointer.js"), "utf8"), env);
     const adapter = env.exports;
     const writes = [];
-    const host = {platformDragDistance:() => 8, previewMeasureAlignedRangeCopyAt:() => true,
-        commitRangeCopyAt:(x,y) => writes.push([x,y])};
+    const host = {platformDragDistance:() => 8, previewNativeAlignedCopyAt:() => true,
+        commitNativeAlignedCopyAt:(x,y) => writes.push([x,y])};
     assert.equal(adapter.begin(host, 60, 12, false, "", "plain"), false);
     assert.equal(adapter.begin(host, 60, 12, false, "", "ctrl"), true);
     adapter.finish(host, 62, 12, false, "", "ctrl");
@@ -704,6 +704,26 @@ test("Simple Entry retimes a directly hit notehead with a shorter or longer prep
         {target:"other-pitch"}, {target:"rest"}, {preparedIsShorter:false}]) assert.equal(pick({...input,...change}), "");
 });
 
+test("Profile interval selections use physical row keys, not shifted Italian text or keypad", () => {
+    const input = {inputMethod:"interval-selection", modifier:"plain", physical:"8", key:"8"};
+    assert.deepEqual({...simpleEntry(input)}, {kind:"interval", value:8, stock:"command://notation/set-duration/breve"});
+    assert.deepEqual({...simpleEntry({...input, modifier:"shift", physical:"Shift+(", text:"("})},
+        {kind:"interval", value:-8, stock:""});
+    assert.equal(simpleEntry({...input, key:"3", physical:"3"})?.value, 3);
+    assert.equal(simpleEntry({...input, keypad:true, physical:"Num+8"}), null);
+    assert.equal(simpleEntry({...input, settings:{finaleSimpleLaptop:true}}), null);
+});
+
+test("Repitch leaves pitch letters, numeric interval keys and notehead clicks to the native mode", () => {
+    const input = {inputMethod:"repitch", staffGroup:"standard", hasTimedEntry:true, isNote:true};
+    for (const [physical, key, modifier] of [["A","A","plain"], ["Shift+A","A","shift"],
+        ["8","8","plain"], ["Shift+8","8","shift"], ["Num+8","8","plain"]]) {
+        assert.equal(simpleEntry({...input, physical, key, modifier, keypad:physical.startsWith("Num+")}), null);
+    }
+    for (const duration of [{preparedIsShorter:true}, {preparedIsLonger:true}])
+        assert.equal(scope.exports.profileNoteInputPointer({...input, target:"notehead", ...duration}), "");
+});
+
 test("Simple Entry dots the written note or rest, not the prepared duration", () => {
     for (const settings of [{}, {finaleSimpleLaptop:true}]) {
         for (const [physical, keypad] of [[".",false], ["Num+.",true]]) {
@@ -779,11 +799,20 @@ test("Simple backward ties target the immediately previous selected note, not th
     }
 });
 
-test("physical Windows Italian row 7 adds octave above or below only in standard Simple Entry", () => {
-    const row = {key:"7", shiftedSlashRowDigit:"7", isNote:true};
-    assert.equal(simpleEntry({...row, modifier:"plain", physical:"7", text:"7"})?.value, 8);
+test("physical row 7 also adds sevenths for a selected region without a layout hint", () => {
+    const region = {inputMethod:"interval-selection", key:"7", modifier:"plain", physical:"7"};
+    assert.equal(simpleEntry(region)?.value, 7);
     for (const physical of ["/", "Shift+/", "Shift+7"])
-        assert.equal(simpleEntry({...row, modifier:"shift", physical, text:"/"})?.value, -8);
+        assert.equal(simpleEntry({...region, modifier:"shift", physical, text:"/"})?.value, -7);
+    assert.equal(simpleEntry({...region, key:"8", physical:"8"})?.value, 8);
+    assert.equal(simpleEntry({...region, key:"8", modifier:"shift", physical:"Shift+(", text:"("})?.value, -8);
+});
+
+test("physical Windows Italian row 7 adds seventh above or below only in standard Simple Entry", () => {
+    const row = {key:"7", shiftedSlashRowDigit:"7", isNote:true};
+    assert.equal(simpleEntry({...row, modifier:"plain", physical:"7", text:"7"})?.value, 7);
+    for (const physical of ["/", "Shift+/", "Shift+7"])
+        assert.equal(simpleEntry({...row, modifier:"shift", physical, text:"/"})?.value, -7);
     assert.equal(simpleEntry({...row, modifier:"plain", physical:"7", shiftedSlashRowDigit:undefined})?.value, 7);
     assert.equal(simpleEntry({...row, modifier:"plain", physical:"Num+/", keypad:true}), null);
     assert.equal(simpleEntry({...row, modifier:"shift", physical:"Shift+/", isNote:false}), null);
@@ -797,8 +826,8 @@ test("selection and Simple distinguish both rows without turning keypad values i
     for (const inputMethod of ["by-note-name","selection"]) {
         const pick = input => simpleEntry({inputMethod, hasTimedEntry:true, isNote:true, ...input});
         const italian = {key:"7", shiftedSlashRowDigit:"7"};
-        assert.equal(pick({...italian, physical:"7", modifier:"plain"})?.value,8);
-        assert.equal(pick({...italian, physical:"/", modifier:"shift"})?.value,-8);
+        assert.equal(pick({...italian, physical:"7", modifier:"plain"})?.value,7);
+        assert.equal(pick({...italian, physical:"/", modifier:"shift"})?.value,-7);
         assert.equal(pick({key:"", physical:"/", modifier:"plain"})?.value,8);
         assert.equal(pick({key:"", physical:"Shift+/", modifier:"shift"})?.value,-8);
         assert.equal(pick({physical:"Num+/", modifier:"plain", keypad:true}),null);
@@ -854,8 +883,8 @@ test("Finale standard backslash spells exactly one selected note, without steali
         {isNote:false}, {modifier:"shift"}, {keypad:true}, {key:"7"}, {staffGroup:"tablature"},
         {staffGroup:"percussion"}, {inputMethod:"by-duration"}, {inputMethod:"repitch"}, {settings:{finaleSimpleLaptop:true}}
     ]) assert.notEqual(simpleEntry({...backslash,...extra})?.kind,"spell-note-enharmonically");
-    assert.equal(simpleEntry({physical:"7",key:"7",modifier:"plain",shiftedSlashRowDigit:"7",isNote:true})?.value,8);
-    assert.equal(simpleEntry({physical:"Shift+/",key:"7",modifier:"shift",shiftedSlashRowDigit:"7",isNote:true})?.value,-8);
+    assert.equal(simpleEntry({physical:"7",key:"7",modifier:"plain",shiftedSlashRowDigit:"7",isNote:true})?.value,7);
+    assert.equal(simpleEntry({physical:"Shift+/",key:"7",modifier:"shift",shiftedSlashRowDigit:"7",isNote:true})?.value,-7);
 });
 
 test("Italian pending sharp accepts true left Alt and main plus only", () => {
@@ -936,9 +965,9 @@ test("disabling looser passage copy keeps whole-measure Ctrl+click and disabling
     const calls = [];
     let settings = {finaleBehaviors:{partialCtrlClickCopy:false, cursorScrub:false}};
     const host = {storedSettings:() => settings, platformDragDistance:() => 8,
-        previewRangeCopyAt:(x,y) => (calls.push(["whole",x,y]), true),
-        previewMeasureAlignedRangeCopyAt:(x,y) => (calls.push(["partial",x,y]), true),
-        commitRangeCopyAt:(x,y) => calls.push(["commit",x,y])};
+        previewRangeCopyAt:() => assert.fail("dialog whole-copy path reached"),
+        previewNativeAlignedCopyAt:(x,y,partial) => (calls.push([partial ? "partial" : "whole",x,y]), true),
+        commitNativeAlignedCopyAt:(x,y) => calls.push(["commit",x,y])};
     const key = (phase, modifiers, nativeFallback) => adapter.profileKey(host, {active:true,key:"Space",phase,modifiers,nativeFallback});
     for (const phase of ["override","press","release"]) {
         assert.equal(key(phase, "ctrl", "pause-and-select").consume, false);
@@ -968,7 +997,7 @@ test("disabling playback clicks and measure-copy gestures is independent of curs
         platformDragDistance:() => 8,
         previewRangeCopyAt:() => assert.fail("whole/multiple copy reached"),
         previewFilteredRangeCopyAt:() => assert.fail("filtered copy reached"),
-        previewMeasureAlignedRangeCopyAt:() => assert.fail("partial copy reached")};
+        previewNativeAlignedCopyAt:() => assert.fail("native aligned copy reached")};
     const key = (phase, modifiers, nativeFallback) => adapter.profileKey(host, {active:true,key:"Space",phase,modifiers,nativeFallback});
     for (const [modifier, fallback] of [["plain","play"],["shift","play-selection"]])
         for (const phase of ["override","press","release"])
@@ -977,6 +1006,16 @@ test("disabling playback clicks and measure-copy gestures is independent of curs
         assert.equal(adapter.begin(host, 60, 12, false, "", modifier), false);
     assert.equal(key("press", "ctrl", "pause-and-select").trackPointer, true);
     assert.equal(key("release", "ctrl", "pause-and-select").trackPointer, false);
+});
+
+test("Keypad handoff and shifted Italian row octave remain distinct for a selected region", () => {
+    const keypad = {inputMethod:"selection-start", modifier:"plain", physical:"Num+8", key:"8", keypad:true};
+    assert.equal(simpleEntry(keypad)?.kind, "start-simple-entry");
+    assert.equal(simpleEntry(keypad)?.value, "breve");
+    assert.equal(simpleEntry({...keypad, inputMethod:"interval-selection"}), null);
+    const octave = {inputMethod:"interval-selection", modifier:"shift", physical:"Shift+(", key:"8", text:"("};
+    assert.equal(simpleEntry(octave)?.value, -8);
+    assert.equal(simpleEntry({...octave, key:""}), null);
 });
 
 test("Selection starts Simple Entry only on plain numeric keypad durations", () => {

@@ -57,6 +57,14 @@ function boundId(context, key, preferences) {
     }
     return items.find(item => item.key === key)?.id ?? "";
 }
+function shortcutsById(context, preferences) {
+    const badges = {};
+    for (const key of supportedKeys) {
+        const id = boundId(context, key, preferences);
+        if (id) badges[id] = badges[id] ? badges[id] + "/" + key : key;
+    }
+    return badges;
+}
 function assignment(context, key, id, preferences) {
     if (!validKey(key) || (id !== "" && !catalog(context).some(item => item.id === id))) return null;
     const next = Object.assign({}, preferences);
@@ -150,4 +158,4 @@ function create(context) {
     function inputReset() { candidate = null; remembered = false; held = ""; lastClefClick = null; }
     return {key, begin, move, finish, inputReset};
 }
-if (typeof exports !== "undefined") exports = {supportedKeys, options, boundId, assignment, moveAssignment, create};
+if (typeof exports !== "undefined") exports = {supportedKeys, options, boundId, shortcutsById, assignment, moveAssignment, create};

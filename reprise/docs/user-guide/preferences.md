@@ -115,7 +115,7 @@ The custom copy, playback and Simple Entry profile gestures are available with *
 
 For the native palette's own organization and use, see [Using the palettes in MuseScore](https://handbook.musescore.org/en_gb/basics/using-the-palettes). On **Appearance and files**, find **Palettes** and expand **Entire palettes** or **Individual symbols** to show their controls. Both groups start closed. A **Hide** switch is a display filter. It cannot remove a sign from the score. Conversely, dragging something out of a plugin grid does not change the built-in palette.
 
-**Finale display colors** are off initially. Enable them to see different colors for tempo and expressions, Smart Shapes, repeats and other notation categories in the editing view. Open an individual swatch to change it, or use the reset button to restore Finale's default palette. The primary Preferences **OK** saves the changes; **Cancel** discards them. These colors are not written into the score and do not affect its printed or exported appearance.
+**Finale display colors** are enabled by default unless you have explicitly disabled them. Disable the option to restore the normal editing-view colors. With the option on, tempo and expressions, Smart Shapes, repeats and other notation categories use the Finale-style palette. Open an individual swatch to change it, or use the reset button to restore Finale's default palette. The primary Preferences **OK** saves the changes; **Cancel** discards them. These colors are not written into the score and do not affect its printed or exported appearance.
 
 #### Finale import and desktop shortcut
 

@@ -32,7 +32,17 @@ public:
     static Override from(const muse::extensions::Manifest& manifest, const QVariantMap& preference)
     {
         const auto enabled = preference.value(QStringLiteral("enabled"));
-        if (enabled.typeId() != QMetaType::Bool || !enabled.toBool()) return {};
+        if (preference.contains(QStringLiteral("enabled"))) {
+            if (enabled.typeId() != QMetaType::Bool || !enabled.toBool()) return {};
+        } else {
+            // No saved choice: apply only an explicit, valid manifest default.
+            const auto defaultOffer = manifest.contributes.find("scoreDisplayColorsDefault");
+            if (defaultOffer == manifest.contributes.end() || defaultOffer->second.size() != 1) return {};
+            const auto& row = defaultOffer->second.front();
+            if (row.size() != 1 || !row.contains("enabled")) return {};
+            const auto& value = row.at("enabled");
+            if (value.type() != muse::Val::Type::Bool || !value.toBool()) return {};
+        }
         const auto offered = manifest.contributes.find("scoreDisplayColors");
         if (offered == manifest.contributes.end() || offered->second.empty() || offered->second.size() > 32) return {};
 

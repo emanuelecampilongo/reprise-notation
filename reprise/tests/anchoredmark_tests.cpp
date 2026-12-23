@@ -100,12 +100,12 @@ TEST(AnchoredMarkTests, ParsesNativeVariantsWithoutOpeningTheSelectionScope)
     const auto guitar = AnchoredMark::parse(QStringLiteral("guitarRightFingering"), QStringLiteral("p"));
     ASSERT_TRUE(guitar);
     EXPECT_EQ(guitar->fingeringStyle(), TextStyleType::RH_GUITAR_FINGERING);
-    EXPECT_FALSE(guitar->supportsRange());
+    EXPECT_TRUE(guitar->supportsRange());
     EXPECT_FALSE(guitar->acceptsRest());
     const auto tremolo = AnchoredMark::parse(QStringLiteral("tremolo"), QStringLiteral("32"));
     ASSERT_TRUE(tremolo);
     EXPECT_EQ(tremolo->tremolo(), TremoloType::R32);
-    EXPECT_FALSE(tremolo->supportsRange());
+    EXPECT_TRUE(tremolo->supportsRange());
     EXPECT_FALSE(tremolo->acceptsRest());
     EXPECT_TRUE(AnchoredMark::parse(QStringLiteral("tremolo"), QStringLiteral("buzzRoll")));
     EXPECT_TRUE(AnchoredMark::parse(QStringLiteral("guitarLeftFingering"), QStringLiteral("T")));
@@ -134,7 +134,7 @@ TEST(AnchoredMarkTests, ParsesNativeChordLineForms)
     EXPECT_EQ(wavy->chordLineForm(), Form::Wavy);
     EXPECT_EQ(wavy->text(), QStringLiteral("doit"));
     EXPECT_FALSE(wavy->acceptsRest());
-    EXPECT_FALSE(wavy->supportsRange());
+    EXPECT_TRUE(wavy->supportsRange());
     EXPECT_FALSE(AnchoredMark::parse(QStringLiteral("chordLine"), QStringLiteral("doitWavyStraight")));
     EXPECT_FALSE(AnchoredMark::parse(QStringLiteral("chordLine"), QStringLiteral("unknownWavy")));
 }
@@ -144,7 +144,7 @@ TEST(AnchoredMarkTests, ParsesNativeHandbellArticulations)
     const auto text = AnchoredMark::parse(QStringLiteral("articulationText"), QStringLiteral("VIB"));
     ASSERT_TRUE(text);
     EXPECT_EQ(text->articulationText(), mu::engraving::ArticulationTextType::VIB);
-    EXPECT_FALSE(text->supportsRange());
+    EXPECT_TRUE(text->supportsRange());
     EXPECT_FALSE(text->acceptsRest());
     EXPECT_TRUE(AnchoredMark::parse(QStringLiteral("articulation"), QStringLiteral("handbellsGyro")));
     EXPECT_FALSE(AnchoredMark::parse(QStringLiteral("articulation"), QStringLiteral("handbellsEcho1")));

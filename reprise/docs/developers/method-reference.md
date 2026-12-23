@@ -564,6 +564,24 @@ host.copyMarkingsTo(startX, startY, filter !== "dynamics", filter !== "articulat
 }
 ```
 
+### `previewNativeAlignedCopyAt` and `commitNativeAlignedCopyAt`
+
+```cpp
+Q_INVOKABLE bool previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial)
+Q_INVOKABLE bool commitNativeAlignedCopyAt(qreal x, qreal y)
+```
+
+At press, prepare a native range copy to the measure and staff at view coordinates `x, y`, preserving the source range's starting beat offset. Preparation does not edit the score. Pass `false` for `allowPartial` to require whole-measure boundaries in both source and destination. Native selection eligibility applies; the bridge also bounds traversal to 128 measures, the source to 16 staves, and the serialized payload to 16 MiB.
+
+At release, commit only the matching prepared copy. The host checks score revision, source and destination again; native drop owns the undo transaction. The plugin chooses the modifiers and declines drags. Use the existing method pairs for filtered and parameterized copies.
+
+```js
+// Press callback: return the result to arm the gesture.
+host.previewNativeAlignedCopyAt(x, y, allowPartial);
+// Matching release callback, if no drag occurred:
+host.commitNativeAlignedCopyAt(x, y);
+```
+
 ### `previewRangeCopyAt`
 
 ```cpp
