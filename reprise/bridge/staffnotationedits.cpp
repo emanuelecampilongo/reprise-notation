@@ -603,13 +603,49 @@ int StaffNotationEdits::keyMeasureCount() const
     return meterMeasureCount(); // Both editors use the same validated measure selection.
 }
 
+QVariantMap StaffNotationEdits::selectedKeyTransposeContext() const
+{
+    const auto notation = m_state->resolve();
+    if (!notation) return {};
+    auto* score = notation->elements()->msScore();
+    if (!score) return {};
+    const auto* measure = m_state->selectedRhythmMeasure(notation);
+    const auto interval = m_state->interval;
+    const auto boundary = measure ? nextConcertKeyBoundary(*score, measure->tick()) : std::nullopt;
+    const bool bounded = interval.has_value();
+    QString reason = QStringLiteral("unavailable");
+    int count = 0;
+    if (bounded) {
+        count = interval->count;
+        if (interval->firstStaff != 0 || interval->endStaff != score->nstaves()) reason = QStringLiteral("requires-all-staves");
+        else if (!score->selectionFilter().isFiltered(VoicesSelectionFilterTypes::ALL)
+                 || !score->selectionFilter().isFiltered(NotesInChordSelectionFilterTypes::ALL)
+                 || !score->selectionFilter().includeSingleNotes()) reason = QStringLiteral("selection-filter");
+    } else if (boundary) {
+        for (auto* bar = measure; bar && bar->tick() < *boundary; bar = bar->nextMeasure()) ++count;
+    }
+    const auto result = bounded && wholeMeasureInterval(notation, m_state->allowSingleMeasure) == interval
+        ? keyTransposeIntervalResult(*score, interval->start, interval->end)
+        : !bounded && boundary ? keyTransposeSpanResult(*score, measure->tick(), *boundary)
+                              : KeyRangeResult::TransposeUnavailable;
+    const bool available = result == KeyRangeResult::Applied;
+    if (available) reason = QStringLiteral("available");
+    else if (reason == QStringLiteral("unavailable")) {
+        if (!score->masterScore()->excerpts().empty()) reason = QStringLiteral("linked-parts");
+        else if (result == KeyRangeResult::BoundaryTie) reason = QStringLiteral("boundary-tie");
+        else if (result == KeyRangeResult::Unsupported) reason = QStringLiteral("unsupported-span");
+    }
+    return {{QStringLiteral("available"), available}, {QStringLiteral("bounded"), bounded},
+            {QStringLiteral("measureCount"), count}, {QStringLiteral("reason"), reason}};
+}
+
 bool StaffNotationEdits::canTransposeSelectedKey() const
 {
     const auto notation = m_state->resolve();
     if (!notation) return false;
     auto* score = notation->elements()->msScore();
     if (m_state->interval) {
-        return wholeMeasureInterval(notation) == m_state->interval
+        return wholeMeasureInterval(notation, m_state->allowSingleMeasure) == m_state->interval
                && canTransposeKeyInterval(*score, m_state->interval->start, m_state->interval->end);
     }
     const auto* measure = m_state->selectedRhythmMeasure(notation);

@@ -20,6 +20,14 @@
       "show_on_toolbar": false,
       "show_on_appmenu": true,
       "path": "choose.js"
+    },
+    {
+      "code": "selection-unavailable",
+      "title": "Key (unsupported selection)",
+      "ui_context": "ProjectOpened",
+      "show_on_toolbar": false,
+      "show_on_appmenu": false,
+      "path": "selection-unavailable.js"
     }
   ]
 }

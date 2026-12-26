@@ -20,6 +20,10 @@ enum class KeyRangeResult { Applied, Unsupported, TransposeUnavailable, Boundary
 KeyRangeResult changeBoundedAtonalKey(mu::notation::INotationUndoStack& undo, mu::engraving::Score& score,
                                       const mu::engraving::Fraction& start, const mu::engraving::Fraction& end,
                                       KeyChangeAppearance appearance);
+KeyRangeResult keyTransposeIntervalResult(const mu::engraving::Score& score, const mu::engraving::Fraction& start,
+                                          const mu::engraving::Fraction& end);
+KeyRangeResult keyTransposeSpanResult(mu::engraving::Score& score, const mu::engraving::Fraction& start,
+                                      const mu::engraving::Fraction& end);
 bool canTransposeKeyInterval(const mu::engraving::Score& score, const mu::engraving::Fraction& start,
                              const mu::engraving::Fraction& end);
 std::optional<mu::engraving::Fraction> nextConcertKeyBoundary(const mu::engraving::Score& score,

@@ -169,6 +169,7 @@ if (MUE_INSTALL_REPRISE_KEY_PILOT)
         ../runtime/modules/key-picker/arm.js
         ../runtime/modules/key-picker/measure-gesture.js
         ../runtime/modules/key-picker/choose.js
+        ../runtime/modules/key-picker/selection-unavailable.js
         ../runtime/modules/key-picker/Picker.qml
         DESTINATION "${MUSE_APP_INSTALL_RESOURCES_LOCATION}/extensions/key-picker"
     )

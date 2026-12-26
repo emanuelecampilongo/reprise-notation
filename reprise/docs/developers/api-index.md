@@ -81,7 +81,9 @@ For copyable calls and context, start with [Callable Reprise examples](callable-
     Q_INVOKABLE bool hasSelectedRepeatEnding() const
     Q_INVOKABLE bool rememberSelectedMeasureInterval()
     Q_INVOKABLE bool rememberSelectedMeasureIntervalAt(qreal x, qreal y)
+    Q_INVOKABLE bool rememberCompleteMeasureSpanAt(qreal x, qreal y)
     Q_INVOKABLE bool selectRememberedMeasureInterval()
+    Q_INVOKABLE bool selectRememberedMeasureIntervalWithStaffExtent()
     Q_INVOKABLE bool rememberScoreRangeAt(qreal x, qreal y)
     Q_INVOKABLE bool hasRememberedScoreRange() const
     Q_INVOKABLE bool restoreRememberedScoreRange()
@@ -128,6 +130,7 @@ For copyable calls and context, start with [Callable Reprise examples](callable-
     Q_INVOKABLE QString changeSelectedClef(const QString& code)
     Q_INVOKABLE int keyMeasureCount() const
     Q_INVOKABLE bool canTransposeSelectedKey() const
+    Q_INVOKABLE QVariantMap selectedKeyTransposeContext() const
     Q_INVOKABLE QString changeSelectedConcertKey(int fifths, bool transposeNotes)
     Q_INVOKABLE QString changeSelectedConcertKeyWithAppearance(int fifths, bool transposeNotes, bool naturals, bool doubleBarline)
     Q_INVOKABLE QString changeSelectedAtonalKey(bool naturals, bool doubleBarline)

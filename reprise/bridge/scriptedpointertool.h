@@ -86,7 +86,9 @@ public:
     Q_INVOKABLE bool hasSelectedRepeatEnding() const;
     Q_INVOKABLE bool rememberSelectedMeasureInterval();
     Q_INVOKABLE bool rememberSelectedMeasureIntervalAt(qreal x, qreal y);
+    Q_INVOKABLE bool rememberCompleteMeasureSpanAt(qreal x, qreal y);
     Q_INVOKABLE bool selectRememberedMeasureInterval();
+    Q_INVOKABLE bool selectRememberedMeasureIntervalWithStaffExtent();
     Q_INVOKABLE bool rememberScoreRangeAt(qreal x, qreal y);
     Q_INVOKABLE bool hasRememberedScoreRange() const;
     Q_INVOKABLE bool restoreRememberedScoreRange();
@@ -131,6 +133,9 @@ public:
 
 private:
     enum class Phase { Idle, Press, Move, Release };
+    bool restoreRememberedMeasureInterval(bool preserveStaffExtent);
+    bool rememberMeasureInterval(bool exactSpan);
+    bool rememberMeasureIntervalAt(qreal x, qreal y, bool exactSpan);
 
     mu::notation::IControlledView& m_view;
     NotationAnchors m_anchors;
@@ -143,6 +148,7 @@ private:
         mu::engraving::staff_idx_t firstStaff;
         mu::engraving::staff_idx_t endStaff;
         uint64_t revision;
+        bool valid = true;
 
         bool contains(const mu::engraving::Fraction& measureTick, mu::engraving::staff_idx_t staff) const
         {
@@ -162,6 +168,8 @@ private:
     std::optional<RememberedMeasureInterval> m_rememberedMeasures;
     std::optional<RememberedMeasureInterval> m_previousPressMeasures;
     bool m_carriedMeasureInterval = false;
+    bool m_exactMeasureSpanAttempted = false;
+    bool m_previousExactMeasureSpanAttempt = false;
     struct ScoreSegmentAddress {
         mu::engraving::Fraction barTick;
         mu::engraving::Fraction tick;

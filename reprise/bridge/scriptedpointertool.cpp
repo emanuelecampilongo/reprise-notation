@@ -503,6 +503,8 @@ void GestureHost::prepareMeasureIntervalPress(bool adjacent)
     m_carriedScoreRange = adjacent && m_rememberedRange.has_value();
     m_previousPressMeasures = adjacent && !m_carriedMeasureInterval
         ? std::exchange(m_rememberedMeasures, std::nullopt) : std::nullopt;
+    m_previousExactMeasureSpanAttempt = adjacent && !m_carriedMeasureInterval && m_exactMeasureSpanAttempted;
+    m_exactMeasureSpanAttempted = false;
     m_rememberedMeasures.reset();
     m_carriedMeasureInterval = false;
 }
@@ -520,14 +522,23 @@ void GestureHost::discardRememberedMeasureInterval()
     m_rememberedMeasures.reset();
     m_previousPressMeasures.reset();
     m_carriedMeasureInterval = false;
+    m_exactMeasureSpanAttempted = false;
+    m_previousExactMeasureSpanAttempt = false;
     m_rememberedMeasureSurface.reset();
     m_carriedMeasureSurface = false;
 }
 
 bool GestureHost::rememberSelectedMeasureInterval()
 {
+    return rememberMeasureInterval(false);
+}
+
+bool GestureHost::rememberMeasureInterval(bool exactSpan)
+{
     m_rememberedMeasures.reset();
     const auto prior = std::exchange(m_previousPressMeasures, std::nullopt);
+    const bool previousExactAttempt = std::exchange(m_previousExactMeasureSpanAttempt, false);
+    m_exactMeasureSpanAttempted = exactSpan;
     if (m_phase != Phase::Press || m_view.isNoteEnterMode()) return false;
     const auto notation = m_notation.lock();
     const auto interaction = notation ? notation->interaction() : nullptr;
@@ -544,10 +555,17 @@ bool GestureHost::rememberSelectedMeasureInterval()
                << " transaction=" << bool(score && score->undoStack() && score->undoStack()->hasActiveTransaction());
     }
     if (!interaction || !undo || undo->isLocked() || !score || !score->isMaster() || score->readOnly()
-        || !score->masterScore()->excerpts().empty() || !score->undoStack() || score->undoStack()->hasActiveTransaction()
+        || (!exactSpan && !score->masterScore()->excerpts().empty()) || !score->undoStack() || score->undoStack()->hasActiveTransaction()
         || interaction->isTextEditingStarted() || interaction->isEditingElement()
         || interaction->isGripEditStarted() || interaction->isDragStarted()) return false;
-    if (!range) {
+    // The exact-span caller distinguishes a real range present before the
+    // first ordinary press from a one-bar selection created by that click.
+    // The existing router computes adjacency using native double-click time,
+    // distance and modifiers; no extra timer or guessed mouse state is used.
+    // Even when the live selection is another range, only the previous
+    // snapshot is eligible during that adjacent second ordinary press.
+    if (exactSpan && previousExactAttempt && !prior) return false;
+    if (!range || (exactSpan && previousExactAttempt)) {
         // Qt Quick can deliver the second ordinary press as well as a double
         // press. The native first click has already collapsed the range. It
         // may be carried across that one adjacent press, never a click chain.
@@ -563,20 +581,33 @@ bool GestureHost::rememberSelectedMeasureInterval()
     // even when a whole bar is visibly selected. The native measure extent
     // also handles a selection that ends at the next measure's first tick.
     const auto extent = range->measureBaseRange();
-    if (!extent.startMeasureBase || !extent.endMeasureBase || extent.startMeasureBase == extent.endMeasureBase
+    if (!extent.startMeasureBase || !extent.endMeasureBase || (!exactSpan && extent.startMeasureBase == extent.endMeasureBase)
         || !extent.startMeasureBase->isMeasure() || !extent.endMeasureBase->isMeasure()) return false;
     const auto* first = mu::engraving::toMeasure(extent.startMeasureBase);
     const auto* last = mu::engraving::toMeasure(extent.endMeasureBase);
     const auto firstStaff = range->startStaffIndex();
     const auto endStaff = range->endStaffIndex();
     if (firstStaff >= endStaff || endStaff > score->nstaves()) return false;
+    bool valid = !exactSpan || (range->startTick() == first->tick() && range->endTick() == last->endTick()
+                                && score->masterScore()->excerpts().empty());
     int count = 0;
     for (const auto* bar = first; bar && bar->tick() <= last->tick(); bar = bar->nextMeasure()) {
-        if (++count > 128 || bar->isMMRest() || bar->coveringMMRestOrThis() != bar) return false;
+        if (++count > 128 || bar->isMMRest() || bar->coveringMMRestOrThis() != bar) {
+            if (!exactSpan) return false;
+            valid = false;
+            break;
+        }
         if (bar != last) continue;
         m_rememberedMeasures = RememberedMeasureInterval{notation, first->tick(), last->tick(), firstStaff, endStaff,
-                                                         score->undoStack()->editRevision()};
+                                                         score->undoStack()->editRevision(), valid};
         if (qa) { LOGI() << "Range QA: eligible interval remembered"; }
+        return true;
+    }
+    if (exactSpan) {
+        // Preserve the fact that an explicit range was claimed, even when
+        // unsupported. A subsequent double click cannot substitute an anchor.
+        m_rememberedMeasures = RememberedMeasureInterval{notation, first->tick(), last->tick(), firstStaff, endStaff,
+                                                         score->undoStack()->editRevision(), false};
         return true;
     }
     return false;
@@ -584,11 +615,21 @@ bool GestureHost::rememberSelectedMeasureInterval()
 
 bool GestureHost::rememberSelectedMeasureIntervalAt(qreal x, qreal y)
 {
+    return rememberMeasureIntervalAt(x, y, false);
+}
+
+bool GestureHost::rememberCompleteMeasureSpanAt(qreal x, qreal y)
+{
+    return rememberMeasureIntervalAt(x, y, true);
+}
+
+bool GestureHost::rememberMeasureIntervalAt(qreal x, qreal y, bool exactSpan)
+{
     const bool continuing = m_previousPressMeasures.has_value();
     // A rejected adjacent snapshot (for example after an intervening edit)
     // must not turn the second press into a new local, potentially writing
     // action. Report a claimed range attempt; the release validates it.
-    if (!rememberSelectedMeasureInterval()) return continuing;
+    if (!rememberMeasureInterval(exactSpan)) return continuing;
     const auto onset = m_anchors.hitOnset(QPointF(x, y));
     const auto* segment = onset ? m_anchors.resolveOnset(*onset) : nullptr;
     const auto* measure = segment ? segment->measure() : nullptr;
@@ -601,11 +642,21 @@ bool GestureHost::rememberSelectedMeasureIntervalAt(qreal x, qreal y)
 
 bool GestureHost::selectRememberedMeasureInterval()
 {
+    return restoreRememberedMeasureInterval(false);
+}
+
+bool GestureHost::selectRememberedMeasureIntervalWithStaffExtent()
+{
+    return restoreRememberedMeasureInterval(true);
+}
+
+bool GestureHost::restoreRememberedMeasureInterval(bool preserveStaffExtent)
+{
     const auto remembered = std::exchange(m_rememberedMeasures, std::nullopt);
     if (qEnvironmentVariableIsSet("REPRISE_RANGE_QA")) {
         LOGI() << "Range QA: restore requested; hasSnapshot=" << bool(remembered);
     }
-    if (!remembered || m_phase != Phase::Release || !m_start || m_view.isNoteEnterMode()) return false;
+    if (!remembered || !remembered->valid || m_phase != Phase::Release || !m_start || m_view.isNoteEnterMode()) return false;
     const auto notation = m_notation.lock();
     if (!notation || remembered->notation.lock() != notation) return false;
     const auto undo = notation->undoStack();
@@ -621,15 +672,18 @@ bool GestureHost::selectRememberedMeasureInterval()
     auto* last = score->tick2measure(remembered->last);
     const auto* clicked = rhythm->findMeasure();
     if (!clicked || !remembered->contains(clicked->tick(), staff)
-        || staff >= score->nstaves() || !first || !last || first == last || first->tick() != remembered->first
+        || staff >= score->nstaves() || !first || !last || (!preserveStaffExtent && first == last) || first->tick() != remembered->first
         || last->tick() != remembered->last || !first->first(mu::engraving::SegmentType::ChordRest) || !last->last()) return false;
+    const auto firstStaff = preserveStaffExtent ? remembered->firstStaff : staff;
+    const auto endStaff = preserveStaffExtent ? remembered->endStaff : staff + 1;
+    if (firstStaff >= endStaff || endStaff > score->nstaves()) return false;
     using mu::engraving::SelectType;
-    if (!interaction->select({first}, SelectType::SINGLE, staff).success()
-        || !interaction->select({last}, SelectType::RANGE, staff).success()) return false;
+    if (!interaction->select({first}, SelectType::SINGLE, firstStaff).success()
+        || !interaction->select({last}, SelectType::RANGE, endStaff - 1).success()) return false;
     const auto selection = interaction->selection();
     const auto range = selection && selection->isRange() ? selection->range() : nullptr;
     return range && range->startTick() == first->tick() && range->endTick() == last->endTick()
-           && range->startStaffIndex() == staff && range->endStaffIndex() == staff + 1;
+           && range->startStaffIndex() == firstStaff && range->endStaffIndex() == endStaff;
 }
 
 namespace {

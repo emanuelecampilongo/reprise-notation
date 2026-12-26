@@ -41,6 +41,7 @@ public:
     Q_INVOKABLE QString changeSelectedClef(const QString& code);
     Q_INVOKABLE int keyMeasureCount() const;
     Q_INVOKABLE bool canTransposeSelectedKey() const;
+    Q_INVOKABLE QVariantMap selectedKeyTransposeContext() const;
     Q_INVOKABLE QString changeSelectedConcertKey(int fifths, bool transposeNotes);
     Q_INVOKABLE QString changeSelectedConcertKeyWithAppearance(int fifths, bool transposeNotes, bool naturals, bool doubleBarline);
     Q_INVOKABLE QString changeSelectedAtonalKey(bool naturals, bool doubleBarline);

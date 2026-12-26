@@ -69,6 +69,20 @@ Run these checks against the actual candidate package, not just an unpackaged bu
 - Before packing, stage the Reprise document PNGs with [Copy-RepriseDocumentIcons.ps1](Copy-RepriseDocumentIcons.ps1). After packing, run [Test-RepriseDocumentIcons.ps1](Test-RepriseDocumentIcons.ps1) against the actual MSIX. A mismatched embedded icon or manifest reference blocks release. Confirm that the application executable also embeds the Reprise document icons.
 - In Explorer, check both .mscz and .mscx after a Store update and on a clean profile. Repeat with MuseScore installed after Reprise, choosing Reprise as the default. Do not mask a packaging problem by clearing the icon cache or editing associations.
 
+### Target-size application icons and Windows resource index
+
+For a fresh, **unpacked** Store stage with its final AppxManifest.xml and the six base Assets files, create the application icon variants from the approved app ICO and generate an isolated Windows PRI index:
+
+```powershell
+$qa = Join-Path $out 'taskbar-assets-qa'
+& "$root/buildscripts/packaging/Windows/Generate-RepriseTaskbarAssets.ps1" -SourceIco "$root/share/icons/AppIcon/RepriseAppIcon.ico" -OutputDirectory "$qa/variants"
+& "$root/buildscripts/packaging/Windows/New-RepriseTaskbarResourceIndex.ps1" -BaseStage "$out/stage" -VariantAssets "$qa/variants/Assets" -OutputDirectory "$qa/index"
+```
+
+The two scripts refuse existing output directories. They validate the original ICO, the 42 target-size PNGs, the base assets and identity, the Microsoft-signed MakePri SDK tool, and the complete resource candidate map. Keep the audit files outside the final stage. Once both scripts pass, copy **only** the 42 PNGs into the new stage Assets directory and the verified resources.pri into its root; do not overwrite existing files. The MSIX verification allowlist must expect exactly these additional 43 paths and preserve all previous base icons and document associations. Do not copy the QA mirror, configuration, logs or audit records into the package.
+
+The application identity and its Square44x44Logo manifest reference remain unchanged. After packing, test signed Store installation and upgrade, Start and taskbar fresh/existing pins, light and dark themes, and 100%, 125%, 150% display scaling. The resource-map QA does not by itself establish the cause of an existing generic or white Windows taskbar icon.
+
 ## Current extension policy overlay (1.3.214)
 The 1.3.211 values above identify the historical build. The current overlay extends the settings API with a read-only stored-value query and leaves policy choices to the extension. A new build requires the bridge and consolidated bundle explicitly.
 Current framework overlay SHA-256: 4F884CF550D87F20C08EAD0457BCFEAF33B2D6A92B3721C1E31D1C9177ADC362. Verified framework tree: b8ad05e5b78dd63613eea5b018ae2ee2377ee318.

@@ -20,8 +20,10 @@ function setup(module, options = {}) {
     const host = {
         storedSettings: () => options.enabled === false ? {useSelectedMeasures: false} : {},
         rememberSelectedMeasureIntervalAt: (x, y) => (calls.push("remember"), options.hasRange !== false && (!options.isInside || options.isInside(x, y))),
+        rememberCompleteMeasureSpanAt: (x, y) => (calls.push("remember"), options.hasRange !== false && (!options.isInside || options.isInside(x, y))),
         captureStaffMeasureRhythm: () => (calls.push("capture"), true),
         selectRememberedMeasureInterval: () => (calls.push("range"), !options.stale),
+        selectRememberedMeasureIntervalWithStaffExtent: () => (calls.push("range-staves"), !options.stale),
         selectCapturedRhythm: () => (calls.push("note"), true),
         platformDragDistance: () => 6
     };
@@ -34,7 +36,7 @@ for (const module of ["clef-picker", "meter-picker", "key-picker"]) {
         assert.equal(callbacks.begin(host, 10, 10, false), false);
         assert.equal(callbacks.begin(host, 11, 10, true), true);
         assert.equal(callbacks.finish(host, 11, 10), "edit-selection");
-        assert.deepEqual(calls, ["remember", "capture", "range"]);
+        assert.deepEqual(calls, ["remember", "capture", module === "key-picker" ? "range-staves" : "range"]);
     });
     test(module + " uses the clicked rhythm when the option is off or no supported range exists", () => {
         for (const options of [{enabled:false}, {hasRange:false}]) {
@@ -56,8 +58,8 @@ for (const module of ["clef-picker", "meter-picker", "key-picker"]) {
         const stale = setup(module, {stale:true});
         stale.callbacks.begin(stale.host, 10, 10, false);
         stale.callbacks.begin(stale.host, 10, 10, true);
-        assert.equal(stale.callbacks.finish(stale.host, 10, 10), undefined);
-        assert.deepEqual(stale.calls, ["remember", "capture", "range"]);
+        assert.equal(stale.callbacks.finish(stale.host, 10, 10), module === "key-picker" ? "selection-unavailable" : undefined);
+        assert.deepEqual(stale.calls, ["remember", "capture", module === "key-picker" ? "range-staves" : "range"]);
         const moved = setup(module);
         moved.callbacks.begin(moved.host, 10, 10, false);
         moved.callbacks.begin(moved.host, 10, 10, true);

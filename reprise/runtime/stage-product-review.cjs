@@ -16,7 +16,7 @@ const runtimeFiles = Object.freeze({
         "sticky-articulation-policy.js", "sticky-articulation-routing.js", "StickyArticulationPicker.qml"],
     "clef-picker": ["arm.js", "measure-gesture.js", "choose.js", "Picker.qml", "NativeCellProperties.qml"],
     "meter-picker": ["arm.js", "measure-gesture.js", "choose.js", "Picker.qml"],
-    "key-picker": ["arm.js", "measure-gesture.js", "choose.js", "Picker.qml"],
+    "key-picker": ["arm.js", "measure-gesture.js", "choose.js", "selection-unavailable.js", "Picker.qml"],
     "speed-entry": ["alphakey-policy.js", "computer-keyboard-toggle.js", "computer-keyboard.js",
         "ToolbarPreferences.qml", "transient-entry-policy.js", "measure-navigation.js", "duration-reflow.js", "DurationReflow.qml", "InsertRhythm.qml"],
     "smart-slur": ["catalog.js", "Catalog.qml", "InlineCatalog.qml", "ShapePreview.qml", "exit.js", "gesture.js", "toolbar.js"],

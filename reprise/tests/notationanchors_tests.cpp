@@ -307,6 +307,124 @@ TEST_F(NotationAnchorsTests, MeasureSurfaceStacksWithNoOldSelectionOrWhenClickIs
     EXPECT_EQ(score->undoStack()->editRevision(), revision);
 }
 
+TEST_F(NotationAnchorsTests, RememberedMeasureRestoreCanPreserveExactlyTheOriginalStaffSpan)
+{
+    score.reset(ScoreRW::readScore(muse::String(u"barline_data/barline03.mscx")));
+    ASSERT_TRUE(score && score->nstaves() >= 4);
+    source.value = score.get();
+    ON_CALL(*elements, msScore()).WillByDefault(Return(score.get()));
+    auto* a = score->firstMeasure();
+    auto* b = a ? a->nextMeasure() : nullptr;
+    auto* after = b ? b->nextMeasure() : nullptr;
+    ASSERT_TRUE(a && b && after && a->system());
+    const auto* at = a->first(SegmentType::ChordRest);
+    auto* endSegment = after->first(SegmentType::ChordRest);
+    ASSERT_TRUE(at && endSegment && a->system()->staff(1));
+    const auto bounds = a->system()->staff(1)->bbox().translated(a->system()->canvasPos());
+    const qreal x = at->canvasPos().x() * 2.0;
+    const qreal y = bounds.center().y() * 2.0;
+    auto range = std::make_shared<NiceMock<NotationSelectionRangeMock>>();
+    auto selection = std::make_shared<NiceMock<NotationSelectionMock>>();
+    ON_CALL(*interaction, selection()).WillByDefault(Return(selection));
+    ON_CALL(*selection, range()).WillByDefault(Return(range));
+    ON_CALL(*selection, isRange()).WillByDefault([&]() { return score->selection().isRange(); });
+    ON_CALL(*range, measureBaseRange()).WillByDefault([&]() {
+        INotationSelectionRange::MeasureBaseRange result;
+        score->selection().measureBaseRange(&result.startMeasureBase, &result.endMeasureBase);
+        return result;
+    });
+    ON_CALL(*range, startTick()).WillByDefault([&]() { return score->selection().tickStart(); });
+    ON_CALL(*range, endTick()).WillByDefault([&]() { return score->selection().tickEnd(); });
+    ON_CALL(*range, startStaffIndex()).WillByDefault([&]() { return score->selection().staffStart(); });
+    ON_CALL(*range, endStaffIndex()).WillByDefault([&]() { return score->selection().staffEnd(); });
+    ON_CALL(*interaction, select(::testing::_, ::testing::_, ::testing::_))
+    .WillByDefault([&](const std::vector<EngravingItem*>& items, SelectType type, staff_idx_t selectedStaff) {
+        score->select(items.front(), type, selectedStaff);
+        return muse::make_ret(muse::Ret::Code::Ok);
+    });
+
+    GestureHost host(view, config);
+    auto* clicked = at->element(1 * VOICES);
+    ASSERT_TRUE(clicked && clicked->isChordRest());
+    const auto exercise = [&](staff_idx_t firstStaff, staff_idx_t endStaff, bool preserve) {
+        score->selection().setRange(const_cast<Segment*>(at), endSegment, firstStaff, endStaff);
+        score->selection().updateSelectedElements();
+        host.open(notation);
+        host.prepareMeasureIntervalPress(false);
+        if (preserve) {
+            ASSERT_TRUE(host.rememberCompleteMeasureSpanAt(x, y));
+        } else {
+            ASSERT_TRUE(host.rememberSelectedMeasureIntervalAt(x, y));
+        }
+        host.clear();
+        // Native ordinary click on the bar surface creates a new single-staff
+        // range; the adjacent press must retain the original staff span.
+        if (preserve) {
+            score->select(a, SelectType::SINGLE, 1);
+            host.open(notation);
+            host.prepareMeasureIntervalPress(true);
+            ASSERT_TRUE(host.rememberCompleteMeasureSpanAt(x, y));
+            host.clear();
+        } else {
+            score->select(clicked, SelectType::SINGLE, 1);
+        }
+        host.open(notation);
+        ASSERT_TRUE(host.captureStaffMeasureRhythm(x, y));
+        host.setReleasePhase();
+        if (preserve) {
+            ASSERT_TRUE(host.selectRememberedMeasureIntervalWithStaffExtent());
+        } else {
+            ASSERT_TRUE(host.selectRememberedMeasureInterval());
+        }
+        EXPECT_EQ(score->selection().tickStart(), a->tick());
+        EXPECT_EQ(score->selection().tickEnd(), b->endTick());
+        EXPECT_EQ(score->selection().staffStart(), preserve ? firstStaff : 1);
+        EXPECT_EQ(score->selection().staffEnd(), preserve ? endStaff : 2);
+        EXPECT_FALSE(host.selectRememberedMeasureIntervalWithStaffExtent());
+        EXPECT_EQ(undo->currentStateIndex(), 0u);
+        host.clear();
+    };
+    exercise(0, score->nstaves(), true);
+    exercise(1, 3, true); // Do not widen a partial staff selection.
+    exercise(0, score->nstaves(), false); // Existing caller remains staff-local.
+
+    // No preexisting range: a native click on empty measure space makes a
+    // one-bar selection, but an adjacent ordinary press is not a new range.
+    score->select(clicked, SelectType::SINGLE, 1);
+    host.open(notation);
+    host.prepareMeasureIntervalPress(false);
+    EXPECT_FALSE(host.rememberCompleteMeasureSpanAt(x, y));
+    host.clear();
+    score->select(a, SelectType::SINGLE, 1);
+    ASSERT_TRUE(score->selection().isRange());
+    host.open(notation);
+    host.prepareMeasureIntervalPress(true);
+    EXPECT_FALSE(host.rememberCompleteMeasureSpanAt(x, y));
+    host.clear();
+
+    // A deliberately selected complete single bar on all staves is distinct.
+    host.discardRememberedMeasureInterval();
+    score->selection().setRange(const_cast<Segment*>(at), b->first(SegmentType::ChordRest), 0, score->nstaves());
+    score->selection().updateSelectedElements();
+    host.open(notation);
+    host.prepareMeasureIntervalPress(false);
+    ASSERT_TRUE(host.rememberCompleteMeasureSpanAt(x, y));
+    host.clear();
+    score->select(a, SelectType::SINGLE, 1);
+    host.open(notation);
+    host.prepareMeasureIntervalPress(true);
+    ASSERT_TRUE(host.rememberCompleteMeasureSpanAt(x, y));
+    host.clear();
+    host.open(notation);
+    ASSERT_TRUE(host.captureStaffMeasureRhythm(x, y));
+    host.setReleasePhase();
+    ASSERT_TRUE(host.selectRememberedMeasureIntervalWithStaffExtent());
+    EXPECT_EQ(score->selection().tickStart(), a->tick());
+    EXPECT_EQ(score->selection().tickEnd(), a->endTick());
+    EXPECT_EQ(score->selection().staffStart(), 0u);
+    EXPECT_EQ(score->selection().staffEnd(), score->nstaves());
+    EXPECT_EQ(undo->currentStateIndex(), 0u);
+}
 TEST_F(NotationAnchorsTests, RememberedMeasureExtentSurvivesFirstNativeClickAndRestoresOnSecondRelease)
 {
     auto* a = score->firstMeasure();

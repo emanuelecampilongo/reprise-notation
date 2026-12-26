@@ -19,6 +19,7 @@ function fixture(context, preferences = {}, range = false, meterCount = 1) {
     const host = {
         storedSettings: () => preferences,
         rememberSelectedMeasureIntervalAt: record("remember", range),
+        rememberCompleteMeasureSpanAt: record("remember", range),
         captureStaffMeasureRhythm: record("capture", true),
         selectCapturedRhythm: record("select", true),
         selectRememberedMeasureInterval: record("select-range", true),

@@ -22,7 +22,7 @@ Choose the relevant tool, then double-click the score at the target. For a bound
 
 In **Clef** or **Meter**, use **More** for additional entries. **Add to grid** changes the picker; using a choice changes the score. **Create time signature** lets you define a meter by numerator and denominator. Common time and cut time are notation choices, not just alternate labels for numbered meters.
 
-A picker can refuse a range if it cannot apply the change safely. For a key-signature edit without pitch transposition, an instrument change elsewhere in the score does not by itself block the edit. The picker can still refuse a passage that includes an instrument change or whose restoration would affect a later instrument-derived key signature. For a whole-score rewrite or an unusual local signature, use the standard MuseScore tools described in the handbook. Work on a copy when experimenting with a long passage.
+A picker can refuse a range if it cannot apply the change safely. An instrument change elsewhere in the score does not by itself block a key-signature change or transposition. The key picker keeps the selected staff range and reports a partial staff selection before transposing. For a clicked note or rest, the transposition applies to all pitched staves from that measure until the next key change or score end; the dialog displays this scope. The picker can still refuse a passage that includes an instrument change or whose restoration would affect a later instrument-derived key signature. For a whole-score rewrite or an unusual local signature, use the standard MuseScore tools described in the handbook. Work on a copy when experimenting with a long passage.
 
 ![Choosing a clef.](images/07-clef.png)
 

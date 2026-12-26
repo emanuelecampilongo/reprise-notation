@@ -812,8 +812,13 @@ TEST_F(StaffNotationEditsTests, FullScoreRangeTransposesClosestAndRestoresBounda
     StaffNotationEdits editor(project, StaffSelectionScope::MeasureInterval);
     ASSERT_EQ(editor.keyMeasureCount(), 2);
     ASSERT_TRUE(editor.canTransposeSelectedKey());
+    const auto context = editor.selectedKeyTransposeContext();
+    EXPECT_TRUE(context.value(QStringLiteral("available")).toBool());
+    EXPECT_TRUE(context.value(QStringLiteral("bounded")).toBool());
+    EXPECT_EQ(context.value(QStringLiteral("measureCount")).toInt(), 2);
     score->selectionFilter().setFiltered(VoicesSelectionFilterTypes::FOURTH_VOICE, false);
     EXPECT_FALSE(editor.canTransposeSelectedKey());
+    EXPECT_EQ(editor.selectedKeyTransposeContext().value(QStringLiteral("reason")).toString(), QStringLiteral("selection-filter"));
     EXPECT_EQ(editor.changeSelectedConcertKey(2, true), QStringLiteral("transpose-unavailable"));
     score->selectionFilter().setFiltered(VoicesSelectionFilterTypes::FOURTH_VOICE, true);
 
@@ -869,6 +874,10 @@ TEST_F(StaffNotationEditsTests, AnchoredKeyTransposesOnlyUntilNextKeyAndPreserve
 
     StaffNotationEdits editor(project, StaffSelectionScope::MeasureInterval);
     ASSERT_TRUE(editor.canTransposeSelectedKey());
+    const auto context = editor.selectedKeyTransposeContext();
+    EXPECT_TRUE(context.value(QStringLiteral("available")).toBool());
+    EXPECT_FALSE(context.value(QStringLiteral("bounded")).toBool());
+    EXPECT_EQ(context.value(QStringLiteral("measureCount")).toInt(), 1);
     EXPECT_EQ(editor.changeSelectedConcertKey(2, true), QStringLiteral("applied"));
     EXPECT_EQ(undo->currentStateIndex(), revision + 1);
     EXPECT_EQ(inside->pitch(), original + 2);
@@ -930,6 +939,43 @@ TEST_F(StaffNotationEditsTests, BoundedSignatureCanFollowADistantInstrumentChang
     undo->undo(nullptr);
     EXPECT_EQ(staff->keySigEvent(c->tick()), old);
     EXPECT_EQ(undo->currentStateIndex(), 0u);
+}
+
+TEST_F(StaffNotationEditsTests, TransposeAfterDistantInstrumentChangePreservesOtherMeasures)
+{
+    auto* a = score->firstMeasure();
+    auto* b = a ? a->nextMeasure() : nullptr;
+    auto* c = b ? b->nextMeasure() : nullptr;
+    auto* d = c ? c->nextMeasure() : nullptr;
+    ASSERT_TRUE(a && b && c && d);
+    auto* staff = score->staff(0);
+    auto* part = staff->part();
+    ASSERT_NE(part->instrument(), nullptr);
+    part->setInstrument(*part->instrument(), b->tick());
+    ASSERT_EQ(part->instruments().size(), 2u);
+    const auto pitchAt = [](Measure* measure) -> Note* {
+        auto* segment = measure->first(SegmentType::ChordRest);
+        auto* item = segment ? segment->element(0) : nullptr;
+        return item && item->isChord() ? toChord(item)->upNote() : nullptr;
+    };
+    auto* before = pitchAt(b);
+    auto* inside = pitchAt(c);
+    auto* after = pitchAt(d);
+    ASSERT_TRUE(before && inside && after);
+    const int oldBefore = before->pitch(), oldInside = inside->pitch(), oldAfter = after->pitch();
+    EXPECT_FALSE(canTransposeKeySpan(*score, a->tick(), b->tick()));
+    EXPECT_FALSE(canTransposeKeySpan(*score, b->tick(), c->tick()));
+    ASSERT_TRUE(canTransposeKeySpan(*score, c->tick(), d->tick()));
+    EXPECT_EQ(changeConcertKeySpan(*undo, *score, c->tick(), d->tick(), Key::D), KeyRangeResult::Applied);
+    EXPECT_EQ(before->pitch(), oldBefore);
+    EXPECT_EQ(inside->pitch(), oldInside + 2);
+    EXPECT_EQ(after->pitch(), oldAfter);
+    EXPECT_EQ(staff->concertKey(c->tick()), Key::D);
+    EXPECT_EQ(staff->concertKey(d->tick()), Key::C);
+    EXPECT_EQ(undo->currentStateIndex(), 1u);
+    undo->undo(nullptr);
+    EXPECT_EQ(inside->pitch(), oldInside);
+    EXPECT_EQ(staff->concertKey(c->tick()), Key::C);
 }
 
 TEST_F(StaffNotationEditsTests, BoundedSignatureRefusesToRewriteFutureInstrumentKey)

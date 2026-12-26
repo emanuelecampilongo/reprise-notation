@@ -271,6 +271,7 @@ function composePlan(sourceModules) {
         }),
         pointerDispatch: [
             ...["clef-picker", "meter-picker", "key-picker"].map(module => [module, "measure-gesture.js", "edit-selection"]),
+            ["key-picker", "measure-gesture.js", "selection-unavailable"],
             ["metatools", "articulations.js", "articulation-picker"],
             ["metatools", "expressions.js", "expression-picker"],
             ["volta-picker", "gesture.js", "edit-selection"]

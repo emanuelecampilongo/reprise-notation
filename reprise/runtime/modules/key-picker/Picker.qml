@@ -26,7 +26,10 @@ Item {
     readonly property bool atonal: selected === choices.length
     property string status: ""
     readonly property int measureCount: scoreEdits?.keyMeasureCount() ?? 0
-    readonly property bool fullTransposeAvailable: measureCount > 0 && (scoreEdits?.canTransposeSelectedKey() ?? false)
+    readonly property var transposeContext: typeof scoreEdits?.selectedKeyTransposeContext === "function"
+                                             ? scoreEdits.selectedKeyTransposeContext() : ({})
+    readonly property bool fullTransposeAvailable: measureCount > 0
+        && (transposeContext.available ?? scoreEdits?.canTransposeSelectedKey() ?? false)
     readonly property var choices: [1, 2, 3, 4, 5, 6, 7, -7, -6, -5, -4, -3, -2, -1, 0]
     property var paletteSnapshot: ({})
     property string keyDrop: ""
@@ -59,6 +62,13 @@ Item {
         "To transpose, select all staves for the complete interval without voice or note filters, key changes, links or ties across the boundaries.": "Per trasporre, seleziona l’intero intervallo su tutti i righi, senza filtri su voci o note, cambi di tonalità, collegamenti o legature di valore oltre i confini.",
         "With this option on, notes are transposed up to the next key change or the end of the score. Chord symbols are unchanged.": "Se attivi questa opzione, le note vengono trasposte fino al prossimo cambio di tonalità o alla fine della partitura. Le sigle degli accordi non cambiano.",
         "Chord symbols are unchanged.": "Le sigle degli accordi non cambiano.",
+        "Transpose notes across all pitched staves for the selected measure only. Chord symbols are unchanged.": "Trasponi le note di tutti i righi intonati per la sola battuta selezionata. Le sigle degli accordi non cambiano.",
+        "Transpose notes across all pitched staves from this measure to the next key change or the end of the score (one measure). Chord symbols are unchanged.": "Trasponi le note di tutti i righi intonati da questa battuta al prossimo cambio di tonalità o alla fine della partitura (una battuta). Le sigle degli accordi non cambiano.",
+        "Transpose notes across all pitched staves for the selected %1 complete measures. Chord symbols are unchanged.": "Trasponi le note di tutti i righi intonati per le %1 battute selezionate. Le sigle degli accordi non cambiano.",
+        "Transpose notes across all pitched staves from this measure to the next key change or the end of the score (%1 measures). Chord symbols are unchanged.": "Trasponi le note di tutti i righi intonati da questa battuta al prossimo cambio di tonalità o alla fine della partitura (%1 battute). Le sigle degli accordi non cambiano.",
+        "Select the complete passage on all staves to transpose it. The current staff range is partial.": "Per trasporre, seleziona il passaggio completo su tutti i righi. La selezione attuale comprende solo alcuni righi.",
+        "Enable all voices and notes in the selection filter to transpose this passage.": "Per trasporre il passaggio, abilita tutte le voci e le note nel filtro di selezione.",
+        "This passage has linked parts that cannot be transposed safely by this operation.": "Il passaggio contiene parti collegate che questa operazione non può trasporre in sicurezza.",
         "The selection or score changed. Open the picker again.": "La selezione o la partitura è cambiata. Riapri il selettore.",
         "This interval is not supported. Select complete measures with no internal key or instrument changes in the main score.": "Intervallo non supportato. Nella partitura principale, seleziona battute intere senza cambi interni di tonalità o di strumento.",
         "This selection cannot be transposed as a whole.": "Non è possibile trasporre la selezione per intero.",
@@ -67,6 +77,35 @@ Item {
         "Cancel": "Annulla"
     })
     function tr(text) { return /^it(?:[-_]|$)/i.test(languageTag) ? italian[text] || text : text }
+    function transposeExplanation() {
+        if (atonal) return tr("Transposition is not available for an atonal key signature.")
+        if (fullTransposeAvailable) {
+            if (transposeContext.measureCount > 0) {
+                const single = transposeContext.measureCount === 1
+                const description = transposeContext.bounded
+                    ? single ? "Transpose notes across all pitched staves for the selected measure only. Chord symbols are unchanged."
+                             : "Transpose notes across all pitched staves for the selected %1 complete measures. Chord symbols are unchanged."
+                    : single ? "Transpose notes across all pitched staves from this measure to the next key change or the end of the score (one measure). Chord symbols are unchanged."
+                             : "Transpose notes across all pitched staves from this measure to the next key change or the end of the score (%1 measures). Chord symbols are unchanged."
+                return single ? tr(description) : tr(description).arg(transposeContext.measureCount)
+            }
+            return tr(measureCount === 1
+                      ? "With this option on, notes are transposed up to the next key change or the end of the score. Chord symbols are unchanged."
+                      : "Chord symbols are unchanged.")
+        }
+        const reason = transposeContext.reason
+        if (reason === "requires-all-staves")
+            return tr("Select the complete passage on all staves to transpose it. The current staff range is partial.")
+        if (reason === "selection-filter")
+            return tr("Enable all voices and notes in the selection filter to transpose this passage.")
+        if (reason === "boundary-tie")
+            return tr("A tie crosses the selection boundary. Nothing was changed.")
+        if (reason === "unsupported-span")
+            return tr("This interval is not supported. Select complete measures with no internal key or instrument changes in the main score.")
+        if (reason === "linked-parts")
+            return tr("This passage has linked parts that cannot be transposed safely by this operation.")
+        return tr("To transpose, select all staves for the complete interval without voice or note filters, key changes, links or ties across the boundaries.")
+    }
 
 
     ColumnLayout {
@@ -203,10 +242,7 @@ Item {
                     visible: root.measureCount > 0
                     wrapMode: Text.WordWrap
                     font.italic: true
-                    text: root.tr(root.atonal ? "Transposition is not available for an atonal key signature." : root.fullTransposeAvailable ? (root.measureCount === 1
-                              ? "With this option on, notes are transposed up to the next key change or the end of the score. Chord symbols are unchanged."
-                              : "Chord symbols are unchanged.")
-                          : "To transpose, select all staves for the complete interval without voice or note filters, key changes, links or ties across the boundaries.")
+                    text: root.transposeExplanation()
                 }
                 Label {
                     objectName: "keyFailure"

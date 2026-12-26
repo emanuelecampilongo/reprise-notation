@@ -124,9 +124,9 @@ function create(context) {
         }
         const id = boundId(context, held, host.storedSettings());
         if (!doublePress) {
-            remembered = typeof host.rememberSelectedMeasureIntervalAt === "function"
-                && host.storedSettings().useSelectedMeasures !== false
-                && host.rememberSelectedMeasureIntervalAt(x, y);
+            remembered = host.storedSettings().useSelectedMeasures !== false && (context === "key"
+                ? typeof host.rememberCompleteMeasureSpanAt === "function" && host.rememberCompleteMeasureSpanAt(x, y)
+                : typeof host.rememberSelectedMeasureIntervalAt === "function" && host.rememberSelectedMeasureIntervalAt(x, y));
             if (!(id && context === "clef")) return false;
         }
         if (!host.captureStaffMeasureRhythm(x, y)) return false;
@@ -152,8 +152,11 @@ function create(context) {
             return undefined;
         }
         if (!click.doublePress) return undefined;
-        const selected = range ? host.selectRememberedMeasureInterval() : host.selectCapturedRhythm();
-        return selected ? "edit-selection" : undefined;
+        const selected = !range ? host.selectCapturedRhythm()
+            : context === "key" ? (typeof host.selectRememberedMeasureIntervalWithStaffExtent === "function"
+                && host.selectRememberedMeasureIntervalWithStaffExtent())
+            : host.selectRememberedMeasureInterval();
+        return selected ? "edit-selection" : context === "key" && range ? "selection-unavailable" : undefined;
     }
     function inputReset() { candidate = null; remembered = false; held = ""; lastClefClick = null; }
     return {key, begin, move, finish, inputReset};

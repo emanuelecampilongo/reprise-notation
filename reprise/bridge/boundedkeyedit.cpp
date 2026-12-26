@@ -13,6 +13,7 @@
 #include "engraving/dom/part.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/staff.h"
+#include "engraving/dom/stafftype.h"
 #include "engraving/dom/tie.h"
 #include "engraving/editing/editkeysig.h"
 #include "engraving/editing/transaction/transaction.h"
@@ -110,12 +111,29 @@ KeyRangeResult transposePreflight(const Score& score, const Fraction& start, con
     for (const auto& entry : staves) {
         const auto* primary = entry.staff->primaryStaff();
         const auto origin = Fraction(0, 1);
-        // This change broadens signature-only edits, not the much stricter
-        // native transpose preflight.
-        if (entry.staff->part()->instruments().size() != 1
-            || !standardKey(entry.before) || !entry.staff->isPitchedStaff(start)
+        // scopedStaves already rejects instrument changes in this span and
+        // at its restore boundary. Native Note::transpose uses the active
+        // instrument at each note tick, not the number of instruments in the part.
+        if (!standardKey(entry.before) || !entry.staff->isPitchedStaff(start)
             || entry.before.concertKey() != source || entry.staff->isDrumStaff(origin)
-            || (primary && primary->isDrumStaff(origin))) {
+            || (primary && primary->isDrumStaff(origin))
+            || entry.staff->staffType(origin)->group() == StaffGroup::PERCUSSION
+            || entry.staff->staffType(start)->group() == StaffGroup::PERCUSSION
+            || (primary && primary->staffType(origin)->group() == StaffGroup::PERCUSSION)) {
+            return KeyRangeResult::TransposeUnavailable;
+        }
+    }
+
+    // Native Transpose skips percussion by staff group, whereas the key
+    // setter uses drumset state. Do not silently transpose an unpitched
+    // instrument whose staff group would not be skipped by the native path.
+    for (const auto* staff : score.staves()) {
+        if (!staff->isDrumStaff(start)) continue;
+        const auto* primary = staff->primaryStaff();
+        const auto origin = Fraction(0, 1);
+        if (staff->staffType(origin)->group() != StaffGroup::PERCUSSION
+            && staff->staffType(start)->group() != StaffGroup::PERCUSSION
+            && (!primary || primary->staffType(origin)->group() != StaffGroup::PERCUSSION)) {
             return KeyRangeResult::TransposeUnavailable;
         }
     }
@@ -191,10 +209,16 @@ bool prepareRange(Score& score, const Fraction& start, const Fraction& end, Sele
 }
 }
 
+KeyRangeResult keyTransposeIntervalResult(const Score& score, const Fraction& start, const Fraction& end)
+{
+    const auto staves = scopedStaves(score, start, end);
+    return staves.empty() ? KeyRangeResult::Unsupported
+           : transposePreflight(score, start, end, staves, score.selection(), score.selectionFilter());
+}
+
 bool canTransposeKeyInterval(const Score& score, const Fraction& start, const Fraction& end)
 {
-    return transposePreflight(score, start, end, scopedStaves(score, start, end), score.selection(), score.selectionFilter())
-           == KeyRangeResult::Applied;
+    return keyTransposeIntervalResult(score, start, end) == KeyRangeResult::Applied;
 }
 
 void prepareKeyChangeAppearance(Score& score, const Fraction& tick, KeyChangeAppearance appearance)
@@ -309,12 +333,18 @@ std::optional<Fraction> nextConcertKeyBoundary(const Score& score, const Fractio
     return foundStaff && start < end ? std::optional<Fraction>(end) : std::nullopt;
 }
 
-bool canTransposeKeySpan(Score& score, const Fraction& start, const Fraction& end)
+KeyRangeResult keyTransposeSpanResult(Score& score, const Fraction& start, const Fraction& end)
 {
     Selection range(&score);
-    return prepareRange(score, start, end, range)
-           && transposePreflight(score, start, end, scopedStaves(score, start, end), range, SelectionFilter())
-              == KeyRangeResult::Applied;
+    if (!prepareRange(score, start, end, range)) return KeyRangeResult::TransposeUnavailable;
+    const auto staves = scopedStaves(score, start, end);
+    return staves.empty() ? KeyRangeResult::Unsupported
+           : transposePreflight(score, start, end, staves, range, SelectionFilter());
+}
+
+bool canTransposeKeySpan(Score& score, const Fraction& start, const Fraction& end)
+{
+    return keyTransposeSpanResult(score, start, end) == KeyRangeResult::Applied;
 }
 
 KeyRangeResult changeConcertKeySpan(mu::notation::INotationUndoStack& undo, Score& score,
