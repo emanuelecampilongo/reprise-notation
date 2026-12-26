@@ -168,13 +168,65 @@ test("computer-only bar restart offers plain 0 or Ctrl+Left, not the demo, modif
     assert.equal(send("0",true,false,false).direction,"current");
     assert.equal(send("Left",false,true,false).direction,"current");
     assert.equal(send("Left",false,true,true),false);
-    assert.equal(send("Left",true,false,false),false);
+    assert.equal(send("Left",true,false,false).kind,"entry-move");
     assert.equal(key("0"),false);
 });
 
-test("the computer action shortens an occupied chord without a pitch and the dot key requests the undotted base",()=>{
-    const send=(key,snapshot={},phase="press",plain=true)=>
-        load("computer-keyboard.js").rhythmKey(phase,key,plain,false,false,true,token,{},false,
+test("Speedy half-step operators use a typed relative accidental and keep modifiers scoped",()=>{
+    function load(name) {
+        const env = {exports:{}, require: relative => load(relative.slice(2))};
+        vm.runInNewContext(fs.readFileSync(path.join(dir,name),"utf8"),env);
+        return env.exports;
+    }
+    const script = load("computer-keyboard.js");
+    const send=(key,mods={},keypad=false,phase="press")=>
+        script.rhythmKey(phase,key,!mods.ctrl&&!mods.shift&&!keypad,keypad,false,true,token,{},false,
+            {windows:true,capsLock:true,generation:"g",entryIsChord:true,...mods});
+    assert.equal(send("A"),true);
+    assert.equal(send("+",{},true).accidental,"raise-half-step");
+    assert.equal(send("-",{},false).accidental,"lower-half-step");
+    assert.equal(send("S",{shift:true}).accidental,"raise-half-step");
+    assert.equal(send("F",{shift:true}).accidental,"lower-half-step");
+    assert.equal(send("+",{} ,false,"override"),true);
+    assert.equal(send("+",{ctrl:true}),false);
+});
+
+test("Speedy tuplet arming is scoped, applies only to first write and fills existing slots",()=>{
+    function load(name) {
+        const env = {exports:{}, require: relative => load(relative.slice(2))};
+        vm.runInNewContext(fs.readFileSync(path.join(dir,name),"utf8"),env);
+        return env.exports;
+    }
+    const script = load("computer-keyboard.js");
+    const send=(key,generation,mods={},phase="press",keypad=false)=>
+        script.rhythmKey(phase,key,!mods.ctrl,keypad,false,true,token,{},false,{windows:true,capsLock:true,generation,...mods});
+    const ctrl3={ctrl:true,nativeRhythmicOverride:"Ctrl+3"};
+    assert.equal(send("A","g"),true);
+    assert.equal(send("3","g",ctrl3,"override"),true);
+    const plain = send("4","g");
+    assert.equal(plain.tuplet,undefined); // Shortcut probe never arms.
+    script.inputReset();
+    assert.equal(send("A","g"),true);
+    const layout={staffSpace:10,measureWidth:100,measureLeft:0,entryTop:20,entryHeight:40,entryX:30,referencePitchY:30,diatonicStepHeight:5};
+    const unarmed = script.inputOverlay(layout).length;
+    assert.equal(send("3","g",ctrl3),true);
+    assert.ok(script.inputOverlay(layout).length > unarmed);
+    const entry = send("4","g");
+    assert.equal(script.inputOverlay(layout).length,unarmed);
+    assert.deepEqual(JSON.parse(JSON.stringify(entry.tuplet)),{mode:"start",numerator:3,denominator:2});
+    script.rhythmicEntryResult(token,"g","next");
+    const fill = send("4","next",{entryIsRest:true,entryHasTuplet:true,entryBaseNumerator:1,entryBaseDenominator:8,entryDots:0});
+    assert.deepEqual(JSON.parse(JSON.stringify(fill.tuplet)),{mode:"fill"});
+    script.inputReset();
+    assert.equal(send("3","a",{ctrl:true,nativeRhythmicOverride:"Ctrl+Num+3"},"press",true),true);
+    assert.equal(send("A","different"),true);
+    assert.equal(send("4","different").tuplet,undefined); // Cursor generation revokes the arm.
+    assert.equal(send("3","different",{ctrl:true}),false); // Competing shortcut remains native.
+});
+
+test("the computer action resets duration by number and the dot key adds up to three dots",()=>{
+    const send=(key,snapshot={},phase="press",plain=true,keypad=false,repeat=false)=>
+        load("computer-keyboard.js").rhythmKey(phase,key,plain,keypad,repeat,true,token,{},false,
             {windows:true,capsLock:true,generation:"g",...snapshot});
     function load(name) {
         const env={exports:{},require:n=>load(n.slice(2))};
@@ -186,6 +238,12 @@ test("the computer action shortens an occupied chord without a pitch and the dot
     assert.deepEqual(JSON.parse(JSON.stringify(send("4",occupied))),
         {token,kind:"shorten-entry",duration:{numerator:1,denominator:8,dots:0}});
     assert.deepEqual(JSON.parse(JSON.stringify(send(".",occupied))),
+        {token,kind:"lengthen-entry-over-rests",duration:{numerator:1,denominator:4,dots:2}});
+    assert.deepEqual(JSON.parse(JSON.stringify(send(".",{...occupied,entryDots:2}))),
+        {token,kind:"lengthen-entry-over-rests",duration:{numerator:1,denominator:4,dots:3}});
+    assert.equal(send(".",{...occupied,entryDots:3}),true);
+    assert.equal(send(".",{...occupied,entryHasTuplet:true}),true);
+    assert.deepEqual(JSON.parse(JSON.stringify(send("5",{...occupied,entryDots:3}))),
         {token,kind:"shorten-entry",duration:{numerator:1,denominator:4,dots:0}});
     const undotted={...occupied,entryDots:0};
     assert.equal(send(".",undotted,"override"),true);
@@ -195,6 +253,14 @@ test("the computer action shortens an occupied chord without a pitch and the dot
         {token,kind:"lengthen-entry-over-rests",duration:{numerator:1,denominator:2,dots:0}});
     assert.equal(send("4"),false);
     assert.equal(send(".",occupied,"press",false),false);
+    assert.equal(send(".",occupied,"override",false,true),true);
+    assert.deepEqual(JSON.parse(JSON.stringify(send(".",occupied,"press",false,true))),
+        {token,kind:"lengthen-entry-over-rests",duration:{numerator:1,denominator:4,dots:2}});
+    assert.equal(send(".",{...occupied,ctrl:true},"press",false,true),false);
+    assert.equal(send(".",{...occupied,shift:true},"press",false,true),false);
+    assert.equal(send(".",occupied,"press",false,true,true),true);
+    assert.equal(send(".",{},"press",false,true),true);
+    assert.equal(send(".",{...occupied,entryDots:3},"press",false,true),true);
     const restOnChord=send("%",{...occupied,ctrl:true,shift:true},"press",false);
     assert.equal(restOnChord.kind,"rest");
 });
@@ -230,12 +296,22 @@ test("Finale Speed Entry arrow navigation uses its actual cursor request in both
     }
     const script = load("computer-keyboard.js");
     for (const heldMidiMode of [false, true]) {
-        const arrow=(key, modifiers, {phase="press", repeat=false, eligible=true, cursor=token, layoutBracket=false, keypad=false, settings={}}={}) => {
-            const result = script.rhythmKey(phase,key,false,keypad,repeat,eligible,cursor,settings,layoutBracket,
+        const arrow=(key, modifiers, {phase="press", repeat=false, eligible=true, cursor=token, layoutBracket=false, keypad=false, settings={}, plain=false}={}) => {
+            const result = script.rhythmKey(phase,key,plain,keypad,repeat,eligible,cursor,settings,layoutBracket,
                 {windows:true,heldMidiMode,generation:"current",...modifiers});
             return typeof result === "object" ? JSON.parse(JSON.stringify(result)) : result;
         };
         const shifted = {shift:true};
+        assert.deepEqual(arrow("Left",{},{plain:true}),{token,kind:"entry-move",direction:"previous"});
+        assert.deepEqual(arrow("Right",{},{plain:true}),{token,kind:"entry-move",direction:"next"});
+        assert.equal(arrow("Right",{},{plain:true,phase:"override",cursor:""}),true);
+        assert.equal(arrow("Right",{},{plain:true,repeat:true}),true);
+        assert.equal(arrow("Right",{},{plain:true,eligible:false}),false);
+        assert.equal(arrow("Right",{},{plain:true,keypad:true}),false);
+        assert.deepEqual(arrow("Left",{navigationOnly:true},{plain:true}),{token,kind:"entry-move",direction:"previous"});
+        assert.equal(arrow("5",{navigationOnly:true},{plain:true}),false);
+        assert.equal(arrow("Left",{navigationOnly:true,ctrl:true}),false);
+        assert.deepEqual(arrow("Right",{},{plain:true,settings:{measureNavigation:false}}),{token,kind:"entry-move",direction:"next"});
         assert.deepEqual(arrow("Left",shifted),{token,kind:"measure-move",direction:"previous"});
         assert.deepEqual(arrow("Right",shifted),{token,kind:"measure-move",direction:"next"});
         assert.deepEqual(arrow("Left",{ctrl:true}),{token,kind:"measure-move",direction:"current"});
@@ -319,7 +395,9 @@ test("Speedy note spelling edits work with held MIDI enabled without changing a 
         assert.equal(send(key,{},"press",false,true),true);
         assert.equal(send(key,{entryIsChord:false}),false);
         assert.equal(send(key,{ctrl:true}),false);
-        assert.equal(send(key,{shift:true}),false);
+        if (key === "S" || key === "F")
+            assert.deepEqual(send(key,{shift:true}),{token,kind:"set-accidental",accidental:key === "S" ? "raise-half-step" : "lower-half-step"});
+        else assert.equal(send(key,{shift:true}),false);
         assert.equal(send(key,{alternateModifier:true}),false);
         assert.equal(send(key,{},"press",true),false);
         assert.equal(send(key,{},"release"),false);

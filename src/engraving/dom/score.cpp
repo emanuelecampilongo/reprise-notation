@@ -26,6 +26,7 @@
 */
 
 #include "score.h"
+#include "inputposition.h"
 
 #include <cmath>
 #include <map>
@@ -870,28 +871,29 @@ static Segment* getNextValidInputSegment(Segment* segment, track_idx_t track, vo
 //    return true if valid position found
 //---------------------------------------------------------
 
-bool Score::getPosition(Position* pos, const PointF& p, voice_idx_t voice) const
+static bool resolveInputPosition(const Score& nativeScore, Position* pos, const PointF& p,
+                                 voice_idx_t voice, bool preferCurrentInputContext)
 {
     System* preferredSystem = nullptr;
     staff_idx_t preferredStaffIdx = muse::nidx;
     const double spacingFactor = 0.5;
     const double preferredSpacingFactor = 0.75;
-    if (noteEntryMode() && inputState().staffGroup() != StaffGroup::TAB) {
+    if (preferCurrentInputContext && nativeScore.noteEntryMode() && nativeScore.inputState().staffGroup() != StaffGroup::TAB) {
         // for non-tab staves, prefer the current system & staff
         // this makes it easier to add notes far above or below the staff
         // not helpful for tab since notes are not entered above or below
-        Segment* seg = inputState().segment();
+        Segment* seg = nativeScore.inputState().segment();
         if (seg) {
             preferredSystem = seg->system();
         }
-        track_idx_t track = inputState().track();
+        track_idx_t track = nativeScore.inputState().track();
         if (track != muse::nidx) {
             preferredStaffIdx = track >> 2;
         }
     }
 
     //! NOTE: For Positions we only care about Measure types, we're not interested in all MeasureBases...
-    MeasureBase* mb = searchMeasureBase(p, /*scanMeasuresOnly*/ true, preferredSystem, spacingFactor, preferredSpacingFactor);
+    MeasureBase* mb = nativeScore.searchMeasureBase(p, /*scanMeasuresOnly*/ true, preferredSystem, spacingFactor, preferredSpacingFactor);
     Measure* measure = mb && mb->isMeasure() ? toMeasure(mb) : nullptr;
     if (!measure) {
         return false;
@@ -905,8 +907,13 @@ bool Score::getPosition(Position* pos, const PointF& p, voice_idx_t voice) const
     SysStaff* sstaff   = 0;
     System* system     = measure->system();
     double y           = p.y() - system->pagePos().y();
-    for (; pos->staffIdx < nstaves(); ++pos->staffIdx) {
-        Staff* st = staff(pos->staffIdx);
+    if (!preferCurrentInputContext) {
+        pos->staffIdx = system->searchStaff(p.y() - system->canvasPos().y());
+        if (pos->staffIdx < nativeScore.nstaves() && measure->visible(pos->staffIdx)) {
+            sstaff = system->staff(pos->staffIdx);
+        }
+    } else for (; pos->staffIdx < nativeScore.nstaves(); ++pos->staffIdx) {
+        Staff* st = nativeScore.staff(pos->staffIdx);
         if (!st->part()->show()) {
             continue;
         }
@@ -919,8 +926,8 @@ bool Score::getPosition(Position* pos, const PointF& p, voice_idx_t voice) const
         SysStaff* nstaff = 0;
 
         // find next visible staff
-        for (staff_idx_t i = pos->staffIdx + 1; i < nstaves(); ++i) {
-            Staff* sti = staff(i);
+        for (staff_idx_t i = pos->staffIdx + 1; i < nativeScore.nstaves(); ++i) {
+            Staff* sti = nativeScore.staff(i);
             if (!sti->part()->show()) {
                 continue;
             }
@@ -979,8 +986,8 @@ bool Score::getPosition(Position* pos, const PointF& p, voice_idx_t voice) const
 
         double x1 = segment->x();
         if (!ns) {
-            if (measure == score()->lastMeasure() && x > measure->ldata()->bbox().width()) {
-                x = measure->ldata()->bbox().width() + score()->style().spatium();
+            if (measure == nativeScore.score()->lastMeasure() && x > measure->ldata()->bbox().width()) {
+                x = measure->ldata()->bbox().width() + nativeScore.score()->style().spatium();
                 pos->beyondScore = true;
             } else {
                 x = x1;
@@ -1004,14 +1011,14 @@ bool Score::getPosition(Position* pos, const PointF& p, voice_idx_t voice) const
     //
     // TODO: restrict to reasonable values (pitch 0-127)
     //
-    const Staff* s      = staff(pos->staffIdx);
+    const Staff* s      = nativeScore.staff(pos->staffIdx);
     const Fraction tick = segment->tick();
     const double mag     = s->staffMag(tick);
     // in TABs, step from one string to another; in other staves, step on and between lines
     double lineDist = s->staffType(tick)->lineDistance().val()
                       * (s->isTabStaff(measure->tick()) ? 1 : .5)
                       * mag
-                      * style().spatium();
+                      * nativeScore.style().spatium();
 
     const double yOff = sstaff->yOffset();  // Get system staff vertical offset (usually for 1-line staves)
     pos->line = lrint((pppp.y() - sstaff->bbox().y() - yOff) / lineDist);
@@ -1039,6 +1046,16 @@ bool Score::getPosition(Position* pos, const PointF& p, voice_idx_t voice) const
     y         = sstaff->y() + pos->line * lineDist;
     pos->pos  = PointF(x, y) + measure->canvasPos();
     return true;
+}
+
+bool Score::getPosition(Position* pos, const PointF& p, voice_idx_t voice) const
+{
+    return resolveInputPosition(*this, pos, p, voice, true);
+}
+
+bool inputPositionAtPointer(const Score& score, Position* pos, const PointF& p, voice_idx_t voice)
+{
+    return resolveInputPosition(score, pos, p, voice, false);
 }
 
 //---------------------------------------------------------

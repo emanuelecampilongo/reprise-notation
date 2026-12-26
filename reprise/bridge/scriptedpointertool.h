@@ -26,6 +26,8 @@
 namespace mu::notation { struct NoteInputOverlayGeometry; }
 
 namespace reprise {
+// Convert the actual dispatched Qt modifier state; no synthesized input.
+QString profileModifiers(Qt::KeyboardModifiers mods);
 class SpanPreview;
 class ScopedBundleSettings;
 class StaffNotationEdits;
@@ -119,6 +121,13 @@ public:
     Q_INVOKABLE bool playFromSampledOnset(bool selectedStaffOnly);
     Q_INVOKABLE bool enterNoteInputAtCapturedPosition(bool byDuration = false);
     Q_INVOKABLE QVariant displayedStepAt(qreal viewY) const;
+    // Generic exact-note drag: preview is non-mutating; commit delegates to native vertical drag.
+    Q_INVOKABLE bool beginVerticalNoteDrag(qreal x, qreal y);
+    Q_INVOKABLE bool previewVerticalNoteDrag(qreal x, qreal y);
+    Q_INVOKABLE bool commitVerticalNoteDrag(qreal x, qreal y, bool applyPreparedDuration = false);
+    Q_INVOKABLE bool beginChordPitchReplacement(qreal x, qreal y, qreal maxStaffSpaces = 1.5);
+    Q_INVOKABLE bool commitChordPitchReplacement(qreal x, qreal y, bool auditionChangedPitch = false);
+    Q_INVOKABLE void cancelVerticalNoteDrag();
 
 private:
     enum class Phase { Idle, Press, Move, Release };
@@ -177,6 +186,14 @@ private:
     bool m_marqueeSelectionSucceeded = false;
     bool m_deleteKeyCommit = false;
     bool selectRectangleElements(const muse::PointF& end);
+    struct VerticalNoteDrag {
+        NotationAnchors::RhythmAnchor anchor;
+        muse::PointF origin;
+        qreal step = 0;
+        int lastPreviewStep = 0;
+    };
+    std::optional<VerticalNoteDrag> m_verticalNoteDrag;
+    std::optional<NotationAnchors::RhythmAnchor> m_pitchReplacement;
     std::optional<NotationAnchors::RhythmAnchor> m_start;
     bool previewRangeCopy(qreal x, qreal y, CopyAlignment alignment);
     std::optional<CopyArea> rangeCopyTarget(const CopyArea& source, qreal x, qreal y, CopyAlignment alignment) const;
@@ -226,6 +243,13 @@ public:
     bool ownsScopedInputDialog() const { return bool(m_inputArticulationChooserLifetime) || m_rhythmicDialogActive; }
     bool profileEntryCommand(const QKeyEvent& event, bool selectionMode = false, bool pointerRelease = false);
     bool profileNoteInputPointer(const QEvent& event, bool allowStart);
+    bool profileNoteInputPreviewHeadOnly();
+    bool profileNoteInputPreviewFollowsPointer();
+    bool profileNoteInputDurationIndicatorHidden();
+    bool profileNoteInputPreviewOption(const QString& key, const QString& value);
+    QJSValue profileNoteInputPreviewChoice();
+    bool profileNoteInputPreviewAt(const muse::PointF& pos);
+    bool profileNoteInputToolbarCommand(const QString& command);
     bool profileAuditionKey(const QKeyEvent& event);
     bool isProfileAuditionTracking() const { return m_profilePointerTimer.isActive(); }
     bool rhythmicKey(const QKeyEvent& event);
@@ -307,6 +331,12 @@ private:
     bool m_completedFilteredClick = false;
     bool m_filteredClickContinuation = false;
     bool m_entryPressConsumed = false;
+    bool m_entryDragTracking = false;
+    bool m_entryDragMoved = false;
+    bool m_entryDragRetime = false;
+    bool m_entryReplacePitch = false;
+    bool m_entryAuditionChangedPitch = false;
+    QPointF m_entryDragOrigin;
     bool m_loadFailed = false;
     bool m_moveFailed = false;
 };

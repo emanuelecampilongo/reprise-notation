@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-const {create, createSelectionPointer, profileSelectionActivation, profileNoteKey, profileEntryCommand, profileNoteInputPointer, behaviorEnabled, profilePlaybackKeys, profilePlaybackBinding,
+const {create, createSelectionPointer, profileSelectionActivation, profileNoteKey, profileEntryCommand, profileNoteInputPointer, profileNoteInputPreview, behaviorEnabled, profilePlaybackKeys, profilePlaybackBinding,
     profileSelectionActivationKeys, profileSelectionEntrySequences} = require("./finale-pointer-policy.js");
 const inputArticulation = require("./sticky-articulation-routing.js");
 let host = null;
@@ -94,6 +94,6 @@ function inputReset() {
     lastOnset = "";
     deferred = "";
 }
-exports = {profileKey, profilePointerPosition, profileSelectionActivation, profileNoteKey, profileEntryCommand, profileNoteInputPointer, profilePlaybackKeys, profilePlaybackBinding, profileSelectionActivationKeys,
+exports = {profileKey, profilePointerPosition, profileSelectionActivation, profileNoteKey, profileEntryCommand, profileNoteInputPointer, profileNoteInputPreview, profilePlaybackKeys, profilePlaybackBinding, profileSelectionActivationKeys,
     profileSelectionEntrySequences, begin, move, finish, inputReset,
     profileNativeInputKey:inputArticulation.key, profileNativeInputChoice:inputArticulation.choice};

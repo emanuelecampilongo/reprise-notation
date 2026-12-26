@@ -109,6 +109,12 @@ For copyable calls and context, start with [Callable Reprise examples](callable-
     Q_INVOKABLE void stopHeldAudition()
     Q_INVOKABLE bool playFromSampledOnset(bool selectedStaffOnly)
     Q_INVOKABLE bool enterNoteInputAtCapturedPosition(bool byDuration = false)
+    Q_INVOKABLE bool beginVerticalNoteDrag(qreal x, qreal y)
+    Q_INVOKABLE bool previewVerticalNoteDrag(qreal x, qreal y)
+    Q_INVOKABLE bool commitVerticalNoteDrag(qreal x, qreal y, bool applyPreparedDuration = false)
+    Q_INVOKABLE bool beginChordPitchReplacement(qreal x, qreal y, qreal maxStaffSpaces = 1.5)
+    Q_INVOKABLE bool commitChordPitchReplacement(qreal x, qreal y)
+    Q_INVOKABLE void cancelVerticalNoteDrag()
     Q_INVOKABLE QVariant displayedStepAt(qreal viewY) const
 
 [GestureHost contracts and examples](method-reference.md#gesturehost-selection-marquees-and-follow-up-actions)

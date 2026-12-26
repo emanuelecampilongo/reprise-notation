@@ -1490,7 +1490,9 @@ void NotationViewInputController::hoverMoveEvent(QHoverEvent* event)
         return;
     }
 
-    viewInteraction()->showShadowNoteForPosition(pos);
+    if (!m_view->handleNoteInputPreview(pos)) {
+        viewInteraction()->showShadowNoteForPosition(pos, m_view->noteInputPreviewFollowsPointer(), m_view->noteInputPreviewUsesPointerStaff());
+    }
 
     if (event->modifiers() == Qt::ShiftModifier) {
         updateShadowNotePopupVisibility();

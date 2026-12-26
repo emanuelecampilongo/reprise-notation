@@ -689,6 +689,12 @@ These methods operate only on the current gesture or authorized tool callback. A
 | `selectFilteredMeasureAt(x, y, types)` | Selects matching marks within the eligible measure on the clicked staff. It first remembers the underlying region so a valid follow-up can act on its musical range. |
 | `projectRememberedScoreRange(types)` | Replaces the visible range selection with its matching marks while keeping a validated underlying range. For a span, both ends must be within that musical range and its staff bounds. |
 | `deleteFilteredSelection(types)` | Void, usable only within the authorized Delete callback. Filters before deleting and leaves unrelated notes and rests alone. An empty or invalid selection makes no score edit. |
+| `beginVerticalNoteDrag(x,y)` | Capture an exact pitched notehead on press. No score edit. |
+| `previewVerticalNoteDrag(x,y)` | Update a bounded, snapped vertical preview of the captured note without editing the score. |
+| `commitVerticalNoteDrag(x,y,applyPreparedDuration)` | On release, revalidate the captured note and use the native vertical drag. Optional prepared-duration edit uses the existing duration operation; merge the two undo changes where both are applied. |
+| `beginChordPitchReplacement(x,y,maxStaffSpaces=1.5)` | Capture the closest visible pitched entry by printed notehead column in the current voice, within a validated horizontal tolerance (0.25–4 staff spaces). Rests block neighbouring entries. No score edit. |
+| `commitChordPitchReplacement(x,y,auditionChangedPitch=false)` | On matched release in native Re-pitch mode, reposition the input cursor to the captured entry and invoke native pitch replacement, preserving rhythmic duration. An opt-in flag requests native edit audition only when the committed sounding pitches differ, using the original track and tick. |
+| `cancelVerticalNoteDrag()` | Discard an uncommitted captured drag or pitch replacement; clear the preview. |
 | `commitSpanToNextEntry(kind, includeRests)` | On release with a capture made by `captureStart`, resolves the next eligible entry and attempts the span. False means it did not commit, for example when there is no suitable next entry. |
 
 [Installed marquee handling](../../runtime/modules/metatools/gesture.js), [selection and copy policy](../../runtime/modules/product-info/finale-pointer-policy.js), and [adjacent span handling](../../runtime/modules/smart-slur/gesture.js) show the complete routing. The following excerpt shows the intended press → move → release order for selection only:

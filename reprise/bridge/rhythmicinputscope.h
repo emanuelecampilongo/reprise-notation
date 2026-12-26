@@ -55,10 +55,11 @@ public:
     using CursorMove = mu::engraving::leasedinput::CursorMove;
     enum class MeasureDirection { Previous, Next, Current };
     enum class StaffDirection { Up, Down };
+    enum class EntryDirection { Previous, Next };
     enum class CursorRestReplacement { EntireChord, SingletonChord };
     enum class CursorChordPitchEdit { Add, Remove };
     enum class EntryKind { SingleNote, Chord, Rest };
-    enum class Accidental { DoubleFlat, Flat, Natural, Sharp, DoubleSharp };
+    enum class Accidental { DoubleFlat, Flat, Natural, Sharp, DoubleSharp, RaiseHalfStep, LowerHalfStep };
     enum class StemDirection { Automatic, Up, Down };
     struct Appearance {
         // Empty means that this operation is unavailable on the exact cursor entry.
@@ -85,6 +86,8 @@ public:
         int dots;
         std::vector<mu::engraving::leasedinput::Pitch> notes;
         CursorMove cursorMove;
+        std::optional<mu::engraving::Fraction> startTuplet = {};
+        bool fillTupletRest = false;
     };
 
     explicit RhythmicInputScope(ResolveTarget resolve,
@@ -96,6 +99,9 @@ public:
     EntryResult requestEntry(const QString& token, const Request& request);
     EntryResult moveMeasure(const QString& token, MeasureDirection direction);
     EntryResult moveStaff(const QString& token, StaffDirection direction);
+    EntryResult moveEntry(const QString& token, EntryDirection direction);
+    // At the end-of-score insertion boundary, the lease can only navigate.
+    bool navigationOnly() const { return m_navigationOnly; }
     Appearance cursorAppearance() const;
     EntryResult setCursorAppearance(const QString& token, const AppearanceRequest& request);
     EntryResult cycleCursorNoteSpelling(const QString& token, bool both);
@@ -113,6 +119,7 @@ private:
     mu::engraving::NoteEntryMethod m_method;
     mu::engraving::leasedinput::Target m_expected;
     QString m_token;
+    bool m_navigationOnly = false;
 };
 
 bool isOwnedRhythmicContinuation(const mu::engraving::leasedinput::Target& before,

@@ -121,7 +121,9 @@ Item {
 
             enabled: noteInputModel.isInputAllowed
 
-            accentButton: (Boolean(item) && item.checked) || menuLoader.isMenuOpened
+            accentButton: (Boolean(item) && item.checked
+                           && !(noteInputModel.durationIndicatorHidden && item.id.startsWith("command://notation/set-duration/")))
+                          || menuLoader.isMenuOpened
             transparent: !accentButton
 
             icon: Boolean(item) ? item.icon : IconCode.NONE

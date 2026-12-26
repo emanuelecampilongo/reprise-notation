@@ -70,8 +70,16 @@ public:
     std::optional<RhythmAnchor> nextRhythm(const RhythmAnchor& from, bool includeRests) const;
     bool isValid(const ChordAnchor& anchor) const;
     mu::engraving::ChordRest* resolveRhythm(const RhythmAnchor& anchor) const { return resolve(anchor); }
+    mu::engraving::Note* capturedNote(const RhythmAnchor& anchor) const { return resolveExactNote(anchor); }
     std::optional<OnsetAnchor> hitOnset(const QPointF& viewPosition) const;
     std::optional<RhythmAnchor> hitStaffMeasureRhythm(const QPointF& viewPosition) const;
+    struct ChordColumnHit {
+        const mu::engraving::Chord* chord = nullptr;
+        double centerX = 0.0;
+    };
+    static std::optional<ChordColumnHit> findChordAtInputColumn(mu::engraving::Score& score, const muse::PointF& point,
+                                                               mu::engraving::voice_idx_t voice, qreal maxStaffSpaces);
+    std::optional<RhythmAnchor> hitChordAtInputColumn(const QPointF& viewPosition, mu::engraving::voice_idx_t voice, qreal maxStaffSpaces = 1.5) const;
     const mu::engraving::Segment* resolveOnset(const OnsetAnchor& anchor) const;
     struct Relation {
         bool later = false;

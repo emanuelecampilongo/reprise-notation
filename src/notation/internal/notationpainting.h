@@ -56,7 +56,7 @@ public:
     muse::SizeF pageSizeInch(const Options& opt) const override;
 
     void paintView(muse::draw::Painter* painter, const muse::RectF& frameRect, bool isPrinting, bool isAutomation,
-                   const engraving::rendering::PaintOptions::DefaultItemColorOverride& itemColors = {}) override;
+                   const engraving::rendering::PaintOptions::DefaultItemColorOverride& itemColors = {}, bool headOnlyPreview = false) override;
     void paintPdf(muse::draw::Painter* painter, const Options& opt) override;
     void paintPrint(muse::draw::Painter* painter, const Options& opt) override;
     void paintPng(muse::draw::Painter* painter, const Options& opt) override;
@@ -65,7 +65,7 @@ private:
     mu::engraving::Score* score() const;
 
     bool isPaintPageBorder() const;
-    void doPaint(muse::draw::Painter* painter, const Options& opt);
+    void doPaint(muse::draw::Painter* painter, const Options& opt, bool headOnlyPreview = false);
     void paintPageBorder(muse::draw::Painter* painter, const mu::engraving::Page* page) const;
     void paintPageSheet(muse::draw::Painter* painter, const engraving::Page* page, const muse::RectF& pageRect,
                         bool printPageBackground) const;

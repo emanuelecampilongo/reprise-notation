@@ -72,6 +72,7 @@
 #include "engraving/dom/hammeronpulloff.h"
 #include "engraving/dom/image.h"
 #include "engraving/dom/instrchange.h"
+#include "engraving/dom/inputposition.h"
 #include "engraving/dom/keysig.h"
 #include "engraving/dom/lasso.h"
 #include "engraving/dom/layoutbreak.h"
@@ -429,7 +430,7 @@ void NotationInteraction::notifyAboutNoteInputStateChanged()
     m_noteInput->stateChanged().notify();
 }
 
-void NotationInteraction::paint(Painter* painter, const engraving::rendering::PaintOptions& opt)
+void NotationInteraction::paint(Painter* painter, const engraving::rendering::PaintOptions& opt, bool headOnlyPreview)
 {
     m_previewMeasure.paint(painter);
 
@@ -437,7 +438,42 @@ void NotationInteraction::paint(Painter* painter, const engraving::rendering::Pa
         drawInputPreview(painter, opt);
     }
 
-    score()->renderer()->drawItem(score()->shadowNote(), painter, opt);
+    const auto* shadow = score()->shadowNote();
+    if (headOnlyPreview && shadow->visible() && shadow->isValid() && !shadow->isRest()
+        && shadow->staffType() && shadow->staffType()->group() == StaffGroup::STANDARD) {
+        // Only the transient view presentation changes, not the shadow's
+        // duration, layout, input state or the score itself.
+        painter->save();
+        painter->translate(shadow->pagePos());
+        painter->setPen(Pen(shadow->color()));
+        shadow->drawSymbol(SymId::noteheadBlack, painter);
+        // Ledger lines encode pitch, not rhythmic value: retain the native
+        // geometry even when the preview omits stems, flags and dots.
+        if (shadow->ledgerLinesVisible()) {
+            const double sp = shadow->spatium();
+            const double step = 0.5 * sp * shadow->staffType()->lineDistance().val();
+            const double extra = shadow->style().styleS(Sid::ledgerLineLength).val() * sp;
+            const double x1 = -extra;
+            const double x2 = shadow->symWidth(SymId::noteheadBlack) + extra;
+            const double yOffset = shadow->staffOffsetY();
+            Pen linePen(shadow->color(), shadow->style().styleAbsolute(Sid::ledgerLineWidth) * shadow->mag(),
+                        PenStyle::SolidLine, PenCapStyle::FlatCap);
+            painter->setPen(linePen);
+            const int topLine = -2 + yOffset / step;
+            const int bottomLine = shadow->staffType()->lines() * 2 + yOffset / step;
+            for (int i = topLine; i >= shadow->lineIndex(); i -= 2) {
+                const double y = step * (i - shadow->lineIndex());
+                painter->drawLine(LineF(x1, y, x2, y));
+            }
+            for (int i = bottomLine; i <= shadow->lineIndex(); i += 2) {
+                const double y = step * (i - shadow->lineIndex());
+                painter->drawLine(LineF(x1, y, x2, y));
+            }
+        }
+        painter->restore();
+    } else {
+        score()->renderer()->drawItem(shadow, painter, opt);
+    }
 
     drawAnchorLines(painter);
     drawTextEditMode(painter, opt);
@@ -459,11 +495,29 @@ mu::engraving::ShadowNote* NotationInteraction::shadowNote() const
 
 void NotationInteraction::showShadowNoteForPosition(const PointF& pos)
 {
+    showShadowNoteForPosition(pos, false);
+}
+
+void NotationInteraction::showShadowNoteForPosition(const PointF& pos, bool followPointerX)
+{
+    showShadowNoteForPosition(pos, followPointerX, false);
+}
+
+void NotationInteraction::showShadowNoteForPosition(const PointF& pos, bool followPointerX, bool usePointerStaff)
+{
+    showShadowNoteForPosition(pos, followPointerX, usePointerStaff, pos.x());
+}
+
+void NotationInteraction::showShadowNoteForPosition(const PointF& pos, bool followPointerX, bool usePointerStaff, double centerX)
+{
     const mu::engraving::InputState& inputState = score()->inputState();
     mu::engraving::ShadowNote& shadowNote = *score()->shadowNote();
 
     ShadowNoteParams params;
-    if (!score()->getPosition(&params.position, pos, inputState.voice())) {
+    const bool found = usePointerStaff
+        ? inputPositionAtPointer(*score(), &params.position, pos, inputState.voice())
+        : score()->getPosition(&params.position, pos, inputState.voice());
+    if (!found) {
         shadowNote.setVisible(false);
         m_shadowNoteChanged.send(/*visible*/ false);
         return;
@@ -474,6 +528,14 @@ void NotationInteraction::showShadowNoteForPosition(const PointF& pos)
     params.articulationIds = inputState.articulationIds();
 
     const bool show = doShowShadowNote(shadowNote, params);
+    if (show && followPointerX && shadowNote.staffType() && shadowNote.staffType()->group() == StaffGroup::STANDARD) {
+        // The extension can request a pointer-centred horizontal preview.
+        // Leave the native snapped pitch, input state and score untouched;
+        // the shadow's redraw bounds follow this transient position.
+        auto previewPos = shadowNote.pos();
+        previewPos.setX(centerX - 0.5 * shadowNote.symWidth(SymId::noteheadBlack));
+        shadowNote.setPos(previewPos);
+    }
     m_shadowNoteChanged.send(show);
 }
 

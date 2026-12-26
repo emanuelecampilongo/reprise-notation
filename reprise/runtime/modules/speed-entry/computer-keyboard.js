@@ -5,6 +5,19 @@ const navigation = require("./measure-navigation.js");
 const policy = createTransientEntryPolicy(createAlphabeticPitchPolicy());
 let midiLatch = null;
 let midiGroups = [];
+let armedTuplet = null;
+let tupletGeneration = "";
+// The shortcut and default ratio are plugin policy. The host only accepts
+// a validated, bounded ratio and a revision-scoped rhythmic request.
+const tupletDefaults = Object.freeze({"2":[2,3], "3":[3,2], "4":[4,3], "5":[5,4], "6":[6,4], "7":[7,4], "8":[8,6]});
+const tupletNames = {"2":"duplet", "3":"triplet", "4":"quadruplet", "5":"quintuplet", "6":"sextuplet", "7":"septuplet", "8":"octuplet"};
+const rhythmicOverrides = {"Ctrl+9":"command://notation/add-nonuplet"};
+for (const digit of Object.keys(tupletNames)) {
+    const claim = {command:"command://notation/add-"+tupletNames[digit],allowUnbound:true};
+    rhythmicOverrides["Ctrl+"+digit] = claim;
+    rhythmicOverrides["Ctrl+Num+"+digit] = claim;
+}
+function resetTuplet() { armedTuplet = null; tupletGeneration = ""; }
 
 // A checked preference is the default. The script session captures its own
 // setting before Qt asks whether this tool intercepts native pointer input.
@@ -72,6 +85,48 @@ function cursorEditKey(phase, key, plain, keypad, repeat, eligible, token, snaps
 }
 
 function rhythmKey(phase, key, plain, keypad, repeat, eligible, token, settings, layoutBracket, snapshot) {
+    if (!eligible || !snapshot || snapshot.windows !== true || !snapshot.generation) resetTuplet();
+    else if (tupletGeneration !== snapshot.generation) {
+        armedTuplet = null; tupletGeneration = snapshot.generation;
+    }
+    if (snapshot && snapshot.navigationOnly) {
+        resetTuplet();
+        const move = navigation.cursorArrowRequest(phase, key, plain, keypad, repeat, eligible, token, settings, layoutBracket, snapshot);
+        if (typeof move === "object") { policy.reset(true); midiLatch = null; midiGroups = []; }
+        return move;
+    }
+    const ratio = snapshot && snapshot.ctrl && !snapshot.shift && !snapshot.alternateModifier
+        && !layoutBracket && tupletDefaults[key];
+    if (eligible && snapshot && snapshot.windows === true && ratio
+        && snapshot.nativeRhythmicOverride === ("Ctrl+" + (keypad ? "Num+" : "") + key)
+        && (phase === "override" || phase === "press")) {
+        if (phase === "press" && !repeat) {
+            // Fixed-duration MIDI batching is a separate lease, not yet admitted for tuplets.
+            armedTuplet = snapshot.heldMidiMode && snapshot.capsLock || snapshot.entryHasTuplet ? null : ratio;
+            midiLatch = null; midiGroups = [];
+        }
+        return true;
+    }
+    const result = rhythmKeyCore(phase, key, plain, keypad, repeat, eligible, token, settings, layoutBracket, snapshot);
+    if (!result || typeof result !== "object") return result;
+    if (["single-note","chord","rest"].includes(result.kind)) {
+        if (armedTuplet) {
+            result.tuplet = {mode:"start",numerator:armedTuplet[0],denominator:armedTuplet[1]};
+            armedTuplet = null; // Only the first rhythmic entry creates the group.
+        } else if (snapshot.entryHasTuplet && snapshot.entryIsRest) {
+            result.tuplet = {mode:"fill"};
+        }
+    } else if (armedTuplet) {
+        // Navigation, duration edits, insertion dialogs and other operations may
+        // change the cursor or overwrite content. Never create an unrelated group.
+        resetTuplet();
+        if (result.kind === "entry-move") return result;
+        return true;
+    }
+    return result;
+}
+
+function rhythmKeyCore(phase, key, plain, keypad, repeat, eligible, token, settings, layoutBracket, snapshot) {
     const measureMove = key === "[" || key === "]"
         ? navigation.bracketRequest(phase, key, plain, keypad, repeat, eligible, token, settings, layoutBracket)
         : navigation.cursorArrowRequest(phase, key, plain, keypad, repeat, eligible, token, settings, layoutBracket, snapshot);
@@ -109,7 +164,7 @@ function rhythmKey(phase, key, plain, keypad, repeat, eligible, token, settings,
             && (phase === "override" || phase === "press")) {
             const dot = dotEditRequest({phase, key, plain, keypad, repeat, ctrl:snapshot.ctrl, shift:snapshot.shift},
                 {token, entryDots:snapshot.entryDots, baseNumerator:snapshot.entryBaseNumerator,
-                    baseDenominator:snapshot.entryBaseDenominator});
+                    baseDenominator:snapshot.entryBaseDenominator, entryHasTuplet:snapshot.entryHasTuplet});
             if (dot) {
                 if (typeof dot === "object") {
                     midiLatch = null;
@@ -127,7 +182,7 @@ function rhythmKey(phase, key, plain, keypad, repeat, eligible, token, settings,
         active:eligible, windows:true, capsLock:snapshot.capsLock === true,
         finaleProfile:true, midiMode:false, scope:"armed-view", generation:snapshot.generation, token,
         entryIsChord:snapshot.entryIsChord === true, entryIsRest:snapshot.entryIsRest === true,
-        entryDots:snapshot.entryDots,
+        entryDots:snapshot.entryDots, entryHasTuplet:snapshot.entryHasTuplet,
         baseNumerator:snapshot.entryBaseNumerator, baseDenominator:snapshot.entryBaseDenominator
     });
 }
@@ -197,6 +252,7 @@ function begin(host, x, y, doublePress, option) {
     startWithMidi = option === "held-midi";
     startingPoint = null;
     startDrag = false;
+    resetTuplet();
     if (doublePress) return false;
     const capture = typeof host.captureInputPosition === "function" ? host.captureInputPosition(x, y)
         : typeof host.captureStaffMeasureRhythm === "function" && host.captureStaffMeasureRhythm(x, y);
@@ -223,6 +279,16 @@ function inputOverlay(g) {
     const x = g.entryX, ink = 0.11 * sp;
     const marks = [[l,t,w,ink], [l,t+h-ink,w,ink], [l,t,ink,h],
         [l+w-ink,t,ink,h], [x,t,ink,h]];
+    // The host accepts generic rectangles; the plugin decides when and how
+    // to show the armed subdivision number in the upper-right of its frame.
+    if (armedTuplet && w >= 2.2 * sp) {
+        const digitSegments = {2:[0,1,6,4,3],3:[0,1,6,2,3],4:[5,6,1,2],5:[0,5,6,2,3],
+            6:[0,5,6,4,2,3],7:[0,1,2],8:[0,1,2,3,4,5,6]};
+        const dx = l + w - 1.15 * sp, dy = t + .25 * sp, u = .12 * sp;
+        const segments = [[dx,dy,.7*sp,u],[dx+.58*sp,dy,u,.58*sp],[dx+.58*sp,dy+.58*sp,u,.58*sp],
+            [dx,dy+1.04*sp,.7*sp,u],[dx,dy+.58*sp,u,.58*sp],[dx,dy,u,.58*sp],[dx,dy+.52*sp,.7*sp,u]];
+        for (const index of digitSegments[armedTuplet[0]] || []) marks.push(segments[index]);
+    }
     const pitch = policy.pitchStep();
     if (Number.isInteger(pitch)) {
         const y = g.referencePitchY - g.diatonicStepHeight * pitch;
@@ -236,7 +302,7 @@ exports = {
     noteInputPointerPolicy:cursorOnlyPointer ? "cursor-only" : "native",
     usesScopedKeyboardState:true, rhythmKey,
     fixedMidiCancelKeys:["CapsLock"],
-    scopedRhythmicNativeOverrides:{"Ctrl+9":"command://notation/add-nonuplet"},
+    scopedRhythmicNativeOverrides:rhythmicOverrides,
     fixedMidiBatch, rhythmicEntryResult:policy.entryResult,
-    inputReset:()=>{ startingPoint = null; midiLatch = null; midiGroups = []; policy.reset(); }
+    inputReset:()=>{ startingPoint = null; midiLatch = null; midiGroups = []; resetTuplet(); policy.reset(); }
 };

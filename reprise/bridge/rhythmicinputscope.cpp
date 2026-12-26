@@ -38,7 +38,7 @@ using namespace mu::engraving::leasedinput;
 namespace reprise {
 namespace {
 
-Target editableTarget(const RhythmicInputScope::ResolveTarget& resolve, NoteEntryMethod method)
+Target editableTarget(const RhythmicInputScope::ResolveTarget& resolve, NoteEntryMethod method, bool allowAfterEnd = false)
 {
     Target target = resolve ? resolve() : Target {};
     if (!target.score || !target.revision || target.score->readOnly()) {
@@ -46,7 +46,7 @@ Target editableTarget(const RhythmicInputScope::ResolveTarget& resolve, NoteEntr
     }
     const InputState& input = target.score->inputState();
     if (!input.noteEntryMode() || input.noteEntryMethod() != method
-        || !input.segment() || input.beyondScore() || input.slur()
+        || !input.segment() || (!allowAfterEnd && input.beyondScore()) || input.slur()
         || input.noteType() != NoteType::NORMAL || !input.articulationIds().empty()
         || input.tick() != target.tick || input.track() != target.track) {
         return {};
@@ -170,9 +170,10 @@ std::optional<NoteVal> resolveDisplayedDiatonicStep(const Score& score, const Se
     return !error && resolved.pitch >= 0 && resolved.pitch <= 127 ? std::optional<NoteVal>(resolved) : std::nullopt;
 }
 RhythmicInputScope::RhythmicInputScope(ResolveTarget resolve, NoteEntryMethod method)
-    : m_resolve(std::move(resolve)), m_method(method), m_expected(editableTarget(m_resolve, m_method))
+    : m_resolve(std::move(resolve)), m_method(method), m_expected(editableTarget(m_resolve, m_method, true))
 {
     if (m_expected.score) {
+        m_navigationOnly = m_expected.score->inputState().beyondScore();
         m_token = QUuid::createUuid().toString(QUuid::WithoutBraces);
     }
 }
@@ -289,12 +290,70 @@ EntryResult RhythmicInputScope::moveStaff(const QString& token, StaffDirection d
     return EntryResult::Applied;
 }
 
+EntryResult RhythmicInputScope::moveEntry(const QString& token, EntryDirection direction)
+{
+    if (m_token.isEmpty() || m_token != token) return EntryResult::Stale;
+    m_token.clear();
+    if (direction != EntryDirection::Previous && direction != EntryDirection::Next) return EntryResult::Invalid;
+    const auto current = editableTarget(m_resolve, m_method, true);
+    if (!sameCursor(current, m_expected)) return EntryResult::Stale;
+    auto& score = *current.score;
+    auto& input = score.inputState();
+    auto* start = input.segment();
+    auto* measure = start ? start->measure() : nullptr;
+    const auto* undo = score.undoStack();
+    if (!measure || current.track >= score.ntracks() || undo->isLocked() || undo->hasActiveTransaction()
+        || score.selection().isRange() || score.selection().isLocked()) return EntryResult::Unsupported;
+    const auto staffIdx = track2staff(current.track);
+    const auto* staff = score.staff(staffIdx);
+    const auto eligibleMeasure = [&](Measure* m) {
+        return m && !m->isMMRest() && m->visible(staffIdx) && !m->isMeasureRepeatGroup(staffIdx)
+               && staff && staff->part() && staff->staffType(m->tick())->group() == StaffGroup::STANDARD
+               && staff->part()->instrument(m->tick()) && !staff->part()->instrument(m->tick())->useDrumset();
+    };
+    if (!eligibleMeasure(measure)) return EntryResult::Unsupported;
+    const bool backwards = direction == EntryDirection::Previous;
+    if (input.beyondScore() && !backwards) return EntryResult::Unchanged;
+    auto* neighbor = backwards ? measure->prevMeasure() : measure->nextMeasure();
+    const auto step = [backwards](Segment* s) {
+        return backwards ? s->prev1(SegmentType::ChordRest) : s->next1(SegmentType::ChordRest);
+    };
+    // The end boundary retains the last segment; Previous there selects
+    // that entry instead of skipping it. Cross at most one adjacent measure.
+    for (auto* at = input.beyondScore() ? start : step(start); at; at = step(at)) {
+        auto* m = at->measure();
+        if (m != measure && m != neighbor) return EntryResult::Unsupported;
+        if (!eligibleMeasure(m)) return EntryResult::Unsupported;
+        const auto* instrument = staff->part()->instrument(at->tick());
+        if (!instrument || instrument->useDrumset() || staff->staffType(at->tick())->group() != StaffGroup::STANDARD)
+            return EntryResult::Unsupported;
+        auto* entry = at->element(current.track);
+        if (!entry || (entry->type() == ElementType::REST && toRest(entry)->isGap())) continue;
+        auto* anchor = entry->isChord() ? static_cast<EngravingItem*>(toChord(entry)->upNote()) : entry;
+        if (!anchor || (!entry->isChord() && entry->type() != ElementType::REST)) return EntryResult::Unsupported;
+        const auto duration = input.duration();
+        score.select(anchor, SelectType::SINGLE, staffIdx);
+        // Selection alone may not move the note-input caret (notably when
+        // the selected item already matches). Set the verified same-track
+        // segment explicitly; this is navigation, never an undo transaction.
+        input.setTrack(current.track);
+        input.setSegment(at);
+        input.setBeyondScore(false);
+        input.setDuration(duration);
+        return EntryResult::Applied;
+    }
+    return EntryResult::Unchanged;
+}
+
 bool isOwnedRhythmicContinuation(const Target& before, const Target& after,
                                   const RhythmicInputScope::Request& request, EntryResult outcome)
 {
-    if (outcome != EntryResult::Applied || !before.score || before.score != after.score
+    const bool restAdvance = outcome == EntryResult::Unchanged && request.fillTupletRest && request.notes.empty()
+        && request.cursorMove == CursorMove::ToEnd;
+    if ((outcome != EntryResult::Applied && !restAdvance) || !before.score || before.score != after.score
         || !before.notationUndo || before.notationUndo != after.notationUndo || before.track != after.track
-        || !before.revision || after.revision <= before.revision || after.revision - before.revision != 1
+        || !before.revision || (restAdvance ? after.revision != before.revision
+            : after.revision <= before.revision || after.revision - before.revision != 1)
         || !before.cursorRevision || !after.cursorRevision) {
         return false;
     }
@@ -303,7 +362,14 @@ bool isOwnedRhythmicContinuation(const Target& before, const Target& after,
     }
     TDuration duration(Fraction(request.numerator, request.denominator));
     duration.setDots(request.dots);
-    return request.cursorMove == CursorMove::ToEnd && after.tick == before.tick + duration.fraction()
+    auto elapsed = duration.fraction();
+    if (request.startTuplet || request.fillTupletRest) {
+        const auto* at = after.score->tick2segment(before.tick, false, SegmentType::ChordRest);
+        const auto* entry = at ? at->cr(before.track) : nullptr;
+        if (!entry || !entry->tuplet() || entry->ticks() != elapsed) return false;
+        elapsed = entry->actualTicks();
+    }
+    return request.cursorMove == CursorMove::ToEnd && after.tick == before.tick + elapsed
            && after.cursorRevision > before.cursorRevision && after.cursorRevision - before.cursorRevision == 1;
 }
 
@@ -568,6 +634,8 @@ EntryResult RhythmicInputScope::applyAccidental(const QString& token, const Acci
     case Accidental::Natural: type = AccidentalType::NATURAL; break;
     case Accidental::Sharp: type = AccidentalType::SHARP; break;
     case Accidental::DoubleSharp: type = AccidentalType::SHARP2; break;
+    case Accidental::RaiseHalfStep:
+    case Accidental::LowerHalfStep: break; // resolved from the actual written note below
     default: return EntryResult::Invalid;
     }
     if ((request.omitRedundantNatural && type != AccidentalType::NATURAL)
@@ -622,11 +690,23 @@ EntryResult RhythmicInputScope::applyAccidental(const QString& token, const Acci
     }
 
     const auto context = measure->findAccidental(note);
+    const int delta = request.value == Accidental::RaiseHalfStep ? 1 : request.value == Accidental::LowerHalfStep ? -1 : 0;
+    if (delta) {
+        const int alteration = int(tpc2alter(note->tpc())) + delta;
+        // A bounded relative edit retains the printed diatonic line. Refuse an
+        // unsupported spelling rather than silently moving a different note.
+        if (alteration < -2 || alteration > 2) return EntryResult::Unsupported;
+        type = alteration == 0 ? AccidentalType::NATURAL
+             : mu::engraving::Accidental::value2subtype(static_cast<AccidentalVal>(alteration));
+    }
     if (request.omitRedundantNatural && context == AccidentalVal::NATURAL) type = AccidentalType::NONE;
     const auto alter = type == AccidentalType::NONE ? context : mu::engraving::Accidental::subtype2value(type);
     const int pitch = line2pitch(note->line(), clef, Key::C) + int(alter)
                       + (note->concertPitch() ? 0 : note->transposition());
-    if (pitch < 0 || pitch > 127) return EntryResult::Unsupported;
+    if (pitch < 0 || pitch > 127 || (delta && pitch != note->pitch() + delta)
+        || (delta && std::any_of(chord->notes().begin(), chord->notes().end(), [note,pitch](const Note* other) {
+            return other != note && other->pitch() == pitch;
+        }))) return EntryResult::Unsupported;
     if (type == AccidentalType::NONE && note->pitch() == pitch && !note->accidental()) return EntryResult::Unchanged;
 
     // The native accidental edit owns spelling/engraving, not the script.
@@ -858,6 +938,7 @@ EntryResult RhythmicInputScope::requestEntry(const QString& token, const Request
         return EntryResult::Stale;
     }
     m_token.clear(); // Single use, even on a refused edit; never replay in another view.
+    if (m_navigationOnly) return EntryResult::Unsupported;
     const auto count = request.notes.size();
     switch (request.kind) {
     case EntryKind::SingleNote: if (count != 1) return EntryResult::Invalid; break;
@@ -878,6 +959,11 @@ EntryResult RhythmicInputScope::requestEntry(const QString& token, const Request
     }
     TDuration duration(Fraction(request.numerator, request.denominator));
     duration.setDots(request.dots);
+    if (request.startTuplet && request.fillTupletRest) return EntryResult::Invalid;
+    if (request.startTuplet || request.fillTupletRest) {
+        return replaceTupletRest(m_expected, [this]() { return editableTarget(m_resolve, m_method); },
+                                 duration, request.notes, request.startTuplet, request.cursorMove);
+    }
     return replacePlainRest(m_expected, [this]() { return editableTarget(m_resolve, m_method); },
                             duration, request.notes, request.cursorMove);
 }

@@ -8,16 +8,21 @@ function bracketRequest(phase, key, plain, keypad, repeat, eligible, token, sett
     if (typeof token !== "string" || !token) return false;
     return { token, kind: "measure-move", direction: key === "[" ? "previous" : "next" };
 }
-// Finale's arrows are aliases for bracket navigation while the rhythmic
+// Finale's modified arrows are aliases for bracket navigation while the rhythmic
 // tool owns note input. Ctrl+Left moves to the start of the current
 // measure; Ctrl+Right is *not* an alias for the next measure.
 function cursorArrowRequest(phase, key, plain, keypad, repeat, eligible, token, settings, layoutBracket, snapshot) {
     if (!eligible || keypad || layoutBracket || !snapshot || snapshot.windows !== true
-        || snapshot.alternateModifier || (settings && settings.measureNavigation === false)
+        || snapshot.alternateModifier
         || (phase !== "override" && phase !== "press")) return false;
     let direction;
     let kind = "measure-move";
-    if (!snapshot.ctrl && snapshot.shift && (key === "Left" || key === "Right")) {
+    if (plain && !snapshot.ctrl && !snapshot.shift && (key === "Left" || key === "Right")) {
+        kind = "entry-move";
+        direction = key === "Left" ? "previous" : "next";
+    } else if (snapshot.navigationOnly || (settings && settings.measureNavigation === false)) {
+        return false;
+    } else if (!snapshot.ctrl && snapshot.shift && (key === "Left" || key === "Right")) {
         direction = key === "Left" ? "previous" : "next";
     } else if (!snapshot.ctrl && snapshot.shift && (key === "Up" || key === "Down")) {
         kind = "staff-move";

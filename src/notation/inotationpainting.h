@@ -48,7 +48,7 @@ public:
     virtual muse::SizeF pageSizeInch(const Options& opt) const = 0;
 
     virtual void paintView(muse::draw::Painter* painter, const muse::RectF& frameRect, bool isPrinting, bool isAutomation,
-                           const engraving::rendering::PaintOptions::DefaultItemColorOverride& itemColors = {}) = 0;
+                           const engraving::rendering::PaintOptions::DefaultItemColorOverride& itemColors = {}, bool headOnlyPreview = false) = 0;
     virtual void paintPdf(muse::draw::Painter* painter, const Options& opt) = 0;
     virtual void paintPrint(muse::draw::Painter* painter, const Options& opt) = 0;
     virtual void paintPng(muse::draw::Painter* painter, const Options& opt) = 0;

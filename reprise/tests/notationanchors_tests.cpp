@@ -24,6 +24,7 @@
 #include "engraving/dom/ottava.h"
 #include "engraving/dom/trill.h"
 #include "engraving/dom/masterscore.h"
+#include "engraving/dom/inputposition.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
 #include "engraving/dom/page.h"
@@ -32,6 +33,8 @@
 #include "engraving/dom/system.h"
 #include "engraving/tests/utils/scorerw.h"
 #include "notation/internal/notationundostack.h"
+#include "notation/internal/notationnoteinput.h"
+#include "preparedurationtransition.h"
 #include "notation/tests/mocks/notationconfigurationmock.h"
 #include "notation/tests/mocks/notationelementsmock.h"
 #include "notation/tests/mocks/notationinteractionmock.h"
@@ -411,6 +414,155 @@ TEST_F(NotationAnchorsTests, RememberedMeasureExtentSurvivesFirstNativeClickAndR
     host.setReleasePhase();
     EXPECT_FALSE(host.selectRememberedMeasureInterval());
     EXPECT_EQ(undo->currentStateIndex(), 0u);
+}
+
+TEST_F(NotationAnchorsTests, DurationHandoffSwitchesInputMethodWithoutEditingSelectedNote)
+{
+    ASSERT_TRUE(start && end);
+    auto& cursor = score->inputState();
+    cursor.setTrack(start->track());
+    cursor.moveInputPos(start->chord());
+    cursor.setNoteEntryMethod(NoteEntryMethod::REPITCH);
+    cursor.setNoteEntryMode(true);
+    cursor.setDuration(TDuration(DurationType::V_EIGHTH));
+    cursor.setDots(1);
+    cursor.setRest(true);
+    score->select(start, SelectType::SINGLE, start->staffIdx());
+    NotationNoteInput input(&source, interaction.get(), undo, {});
+    const auto initialSegment = cursor.segment();
+    const auto initialTrack = cursor.track();
+    const auto initialDuration = cursor.duration();
+    const auto selected = score->selection().elements();
+    const auto written = start->chord()->durationType();
+    const int pitch = start->pitch();
+    const auto undoIndex = undo->currentStateIndex();
+    const auto editRevision = score->undoStack()->editRevision();
+    const auto quarter = preparedDurationFromId(QStringLiteral("quarter"));
+    ASSERT_TRUE(quarter);
+    EXPECT_FALSE(preparedDurationFromId(QStringLiteral("unknown")));
+    EXPECT_TRUE(prepareDurationAfterMethodSwitch(input, NoteEntryMethod::REPITCH, *quarter, false));
+    EXPECT_EQ(cursor.noteEntryMethod(), NoteEntryMethod::REPITCH);
+    EXPECT_EQ(cursor.duration(), initialDuration);
+    EXPECT_TRUE(prepareDurationAfterMethodSwitch(input, NoteEntryMethod::REPITCH, *quarter, true));
+    EXPECT_EQ(cursor.noteEntryMethod(), NoteEntryMethod::BY_NOTE_NAME);
+    EXPECT_EQ(cursor.duration(), TDuration(DurationType::V_QUARTER));
+    EXPECT_FALSE(cursor.rest());
+    EXPECT_EQ(cursor.segment(), initialSegment);
+    EXPECT_EQ(cursor.track(), initialTrack);
+    EXPECT_EQ(score->selection().elements(), selected);
+    EXPECT_EQ(start->chord()->durationType(), written);
+    EXPECT_EQ(start->pitch(), pitch);
+    EXPECT_EQ(undo->currentStateIndex(), undoIndex);
+    EXPECT_EQ(score->undoStack()->editRevision(), editRevision);
+    EXPECT_FALSE(prepareDurationAfterMethodSwitch(input, NoteEntryMethod::REPITCH, *quarter, true));
+    // Toolbar's whole-note command uses the same native state-only transition.
+    cursor.setNoteEntryMethod(NoteEntryMethod::REPITCH);
+    const auto whole = preparedDurationFromId(QStringLiteral("whole"));
+    ASSERT_TRUE(whole);
+    EXPECT_TRUE(prepareDurationAfterMethodSwitch(input, NoteEntryMethod::REPITCH, *whole, true));
+    EXPECT_EQ(cursor.duration(), TDuration(DurationType::V_WHOLE));
+    EXPECT_EQ(start->chord()->durationType(), written);
+    EXPECT_EQ(undo->currentStateIndex(), undoIndex);
+}
+
+TEST_F(NotationAnchorsTests, ColumnHitUsesPrintedHeadAndBoundedTolerance)
+{
+    ASSERT_TRUE(start && end && score->firstMeasure()->system());
+    const auto staff = score->firstMeasure()->system()->staff(0)->bbox().translated(score->firstMeasure()->system()->canvasPos());
+    const double x1 = start->canvasBoundingRect().center().x();
+    const double x2 = end->canvasBoundingRect().center().x();
+    ASSERT_GT(x2, x1);
+    const double offset = std::min(start->spatium() * 0.6, (x2 - x1) * 0.2);
+    ASSERT_GT(offset, 0.0);
+    for (const auto* note : {start, end}) {
+        for (const double dx : {-offset, 0.0, offset}) {
+            const QPointF at((note->canvasBoundingRect().center().x() + dx) * 2.0, staff.center().y() * 2.0);
+            const auto anchor = anchors.hitChordAtInputColumn(at, 0, 1.5);
+            ASSERT_TRUE(anchor);
+            EXPECT_EQ(anchors.resolveRhythm(*anchor), note->chord());
+            const auto preview = NotationAnchors::findChordAtInputColumn(*score, muse::PointF(at.x() * 0.5, at.y() * 0.5), 0, 1.5);
+            ASSERT_TRUE(preview);
+            EXPECT_EQ(preview->chord, anchors.resolveRhythm(*anchor));
+            EXPECT_DOUBLE_EQ(preview->centerX, note->canvasBoundingRect().center().x());
+        }
+    }
+    for (const double x : {(x1 + x2) * 0.5 - offset * 0.1, (x1 + x2) * 0.5, (x1 + x2) * 0.5 + offset * 0.1}) {
+        const auto preview = NotationAnchors::findChordAtInputColumn(*score, muse::PointF(x, staff.center().y()), 0, 1.5);
+        const auto press = anchors.hitChordAtInputColumn(QPointF(x * 2.0, staff.center().y() * 2.0), 0, 1.5);
+        ASSERT_EQ(bool(preview), bool(press));
+        if (preview) {
+            EXPECT_EQ(preview->chord, anchors.resolveRhythm(*press));
+            EXPECT_TRUE(preview->centerX == x1 || preview->centerX == x2);
+        }
+    }
+    EXPECT_FALSE(NotationAnchors::findChordAtInputColumn(*score, muse::PointF(-100000, -100000), 0, 1.5));
+    EXPECT_FALSE(anchors.hitChordAtInputColumn(QPointF(-100000, -100000), 0, 1.5));
+    EXPECT_FALSE(anchors.hitChordAtInputColumn(QPointF(x1 * 2.0, staff.center().y() * 2.0), 0, 100.0));
+    EXPECT_EQ(undo->currentStateIndex(), 0u);
+}
+
+TEST_F(NotationAnchorsTests, PointerStaffPreviewUsesNearestStaffAndNativePitchGeometry)
+{
+    // Piano grand staff plus four independent instruments; preview never
+    // changes the cursor, score, duration or undo state.
+    const auto multitrack = std::unique_ptr<MasterScore>(ScoreRW::readScore(
+        muse::String::fromUtf8(engraving_tests_DATA_ROOT "/../../../reprise/tests/fixtures/audition-multitrack.mscx"), true));
+    ASSERT_TRUE(multitrack && multitrack->nstaves() == 6);
+    auto* measure = multitrack->firstMeasure();
+    ASSERT_TRUE(measure && measure->system());
+    const auto* system = measure->system();
+    auto* segment = measure->first(SegmentType::ChordRest);
+    ASSERT_TRUE(segment);
+    auto& cursor = multitrack->inputState();
+    cursor.setTrack(0);
+    cursor.moveInputPos(segment);
+    cursor.setNoteEntryMode(true);
+    const auto originalTrack = cursor.track();
+    const auto originalSegment = cursor.segment();
+    const auto originalDuration = cursor.duration();
+    const auto originalRevision = multitrack->undoStack()->editRevision();
+    for (staff_idx_t i = 0; i < multitrack->nstaves(); ++i) {
+        const auto staff = system->staff(i)->bbox().translated(system->canvasPos());
+        for (const double y : {staff.center().y(), staff.top() - staff.height() * 0.2,
+                               staff.bottom() + staff.height() * 0.2}) {
+            const muse::PointF point(segment->canvasPos().x(), y);
+            staff_idx_t hit = muse::nidx;
+            ASSERT_TRUE(multitrack->pos2measure(point, &hit, nullptr, nullptr, nullptr));
+            Position resolved;
+            ASSERT_TRUE(inputPositionAtPointer(*multitrack, &resolved, point, 0));
+            EXPECT_EQ(resolved.staffIdx, hit);
+            const auto* entry = segment->element(hit * VOICES);
+            if (entry && entry->isChord()) {
+                const auto* chord = toChord(entry);
+                const auto* note = chord->upNote();
+                const auto preview = NotationAnchors::findChordAtInputColumn(*multitrack,
+                    muse::PointF(note->canvasBoundingRect().center().x(), y), 0, 2.25);
+                ASSERT_TRUE(preview);
+                EXPECT_EQ(preview->chord, chord);
+                EXPECT_DOUBLE_EQ(preview->centerX, note->canvasBoundingRect().center().x());
+            }
+            EXPECT_EQ(cursor.track(), originalTrack);
+            EXPECT_EQ(cursor.segment(), originalSegment);
+            EXPECT_EQ(cursor.duration(), originalDuration);
+            EXPECT_EQ(multitrack->undoStack()->editRevision(), originalRevision);
+            // Native entry with the selected target staff must snap to the
+            // same line and segment, even when the preview is off the staff.
+            cursor.setTrack(hit * VOICES);
+            if (auto* entry = resolved.segment->element(hit * VOICES)) {
+                ASSERT_TRUE(entry->isChordRest());
+                cursor.moveInputPos(toChordRest(entry));
+            }
+            Position native;
+            ASSERT_TRUE(multitrack->getPosition(&native, point, 0));
+            EXPECT_EQ(native.staffIdx, resolved.staffIdx);
+            EXPECT_EQ(native.line, resolved.line);
+            EXPECT_EQ(native.pos.y(), resolved.pos.y());
+            cursor.setTrack(originalTrack);
+            if (originalSegment && originalSegment->element(originalTrack)) {
+                cursor.moveInputPos(originalSegment);
+            }
+        }
+    }
 }
 
 TEST_F(NotationAnchorsTests, ScrubUsesNativeOnsetHitAndRevokesItWhenTheViewChanges)

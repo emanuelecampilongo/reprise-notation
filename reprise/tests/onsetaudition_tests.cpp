@@ -22,6 +22,32 @@ using ::testing::ReturnRef;
 using ::testing::StrictMock;
 
 namespace reprise {
+TEST(OnsetAudition, ChangedChordAuditionUsesOnlyResultingNotesAndSkipsUnchangedPitch)
+{
+    const auto score = std::unique_ptr<MasterScore>(ScoreRW::readScore(muse::String(u"spanners_data/glissando-crossstaff01.mscx")));
+    ASSERT_TRUE(score && score->nstaves() == 2);
+    const auto* segment = score->firstMeasure()->first(SegmentType::ChordRest);
+    ASSERT_TRUE(segment);
+    const auto* item = segment->element(VOICES);
+    ASSERT_TRUE(item && item->isChord());
+    const auto& chord = *toChord(item);
+    const auto before = chordSoundingPitches(chord);
+    ASSERT_FALSE(before.empty());
+    StrictMock<PlaybackControllerMock> controller;
+    EXPECT_FALSE(auditionChangedChordPitches(before, chord, controller));
+    EXPECT_CALL(controller, isPlaybackInited()).WillOnce(Return(true));
+    EXPECT_CALL(controller, isPlaying()).WillOnce(Return(false));
+    std::vector<const EngravingItem*> expected;
+    for (auto* note : chord.notes()) if (note->play()) expected.push_back(note);
+    auto changed = before;
+    changed.front() += 1;
+    EXPECT_CALL(controller, playElements(expected, ::testing::_, false)).Times(1);
+    EXPECT_TRUE(auditionChangedChordPitches(changed, chord, controller));
+    EXPECT_CALL(controller, isPlaybackInited()).WillOnce(Return(true));
+    EXPECT_CALL(controller, isPlaying()).WillOnce(Return(true));
+    EXPECT_FALSE(auditionChangedChordPitches(changed, chord, controller));
+}
+
 TEST(OnsetAudition, HeldGestureReleasesTheExactNativeEventsWithoutFlushing)
 {
     using namespace muse::mpe;

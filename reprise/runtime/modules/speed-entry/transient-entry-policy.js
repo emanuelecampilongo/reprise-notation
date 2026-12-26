@@ -4,25 +4,37 @@ const durations = { "1":64, "2":32, "3":16, "4":8, "5":4, "6":2, "7":1, "8":1 };
 const accidentals = { X:"double-sharp", S:"sharp", N:"natural", F:"flat", V:"double-flat" };
 const shifted = { "!":"1", "@":"2", "#":"3", "$":"4", "%":"5", "^":"6", "&":"7", "*":"8" };
 function accidentalEditRequest(e, c) {
-    if (!e.plain || e.keypad || e.ctrl || e.shift || e.alt || e.altGraph || e.meta
-        || !Object.prototype.hasOwnProperty.call(accidentals, e.key)) return false;
+    if (e.ctrl || e.alt || e.altGraph || e.meta) return false;
+    let accidental = "";
+    if ((e.key === "+" || e.key === "-") && (e.plain || e.shift || e.keypad))
+        accidental = e.key === "+" ? "raise-half-step" : "lower-half-step";
+    else if (e.shift && !e.keypad && (e.key === "S" || e.key === "F"))
+        accidental = e.key === "S" ? "raise-half-step" : "lower-half-step";
+    else if (e.plain && !e.keypad && !e.shift && Object.prototype.hasOwnProperty.call(accidentals, e.key))
+        accidental = accidentals[e.key];
+    if (!accidental) return false;
     if (e.phase === "override" || e.repeat) return true;
     if (typeof c.token !== "string" || !c.token) return false;
-    const request = {token:c.token, kind:"set-accidental", accidental:accidentals[e.key]};
-    if (e.key === "N") request.omitRedundantNatural = true;
+    const request = {token:c.token, kind:"set-accidental", accidental};
+    if (accidental === "natural") request.omitRedundantNatural = true;
     if (Number.isInteger(c.displayedStep)) request.displayedStep = c.displayedStep;
     return request;
 }
 function dotEditRequest(e, c) {
-    if (e.key !== "." || !e.plain || e.keypad || e.ctrl || e.shift || e.alt || e.altGraph || e.meta
-        || !Number.isInteger(c.entryDots) || c.entryDots < 0
-        || !Number.isInteger(c.baseNumerator) || c.baseNumerator <= 0
-        || !Number.isInteger(c.baseDenominator) || c.baseDenominator <= 0) return false;
+    if (e.key !== "." || (!e.plain && !e.keypad) || e.ctrl || e.shift || e.alt || e.altGraph || e.meta
+        || (e.phase !== "override" && e.phase !== "press")) return false;
     if (e.phase === "override" || e.repeat) return true;
+    // A recognized dot without a valid timed entry is a no-op, not a
+    // native pending-duration toggle. Simple Entry retains its own policy.
+    if (!Number.isInteger(c.entryDots) || c.entryDots < 0
+        || !Number.isInteger(c.baseNumerator) || c.baseNumerator <= 0
+        || !Number.isInteger(c.baseDenominator) || c.baseDenominator <= 0) return true;
     if (typeof c.token !== "string" || !c.token) return false;
-    const addDot = c.entryDots === 0;
-    return {token:c.token, kind:addDot ? "lengthen-entry-over-rests" : "shorten-entry",
-        duration:{numerator:c.baseNumerator, denominator:c.baseDenominator, dots:addDot ? 1 : 0}};
+    // Speed Entry adds one dot each time; the native typed duration API
+    // admits up to three. A further key is consumed, not replayed natively.
+    if (c.entryDots >= 3 || c.entryHasTuplet) return true;
+    return {token:c.token, kind:"lengthen-entry-over-rests",
+        duration:{numerator:c.baseNumerator, denominator:c.baseDenominator, dots:c.entryDots + 1}};
 }
 function createTransientEntryPolicy(alpha) {
     let scope = "", generation = "", step = null, pending = "", pointerStep = null, insertMode = false;

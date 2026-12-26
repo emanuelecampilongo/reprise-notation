@@ -202,6 +202,23 @@ public:
         return tool && tool->useCursorOnlyPointerInNoteInput()
                ? mu::notation::NoteInputPointerPolicy::CursorOnly : mu::notation::NoteInputPointerPolicy::Native;
     }
+    bool noteInputPreviewHeadOnly() override
+    {
+        return !m_state->rhythmic && m_state->profile && m_state->profile->profileNoteInputPreviewHeadOnly();
+    }
+    bool noteInputPreviewFollowsPointer() override
+    {
+        return !m_state->rhythmic && m_state->profile && m_state->profile->profileNoteInputPreviewFollowsPointer();
+    }
+    bool handleNoteInputPreview(const muse::PointF& pos) override
+    {
+        return !m_state->rhythmic && m_state->profile && m_state->profile->profileNoteInputPreviewAt(pos);
+    }
+    bool noteInputPreviewUsesPointerStaff() override
+    {
+        return !m_state->rhythmic && m_state->profile
+               && m_state->profile->profileNoteInputPreviewOption(QStringLiteral("vertical"), QStringLiteral("pointer-staff"));
+    }
     std::vector<muse::RectF> noteInputOverlay(const mu::notation::NoteInputOverlayGeometry& geometry) override
     {
         const auto tool = m_state->rhythmic;
@@ -327,6 +344,27 @@ public:
         m_views.push_back(state);
         apply(*state);
         return std::make_unique<ViewRouter>(std::move(state));
+    }
+
+    bool handleNoteInputToolbarCommand(const QString& command) override
+    {
+        for (const auto& weak : m_views) {
+            if (const auto state = weak.lock(); state && !state->rhythmic && state->profile) {
+                // Retain a local lease: switching the input method may synchronously refresh the views.
+                const auto profile = state->profile;
+                if (profile->profileNoteInputToolbarCommand(command)) return true;
+            }
+        }
+        return false;
+    }
+
+    bool noteInputDurationIndicatorHidden() override
+    {
+        for (const auto& weak : m_views) {
+            if (const auto state = weak.lock(); state && !state->rhythmic && state->profile
+                && state->profile->profileNoteInputDurationIndicatorHidden()) return true;
+        }
+        return false;
     }
 
     enum class PointerNoteInputPolicy { Native, Release, Exclusive };

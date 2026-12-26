@@ -100,6 +100,18 @@ function cursorNote(engraving, score, chord) {
 // Simple Entry bindings choose an existing editor or the host's ordinary
 // interval command. Eligibility is checked against the actual score by the host.
 function profileEntryCommand(input) {
+    if (input.source === "note-input-toolbar" && input.inputMethod !== "repitch") return null;
+    if (input.inputMethod === "repitch") {
+        if (input.staffGroup !== "standard") return null;
+        const values = ["","64th","32nd","16th","eighth","quarter","half","whole","breve"];
+        if (input.source === "note-input-toolbar") {
+            const match = /^command:\/\/notation\/set-duration\/(longa|breve|whole|half|quarter|eighth|16th|32nd|64th|128th|256th|512th|1024th)$/.exec(input.command);
+            return match ? {kind:"prepare-duration-and-switch", method:"by-note-name", value:match[1]} : null;
+        }
+        const keypad = input.keypad && input.modifier === "plain" && /^Num[+]([1-8])$/.exec(input.physical);
+        if (!keypad || resolveShortcut(input.settings, input.physical, "score")) return null;
+        return {kind:"prepare-duration-and-switch", method:"by-note-name", value:values[Number(keypad[1])]};
+    }
     if (input.inputMethod === "interval-selection") {
         if (input.keypad || resolveShortcut(input.settings, input.physical, "score")) return null;
         const offered = profileEntryCommand(Object.assign({}, input, {inputMethod:"by-note-name", staffGroup:"standard", isNote:true}));
@@ -140,6 +152,12 @@ function profileEntryCommand(input) {
         return {kind:"edit-selected-tuplet"};
     if ((input.staffGroup === "standard" || input.staffGroup === "tablature") &&
         ["Tab", "Alt+Return", "Alt+Enter", "Alt+Num+Enter", "Shift+Return", "Shift+Enter", "Shift+Num+Enter"].includes(sequence))
+        return {kind:"insert-rest"};
+    // Standard desktop 0 is an entry command, not the laptop's 128th value
+    // or a tablature fret. Preserve any configured score-tool binding.
+    if (onStandard && !tool && input.modifier === "plain"
+        && ((input.keypad && sequence === "Num+0")
+            || (!input.keypad && sequence === "0" && input.settings?.finaleSimpleLaptop !== true)))
         return {kind:"insert-rest"};
     if ((input.staffGroup === "standard" || input.staffGroup === "tablature")
         && sequence === "Shift+Backspace") return {kind:"delete-selected-entry"};
@@ -473,12 +491,29 @@ function create(host) {
 
     return {key, pointer, tracksPointer, hover, reset};
 }
+const chordColumnTolerance = 2.25;
+function profileNoteInputPreview(input) {
+    return behaviorEnabled(input.settings, "repitchVerticalDrag") && input.inputMethod === "repitch"
+        && input.staffGroup === "standard" ? {style:"head-only", horizontal:"target-column", vertical:"pointer-staff", maxStaffSpaces:chordColumnTolerance, durationIndicator:"hidden"} : "";
+}
+
 function profileNoteInputPointer(input) {
+    if (behaviorEnabled(input.settings, "repitchVerticalDrag") && input.inputMethod === "repitch"
+        && input.staffGroup === "standard") {
+        return {operation:"replace-chord-pitch-at-column", maxStaffSpaces:chordColumnTolerance, auditionChangedPitch:true};
+    }
+    if (behaviorEnabled(input.settings, "simpleEntryVerticalDrag") && input.inputMethod === "by-note-name"
+        && input.staffGroup === "standard" && input.target === "notehead") {
+        const retime = input.preparedIsShorter === true || input.preparedIsLonger === true;
+        if (!retime) return "vertical-note-drag";
+        if (behaviorEnabled(input.settings, "shortenExistingChord")) return "vertical-note-drag-retime";
+        return "";
+    }
     return behaviorEnabled(input.settings, "shortenExistingChord")
         && input.inputMethod === "by-note-name" && input.staffGroup === "standard"
         && input.target === "notehead" && (input.preparedIsShorter === true || input.preparedIsLonger === true)
         ? "retime-to-prepared-duration" : "";
 }
 
-exports = {createSelectionPointer, profileSelectionActivation, create, profileNoteKey, profileEntryCommand, profileNoteInputPointer, behaviorEnabled, profilePlaybackKeys, profilePlaybackBinding,
+exports = {createSelectionPointer, profileSelectionActivation, create, profileNoteKey, profileEntryCommand, profileNoteInputPointer, profileNoteInputPreview, behaviorEnabled, profilePlaybackKeys, profilePlaybackBinding,
     profileSelectionActivationKeys, profileSelectionEntrySequences};

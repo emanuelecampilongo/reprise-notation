@@ -74,7 +74,7 @@ class NotationInteraction : public INotationInteraction, public IInteractionForS
 public:
     NotationInteraction(Notation* notation, INotationUndoStackPtr undoStack);
 
-    void paint(muse::draw::Painter* painter, const engraving::rendering::PaintOptions& opt);
+    void paint(muse::draw::Painter* painter, const engraving::rendering::PaintOptions& opt, bool headOnlyPreview = false);
 
     // Put notes
     INotationNoteInputPtr noteInput() const override;
@@ -82,6 +82,9 @@ public:
     // Shadow note
     mu::engraving::ShadowNote* shadowNote() const override;
     void showShadowNoteForPosition(const muse::PointF& pos) override;
+    void showShadowNoteForPosition(const muse::PointF& pos, bool followPointerX) override;
+    void showShadowNoteForPosition(const muse::PointF& pos, bool followPointerX, bool usePointerStaff) override;
+    void showShadowNoteForPosition(const muse::PointF& pos, bool followPointerX, bool usePointerStaff, double centerX) override;
     void showShadowNoteForMidiPitch(const uint8_t pitch) override;
     void hideShadowNote() override;
     muse::RectF shadowNoteRect() const override;

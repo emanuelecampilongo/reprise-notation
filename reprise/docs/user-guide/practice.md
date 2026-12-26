@@ -24,6 +24,9 @@ The Finale-style pointer gestures depend on the enabled Reprise plugin, the **Fi
 | A key or mouse shortcut does nothing. | Verify the active profile and score focus. Leave text editing or note entry, as appropriate, and retry. |
 | MIDI notes do not enter. | Verify the input device in the normal app preferences and try ordinary note input before changing Reprise settings. |
 | An imported score differs from Finale. | Keep the original, save a new score, and compare the notation, transposition, parts and playback. Use MusicXML as a fallback. |
+| MuseScore reports that the score was saved in a newer version. | Keep the original .mscz. In Reprise, use **File > Export** to make a separate MusicXML (.musicxml or .mxl) copy. Open it in the target application and verify notes, parts and layout before editing or sharing; export a PDF as a layout reference. |
+
+Reprise currently saves native format 5.00. MuseScore Studio 4.7.8 rejects this native format. A MusicXML round trip has been verified on a simple test score; complex layout and linked parts may require manual checks. The future 4.8 uses a different format in its current development code; native interoperability in either direction has not been validated. Avoid overwriting original scores when testing compatibility.
 
 ## Worked exercises and reference
 

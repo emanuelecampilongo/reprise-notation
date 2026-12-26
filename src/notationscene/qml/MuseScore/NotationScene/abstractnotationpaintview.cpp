@@ -552,6 +552,24 @@ bool AbstractNotationPaintView::cursorOnlyNoteInputPointer()
            && m_inputHook->noteInputPointerPolicy() == NoteInputPointerPolicy::CursorOnly;
 }
 
+bool AbstractNotationPaintView::noteInputPreviewFollowsPointer()
+{
+    return m_inputHook && isInited() && isMainView() && !readonly() && !publishMode() && !automationMode()
+           && isNoteEnterMode() && m_inputHook->noteInputPreviewFollowsPointer();
+}
+
+bool AbstractNotationPaintView::noteInputPreviewUsesPointerStaff()
+{
+    return m_inputHook && isInited() && isMainView() && !readonly() && !publishMode() && !automationMode()
+           && isNoteEnterMode() && m_inputHook->noteInputPreviewUsesPointerStaff();
+}
+
+bool AbstractNotationPaintView::handleNoteInputPreview(const muse::PointF& pos)
+{
+    return m_inputHook && isInited() && isMainView() && !readonly() && !publishMode() && !automationMode()
+           && isNoteEnterMode() && m_inputHook->handleNoteInputPreview(pos);
+}
+
 void AbstractNotationPaintView::updateShadowNoteVisibility()
 {
     INotationInteractionPtr interaction = notationInteraction();
@@ -566,7 +584,10 @@ void AbstractNotationPaintView::updateShadowNoteVisibility()
         //! NOTE: The following may actually hide the shadow note
         //! if cursorPos is no longer valid...
         const QPointF cursorPos = mapFromGlobal(QCursor::pos());
-        interaction->showShadowNoteForPosition(toLogical(cursorPos));
+        const auto pos = toLogical(cursorPos);
+        if (!handleNoteInputPreview(pos)) {
+            interaction->showShadowNoteForPosition(pos, noteInputPreviewFollowsPointer(), noteInputPreviewUsesPointerStaff());
+        }
     } else {
         interaction->hideShadowNote();
         m_shadowNoteRect = RectF();
@@ -786,7 +807,8 @@ void AbstractNotationPaintView::paint(QPainter* qp)
     if (editDecorations) {
         itemColors = m_inputHook->scoreDisplayColors();
     }
-    notation()->painting()->paintView(painter, toLogical(rect), isPrinting, isAutomation, itemColors);
+    const bool headOnlyPreview = editDecorations && m_inputHook->noteInputPreviewHeadOnly();
+    notation()->painting()->paintView(painter, toLogical(rect), isPrinting, isAutomation, itemColors, headOnlyPreview);
 
     // Paint in view coordinates so tiny corner marks stay legible at any zoom.
     if (editDecorations) {

@@ -26,6 +26,25 @@ inline std::optional<ScopedMeasureMove> parseScopedMeasureMove(const QJSValue& v
     if (move == QStringLiteral("next")) return ScopedMeasureMove { token.toString(), Direction::Next };
     return {};
 }
+struct ScopedEntryMove {
+    QString token;
+    RhythmicInputScope::EntryDirection direction;
+};
+
+inline std::optional<ScopedEntryMove> parseScopedEntryMove(const QJSValue& value)
+{
+    if (!value.isObject() || value.isArray() || value.isError() || value.isCallable()) return {};
+    const auto token = value.property(QStringLiteral("token"));
+    const auto kind = value.property(QStringLiteral("kind"));
+    const auto direction = value.property(QStringLiteral("direction"));
+    if (!token.isString() || token.toString().size() != 36 || !kind.isString()
+        || kind.toString() != QStringLiteral("entry-move") || !direction.isString()) return {};
+    using Direction = RhythmicInputScope::EntryDirection;
+    if (direction.toString() == QStringLiteral("previous")) return ScopedEntryMove { token.toString(), Direction::Previous };
+    if (direction.toString() == QStringLiteral("next")) return ScopedEntryMove { token.toString(), Direction::Next };
+    return {};
+}
+
 struct ScopedStaffMove {
     QString token;
     RhythmicInputScope::StaffDirection direction;
@@ -178,6 +197,8 @@ inline std::optional<ScopedAccidentalChange> parseScopedAccidentalChange(const Q
     else if (name == QStringLiteral("natural")) type = A::Natural;
     else if (name == QStringLiteral("sharp")) type = A::Sharp;
     else if (name == QStringLiteral("double-sharp")) type = A::DoubleSharp;
+    else if (name == QStringLiteral("raise-half-step")) type = A::RaiseHalfStep;
+    else if (name == QStringLiteral("lower-half-step")) type = A::LowerHalfStep;
     else return {};
     if (type != A::Natural && redundant.toBool()) return {};
     std::optional<int> step;
@@ -276,7 +297,24 @@ inline std::optional<ScopedRhythmicRequest> parseScopedRhythmicRequest(const QJS
             pitches.push_back({ -1, *velocity, *step });
         }
     }
-    return ScopedRhythmicRequest { token.toString(), { entryKind, *n, *d, *dots, std::move(pitches), cursor } };
+    std::optional<mu::engraving::Fraction> startTuplet;
+    bool fillTupletRest = false;
+    const auto tuplet = value.property(QStringLiteral("tuplet"));
+    if (!tuplet.isUndefined()) {
+        if (!tuplet.isObject() || tuplet.isArray() || tuplet.isError()) return {};
+        const auto mode = tuplet.property(QStringLiteral("mode")).toString();
+        if (mode == QStringLiteral("start")) {
+            const auto numerator = integer(tuplet.property(QStringLiteral("numerator")), 2, 16);
+            const auto denominator = integer(tuplet.property(QStringLiteral("denominator")), 1, 16);
+            if (!numerator || !denominator || *numerator == *denominator) return {};
+            startTuplet = mu::engraving::Fraction(*numerator, *denominator);
+        } else if (mode == QStringLiteral("fill")) {
+            if (!tuplet.property(QStringLiteral("numerator")).isUndefined()
+                || !tuplet.property(QStringLiteral("denominator")).isUndefined()) return {};
+            fillTupletRest = true;
+        } else return {};
+    }
+    return ScopedRhythmicRequest { token.toString(), { entryKind, *n, *d, *dots, std::move(pitches), cursor, startTuplet, fillTupletRest } };
 }
 
 struct ScopedRhythmicInsertOffer {
@@ -297,7 +335,8 @@ inline std::optional<ScopedRhythmicInsertOffer> parseScopedRhythmicInsertOffer(c
         || title.toString().trimmed().isEmpty() || title.toString().size() > 160 || !request
         || request->entry.numerator != 1 || request->entry.denominator > 64 || request->entry.dots > 1
         || (request->entry.denominator & (request->entry.denominator - 1))
-        || request->entry.cursorMove != RhythmicInputScope::CursorMove::ToEnd) return {};
+        || request->entry.cursorMove != RhythmicInputScope::CursorMove::ToEnd
+        || request->entry.startTuplet || request->entry.fillTupletRest) return {};
     const auto count = request->entry.notes.size();
     using Kind = RhythmicInputScope::EntryKind;
     if ((request->entry.kind == Kind::SingleNote && count != 1) || (request->entry.kind == Kind::Rest && count != 0)

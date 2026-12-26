@@ -56,6 +56,12 @@ public:
     virtual void noteEntryModeChanged(bool) { }
     virtual bool handleNoteEntryKey(const QKeyEvent&) { return false; }
     virtual NoteInputPointerPolicy noteInputPointerPolicy() { return NoteInputPointerPolicy::Native; }
+    // Generic edit-view preview presentation, independent of input behaviour.
+    virtual bool noteInputPreviewHeadOnly() { return false; }
+    virtual bool noteInputPreviewFollowsPointer() { return false; }
+    virtual bool noteInputPreviewUsesPointerStaff() { return false; }
+    // A view-bound extension may present (or hide) a transient preview itself.
+    virtual bool handleNoteInputPreview(const muse::PointF&) { return false; }
     virtual std::vector<muse::RectF> noteInputOverlay(const NoteInputOverlayGeometry&) { return {}; }
     virtual engraving::rendering::PaintOptions::DefaultItemColorOverride scoreDisplayColors() const { return {}; }
     // A paint-pass filter for edit-view markers, or empty when inactive.
@@ -72,5 +78,10 @@ class INotationViewInputHookProvider : MODULE_CONTEXT_INTERFACE
     INTERFACE_ID(INotationViewInputHookProvider)
 public:
     virtual std::unique_ptr<INotationViewInputHook> create(IControlledView& view) = 0;
+    // Presentation only; the native duration and commands are unchanged.
+    virtual bool noteInputDurationIndicatorHidden() { return false; }
+    // A provider can consume a validated native note-input toolbar command.
+    // If not handled, the caller retains normal command dispatch.
+    virtual bool handleNoteInputToolbarCommand(const QString&) { return false; }
 };
 }

@@ -696,12 +696,14 @@ test("Simple Alt duration aliases edit the selected entry, not the pending value
 test("Simple Entry retimes a directly hit notehead with a shorter or longer prepared duration", () => {
     const input = {inputMethod:"by-note-name", staffGroup:"standard", target:"notehead", preparedIsShorter:true};
     const pick = scope.exports.profileNoteInputPointer;
-    assert.equal(pick(input), "retime-to-prepared-duration");
-    assert.equal(pick({...input, preparedIsShorter:false, preparedIsLonger:true}), "retime-to-prepared-duration");
+    assert.equal(pick(input), "vertical-note-drag-retime");
+    assert.equal(pick({...input, preparedIsShorter:false, preparedIsLonger:false}), "vertical-note-drag");
+    assert.equal(pick({...input, settings:{finaleBehaviors:{simpleEntryVerticalDrag:false}}}), "retime-to-prepared-duration");
+    assert.equal(pick({...input, preparedIsShorter:false, preparedIsLonger:true}), "vertical-note-drag-retime");
     assert.equal(pick({...input, preparedIsShorter:false, preparedIsLonger:true,
         settings:{finaleBehaviors:{shortenExistingChord:false}}}), "");
     for (const change of [{inputMethod:"by-duration"}, {staffGroup:"tablature"},
-        {target:"other-pitch"}, {target:"rest"}, {preparedIsShorter:false}]) assert.equal(pick({...input,...change}), "");
+        {target:"other-pitch"}, {target:"rest"}]) assert.equal(pick({...input,...change}), "");
 });
 
 test("Profile interval selections use physical row keys, not shifted Italian text or keypad", () => {
@@ -714,14 +716,60 @@ test("Profile interval selections use physical row keys, not shifted Italian tex
     assert.equal(simpleEntry({...input, settings:{finaleSimpleLaptop:true}}), null);
 });
 
-test("Repitch leaves pitch letters, numeric interval keys and notehead clicks to the native mode", () => {
+test("Repitch alone requests a head-only transient preview", () => {
+    const input = {inputMethod:"repitch", staffGroup:"standard"};
+    const preview = scope.exports.profileNoteInputPreview;
+    assert.deepEqual({...preview(input)}, {style:"head-only", horizontal:"target-column", vertical:"pointer-staff", maxStaffSpaces:2.25, durationIndicator:"hidden"});
+    assert.equal(preview({...input, inputMethod:"by-note-name"}), "");
+    assert.equal(preview({...input, staffGroup:"percussion"}), "");
+    assert.equal(preview({...input, settings:{finaleBehaviors:{repitchVerticalDrag:false}}}), "");
+});
+
+test("Desktop rest zero differs from laptop duration and tablature fret", () => {
+    const input = {inputMethod:"by-note-name",staffGroup:"standard",modifier:"plain",physical:"Num+0",key:"0",keypad:true};
+    assert.equal(simpleEntry(input)?.kind,"insert-rest");
+    assert.equal(simpleEntry({...input,physical:"0",keypad:false})?.kind,"insert-rest");
+    assert.equal(simpleEntry({...input,physical:"0",keypad:false,settings:{finaleSimpleLaptop:true}})?.value,"128th");
+    assert.equal(simpleEntry({...input,staffGroup:"tablature",settings:{finaleTabKeypad:true}})?.kind,"enter-fret");
+    assert.equal(simpleEntry({...input,modifier:"ctrl",physical:"Ctrl+Num+0"}),null);
+    assert.equal(simpleEntry({...input,inputMethod:"repitch"}),null);
+});
+
+test("Repitch duration tools switch once to Simple Entry, without retiming", () => {
+    const input = {inputMethod:"repitch", staffGroup:"standard", modifier:"plain", keypad:true};
+    const values = ["64th","32nd","16th","eighth","quarter","half","whole","breve"];
+    for (const [i,value] of values.entries()) {
+        const key = String(i+1), physical = "Num+"+key;
+        assert.deepEqual({...simpleEntry({...input,key,physical})}, {kind:"prepare-duration-and-switch",method:"by-note-name",value});
+        assert.equal(simpleEntry({...input,key,physical,modifier:"shift"}),null);
+        assert.equal(simpleEntry({...input,key,physical,staffGroup:"tablature"}),null);
+    }
+    for (const value of [...values,"longa","128th","256th","512th","1024th"]) {
+        const toolbar = {inputMethod:"repitch", staffGroup:"standard",source:"note-input-toolbar",command:"command://notation/set-duration/"+value};
+        assert.deepEqual({...simpleEntry(toolbar)}, {kind:"prepare-duration-and-switch",method:"by-note-name",value});
+        assert.equal(simpleEntry({...toolbar,inputMethod:"by-duration"}),null);
+    }
+    for (const command of ["command://notation/toggle-note-input/repitch","command://notation/set-duration/unknown","command://notation/set-duration/quarter/extra"])
+        assert.equal(simpleEntry({...input,source:"note-input-toolbar",command}),null);
+    assert.equal(simpleEntry({...input,physical:"Num+9",key:"9"}),null);
+    assert.equal(simpleEntry({...input,physical:"Num+0",key:"0"}),null);
+    assert.equal(simpleEntry({...input,physical:"8",key:"8",keypad:false}),null);
+});
+
+test("Repitch retains pitch keys and opts into a scoped vertical note drag", () => {
     const input = {inputMethod:"repitch", staffGroup:"standard", hasTimedEntry:true, isNote:true};
     for (const [physical, key, modifier] of [["A","A","plain"], ["Shift+A","A","shift"],
-        ["8","8","plain"], ["Shift+8","8","shift"], ["Num+8","8","plain"]]) {
+        ["8","8","plain"], ["Shift+8","8","shift"]]) {
         assert.equal(simpleEntry({...input, physical, key, modifier, keypad:physical.startsWith("Num+")}), null);
     }
     for (const duration of [{preparedIsShorter:true}, {preparedIsLonger:true}])
-        assert.equal(scope.exports.profileNoteInputPointer({...input, target:"notehead", ...duration}), "");
+        assert.deepEqual({...scope.exports.profileNoteInputPointer({...input, target:"notehead", ...duration})},
+            {operation:"replace-chord-pitch-at-column", maxStaffSpaces:2.25, auditionChangedPitch:true});
+    assert.deepEqual({...scope.exports.profileNoteInputPointer({...input, target:"other"})},
+        {operation:"replace-chord-pitch-at-column", maxStaffSpaces:2.25, auditionChangedPitch:true});
+    assert.equal(scope.exports.profileNoteInputPointer({...input, target:"notehead", settings:{finaleBehaviors:{repitchVerticalDrag:false}}}), "");
+    for (const staffGroup of ["tablature", "percussion"])
+        assert.equal(scope.exports.profileNoteInputPointer({...input, staffGroup, target:"notehead"}), "");
 });
 
 test("Simple Entry dots the written note or rest, not the prepared duration", () => {
@@ -944,11 +992,11 @@ test("optional Finale duration behaviors are independent and default on", () => 
     assert.equal(simpleEntry(dot)?.kind, "toggle-selected-dot");
     assert.equal(simpleEntry(dot)?.value, "native-gap");
     assert.equal(simpleEntry({...dot, physical:".", keypad:false})?.value, undefined);
-    assert.equal(scope.exports.profileNoteInputPointer(input), "retime-to-prepared-duration");
+    assert.equal(scope.exports.profileNoteInputPointer(input), "vertical-note-drag-retime");
     const noDot = {finaleBehaviors:{writtenDurationDot:false}};
     assert.equal(simpleEntry({...dot, settings:noDot}), null);
     assert.equal(scope.exports.profileEntryCommand({...input, ...dot, staffGroup:"tablature", settings:noDot}), null);
-    assert.equal(scope.exports.profileNoteInputPointer({...input, settings:noDot}), "retime-to-prepared-duration");
+    assert.equal(scope.exports.profileNoteInputPointer({...input, settings:noDot}), "vertical-note-drag-retime");
     const noRetime = {finaleBehaviors:{shortenExistingChord:false}};
     assert.equal(simpleEntry({...dot, settings:noRetime})?.kind, "toggle-selected-dot");
     assert.equal(scope.exports.profileNoteInputPointer({...input, settings:noRetime}), "");

@@ -2,6 +2,12 @@
 #include <gtest/gtest.h>
 #include <QVector>
 #include <QCoreApplication>
+#include <QJSEngine>
+#include <QDir>
+#include <QFile>
+#include <QKeyEvent>
+#include "scopedrhythmickey.h"
+#include "scopedrhythmicrequest.h"
 #include "async/asyncable.h"
 #include "notation/internal/notationundostack.h"
 #include "engraving/dom/input.h"
@@ -11,6 +17,7 @@
 #include "engraving/dom/factory.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/rest.h"
+#include "engraving/dom/tuplet.h"
 #include "engraving/editing/addremoveelement.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/note.h"
@@ -46,6 +53,168 @@ protected:
     std::unique_ptr<MasterScore> score;
 };
 
+TEST_F(LeasedRhythmicEntry, BoundedTupletWritesNotesAndRestWithAtomicUndo)
+{
+    auto* original = slot();
+    ASSERT_TRUE(original && original->isRest());
+    auto& cursor = score->inputState();
+    cursor.setTrack(0);
+    cursor.setSegment(toRest(original)->segment());
+    cursor.setNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME);
+    cursor.setNoteEntryMode(true);
+    const auto index = score->undoStack()->currentIndex();
+    const auto current = [&]() { return Target{score.get(), cursor.tick(), cursor.track(), 1}; };
+    const TDuration eighth(DurationType::V_EIGHTH);
+    const auto write = [&](const std::vector<Pitch>& notes, std::optional<Fraction> ratio) {
+        return replaceTupletRest(current(), current, eighth, notes, ratio, CursorMove::ToEnd);
+    };
+    EXPECT_EQ(EntryResult::Unsupported, replaceTupletRest(current(), current, TDuration(DurationType::V_WHOLE),
+                                                         {{60,0}}, Fraction(3,2), CursorMove::ToEnd));
+    EXPECT_EQ(index, score->undoStack()->currentIndex());
+    ASSERT_EQ(EntryResult::Applied, write({{60,0},{64,0}}, Fraction(3,2)));
+    auto* first = toChord(slot());
+    ASSERT_TRUE(first && first->tuplet());
+    auto* tuplet = first->tuplet();
+    EXPECT_EQ(Fraction(3,2), tuplet->ratio());
+    EXPECT_EQ(3u, tuplet->elements().size());
+    EXPECT_EQ(2u, first->notes().size());
+    EXPECT_EQ(eighth, first->durationType());
+    EXPECT_EQ(Fraction(1,12), first->actualTicks());
+    EXPECT_EQ(Fraction(1,12), cursor.tick());
+    EXPECT_EQ(index+1, score->undoStack()->currentIndex());
+    // Refuse nested construction and a value that does not fit the slot.
+    EXPECT_EQ(EntryResult::Unsupported, write({{65,0}}, Fraction(3,2)));
+    EXPECT_EQ(EntryResult::Unsupported, replaceTupletRest(current(), current, TDuration(DurationType::V_QUARTER),
+                                                         {{65,0}}, {}, CursorMove::ToEnd));
+    EXPECT_EQ(index+1, score->undoStack()->currentIndex());
+    ASSERT_EQ(EntryResult::Unchanged, write({}, {}));
+    EXPECT_EQ(Fraction(1,6), cursor.tick());
+    EXPECT_EQ(index+1, score->undoStack()->currentIndex());
+    ASSERT_EQ(EntryResult::Applied, write({{67,0}}, {}));
+    EXPECT_EQ(Fraction(1,4), cursor.tick());
+    EXPECT_EQ(index+2, score->undoStack()->currentIndex());
+    EXPECT_EQ(3u, tuplet->elements().size());
+    auto* third = score->tick2segment(Fraction(1,6), false, SegmentType::ChordRest)->cr(0);
+    ASSERT_TRUE(third && third->isChord());
+    EXPECT_EQ(67, toChord(third)->upNote()->pitch());
+    EXPECT_EQ(tuplet, third->tuplet());
+    score->undoRedo(true, nullptr);
+    EXPECT_EQ(index+1, score->undoStack()->currentIndex());
+    score->undoRedo(true, nullptr);
+    EXPECT_EQ(index, score->undoStack()->currentIndex());
+    EXPECT_EQ(original, slot());
+}
+
+TEST_F(LeasedRhythmicEntry, BoundedTupletFirstRestAndWrongVoice)
+{
+    auto* original = slot();
+    ASSERT_TRUE(original && original->isRest());
+    auto& cursor = score->inputState();
+    cursor.setTrack(1);
+    cursor.setSegment(toRest(original)->segment());
+    cursor.setNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME);
+    cursor.setNoteEntryMode(true);
+    const auto index = score->undoStack()->currentIndex();
+    const auto current = [&]() { return Target{score.get(), cursor.tick(), cursor.track(), 1}; };
+    const TDuration eighth(DurationType::V_EIGHTH);
+    EXPECT_EQ(EntryResult::Unsupported, replaceTupletRest(current(), current, eighth, {{60,0}}, Fraction(3,2), CursorMove::ToEnd));
+    EXPECT_EQ(index, score->undoStack()->currentIndex());
+    cursor.setTrack(0);
+    ASSERT_EQ(EntryResult::Applied, replaceTupletRest(current(), current, eighth, {}, Fraction(3,2), CursorMove::ToEnd));
+    ASSERT_TRUE(slot()->isRest());
+    EXPECT_TRUE(toRest(slot())->tuplet());
+    EXPECT_EQ(Fraction(1,12), cursor.tick());
+    EXPECT_EQ(index+1, score->undoStack()->currentIndex());
+    score->undoRedo(true, nullptr);
+    EXPECT_EQ(original, slot());
+}
+
+TEST_F(LeasedRhythmicEntry, EveryDeclaredEqualSubdivisionRatioAdvancesAndUndoesExactly)
+{
+    const TDuration eighth(DurationType::V_EIGHTH);
+    for (const Fraction ratio : {Fraction(2,3), Fraction(3,2), Fraction(4,3), Fraction(5,4),
+                                 Fraction(6,4), Fraction(7,4), Fraction(8,6)}) {
+        SCOPED_TRACE(ratio.toString().toStdString());
+        score.reset(ScoreRW::readScore(u"note_data/empty.mscx"));
+        ASSERT_TRUE(score && slot() && slot()->isRest());
+        auto* original = slot();
+        auto& cursor = score->inputState();
+        cursor.setTrack(0);
+        cursor.setSegment(toRest(original)->segment());
+        cursor.setNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME);
+        cursor.setNoteEntryMode(true);
+        const auto current = [&]() { return Target{score.get(), cursor.tick(), cursor.track(), 1}; };
+        const auto index = score->undoStack()->currentIndex();
+        const auto step = eighth.fraction() / ratio;
+        if (replaceTupletRest(current(), current, eighth, {{60,0}}, ratio, CursorMove::ToEnd) != EntryResult::Applied) {
+            EXPECT_EQ(index, score->undoStack()->currentIndex());
+            EXPECT_EQ(original, slot());
+            ADD_FAILURE() << "declared ratio could not be written";
+            continue;
+        }
+        auto* chord = toChord(slot());
+        ASSERT_TRUE(chord && chord->tuplet());
+        auto* tuplet = chord->tuplet();
+        EXPECT_EQ(size_t(ratio.numerator()), tuplet->elements().size());
+        EXPECT_EQ(ratio, tuplet->ratio());
+        EXPECT_EQ(step, cursor.tick());
+        for (int i = 1; i < ratio.numerator(); ++i) {
+            ASSERT_EQ(EntryResult::Applied, replaceTupletRest(current(), current, eighth, {{61+i,0}}, {}, CursorMove::ToEnd));
+            EXPECT_EQ(step * (i+1), cursor.tick());
+        }
+        EXPECT_EQ(eighth.fraction() * ratio.denominator(), cursor.tick());
+        EXPECT_EQ(index + ratio.numerator(), score->undoStack()->currentIndex());
+        for (int i = 0; i < ratio.numerator(); ++i) score->undoRedo(true, nullptr);
+        EXPECT_EQ(index, score->undoStack()->currentIndex());
+        EXPECT_EQ(original, slot());
+    }
+}
+TEST_F(LeasedRhythmicEntry, SelectedTupletContinuationUsesFreshLeaseAndNativeUndo)
+{
+    using Scope = reprise::RhythmicInputScope;
+    class ScoreSource final : public mu::notation::IGetScore {
+    public:
+        Score* score() const override { return current; }
+        muse::async::Notification scoreInited() const override { return {}; }
+        Score* current = nullptr;
+    } source;
+    source.current = score.get();
+    auto undo = std::make_shared<mu::notation::NotationUndoStack>(&source, muse::async::Channel<muse::RectF>());
+    auto* original = slot();
+    ASSERT_TRUE(original && original->isRest());
+    score->select(original, SelectType::SINGLE, 0);
+    auto& input = score->inputState();
+    input.setSegment(toRest(original)->segment());
+    input.setTrack(0);
+    input.setNoteEntryMode(true);
+    input.setNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME);
+    const auto resolve = [&]() {
+        return Target{score.get(), input.tick(), input.track(), score->undoStack()->editRevision(), undo, input.cursorRevision()};
+    };
+    const auto index = score->undoStack()->currentIndex();
+    for(int i = 0; i < 3; ++i) {
+        SCOPED_TRACE(i);
+        Scope::Request request{Scope::EntryKind::SingleNote, 1, 8, 0, {{60+i, 0}}, CursorMove::ToEnd};
+        if(i == 0) request.startTuplet = Fraction(3,2);
+        else request.fillTupletRest = true;
+        const auto before = resolve();
+        Scope scope(resolve);
+        const auto result = scope.requestEntry(scope.cursorToken(), request);
+        ASSERT_EQ(EntryResult::Applied, result);
+        const auto after = resolve();
+        EXPECT_EQ(Fraction(i+1, 12), after.tick);
+        EXPECT_TRUE(reprise::isOwnedRhythmicContinuation(before, after, request, result))
+            << "cursor revisions " << before.cursorRevision << " -> " << after.cursorRevision
+            << "; score revisions " << before.revision << " -> " << after.revision;
+        const auto& selected = score->selection().elements();
+        EXPECT_TRUE(selected.empty() || (selected.size() == 1 && selected.front() == input.cr()))
+            << "selection does not match next input entry";
+    }
+    EXPECT_EQ(index+3, score->undoStack()->currentIndex());
+    for(int i=0;i<3;++i) undo->undo(nullptr);
+    EXPECT_EQ(index, score->undoStack()->currentIndex());
+    EXPECT_EQ(original, slot());
+}
 TEST_F(LeasedRhythmicEntry, SingleAndChordUndoRedo)
 {
     for (const std::vector<Pitch>& pitches : { std::vector<Pitch>{{64, 75}}, std::vector<Pitch>{{60, 75}, {64, 90}, {67, 87}} }) {
@@ -357,6 +526,115 @@ TEST_F(LeasedRhythmicEntry, MeasureNavigationMovesSelectionAndCursorButDoesNotWr
     EXPECT_EQ(start, input.cr());
 }
 
+TEST_F(LeasedRhythmicEntry, EntryNavigationAlignsSelectionAndCursorWithoutUndo)
+{
+    using Scope = reprise::RhythmicInputScope;
+    using Direction = Scope::EntryDirection;
+    class ScoreSource final : public mu::notation::IGetScore {
+    public:
+        Score* score() const override { return current; }
+        muse::async::Notification scoreInited() const override { return {}; }
+        Score* current = nullptr;
+    } source;
+    source.current = score.get();
+    auto undo = std::make_shared<mu::notation::NotationUndoStack>(&source, muse::async::Channel<muse::RectF>());
+    auto& input = score->inputState();
+    auto* start = toChordRest(slot())->segment();
+    input.setSegment(start);
+    input.setTrack(0);
+    input.setNoteEntryMode(true);
+    input.setNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME);
+    const auto resolve = [&]() {
+        return Target{score.get(), input.tick(), input.track(), score->undoStack()->editRevision(), undo, input.cursorRevision()};
+    };
+    Scope add(resolve);
+    ASSERT_EQ(EntryResult::Applied, add.requestEntry(add.cursorToken(),
+        {Scope::EntryKind::SingleNote, 1, 4, 0, {{60,75}}, Scope::CursorMove::ToEnd}));
+    auto* note = toChord(start->element(0))->upNote();
+    auto* after = input.segment();
+    ASSERT_TRUE(after && after != start && after->element(0)->isRest());
+    // Reproduce the native left-arrow mismatch: selection is the previous
+    // note while the input caret still points at the following rest.
+    score->select(note, SelectType::SINGLE, 0);
+    input.setSegment(after);
+    input.setDuration(TDuration(Fraction(1,8)));
+    const auto before = score->undoStack()->currentIndex();
+    const auto revision = score->undoStack()->editRevision();
+    const auto move = [&](Direction direction) {
+        Scope lease(resolve);
+        return lease.moveEntry(lease.cursorToken(), direction);
+    };
+    ASSERT_EQ(EntryResult::Applied, move(Direction::Previous));
+    EXPECT_EQ(start, input.segment()); EXPECT_EQ(note, score->selection().element());
+    EXPECT_EQ(Fraction(1,8), input.duration().fraction());
+    EXPECT_EQ(EntryResult::Unchanged, move(Direction::Previous));
+    Scope dot(resolve);
+    ASSERT_EQ(EntryResult::Applied, dot.lengthenEntryOverRests(dot.cursorToken(),1,4,1));
+    EXPECT_EQ(1, note->chord()->durationType().dots());
+    EXPECT_EQ(before+1, score->undoStack()->currentIndex());
+    undo->undo(nullptr);
+    ASSERT_EQ(start, input.segment());
+    ASSERT_EQ(EntryResult::Applied, move(Direction::Next));
+    EXPECT_EQ(after, input.segment()); EXPECT_EQ(after->element(0), score->selection().element());
+    ASSERT_EQ(EntryResult::Applied, move(Direction::Next)); // half rest of first measure
+    auto* tail = input.segment();
+    ASSERT_TRUE(tail && tail->measure() == start->measure());
+    ASSERT_EQ(EntryResult::Applied, move(Direction::Next)); // first note/rest of adjacent measure
+    EXPECT_EQ(Fraction(1,1), input.tick()); EXPECT_EQ(track_idx_t(0), input.track());
+    ASSERT_EQ(EntryResult::Applied, move(Direction::Previous)); EXPECT_EQ(tail,input.segment());
+    EXPECT_EQ(before, score->undoStack()->currentIndex());
+    EXPECT_GE(score->undoStack()->editRevision(), revision); // edit+undo may advance revision
+    const auto navRevision = score->undoStack()->editRevision();
+    // A terminal cursor permits navigation only, not edits.
+    auto* last = score->lastMeasure()->first(SegmentType::ChordRest);
+    ASSERT_TRUE(last && last->element(0));
+    input.setSegment(last); input.setBeyondScore(true);
+    Scope afterEnd(resolve);
+    ASSERT_TRUE(afterEnd.navigationOnly());
+    EXPECT_EQ(EntryResult::Unsupported, afterEnd.requestEntry(afterEnd.cursorToken(),
+        {Scope::EntryKind::SingleNote,1,4,0,{{64,0}},Scope::CursorMove::ToEnd}));
+    EXPECT_EQ(EntryResult::Unchanged, move(Direction::Next));
+    ASSERT_EQ(EntryResult::Applied, move(Direction::Previous));
+    EXPECT_FALSE(input.beyondScore()); EXPECT_EQ(last,input.segment());
+    EXPECT_EQ(last->element(0),score->selection().element());
+    EXPECT_EQ(navRevision,score->undoStack()->editRevision()); EXPECT_EQ(before,score->undoStack()->currentIndex());
+    Scope stale(resolve);
+    input.setTrack(1);
+    EXPECT_EQ(EntryResult::Stale,stale.moveEntry(stale.cursorToken(),Direction::Previous));
+    EXPECT_EQ(track_idx_t(1),input.track());
+}
+
+TEST_F(LeasedRhythmicEntry, EntryNavigationKeepsExactSecondaryVoiceAndSkipsPadding)
+{
+    using Scope = reprise::RhythmicInputScope;
+    using Direction = Scope::EntryDirection;
+    ASSERT_EQ(EntryResult::Applied, apply({{60,0}}, TDuration(DurationType::V_QUARTER)));
+    auto* start = toChordRest(slot())->segment();
+    auto* next = start->next(SegmentType::ChordRest);
+    ASSERT_TRUE(next && next->element(0));
+    auto* next2 = next->next(SegmentType::ChordRest);
+    ASSERT_TRUE(next2 && next2->element(0));
+    score->transactionManager()->transaction(muse::TranslatableString("test", "Secondary voice fixtures"), [&](Transaction& tx) {
+        for (auto* at : {start,next,next2}) {
+            auto* rest = Factory::createRest(at,TDuration(DurationType::V_QUARTER));
+            rest->setTrack(1); rest->setTicks(Fraction(1,4));
+            if (at == next) rest->setGap(true);
+            tx.push(new AddElement(rest));
+        }
+    });
+    auto& input=score->inputState();
+    input.setNoteEntryMode(true); input.setNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME);
+    score->select(start->element(1),SelectType::SINGLE,0); input.setTrack(1); input.setSegment(start);
+    const auto resolve=[&](){return Target{score.get(),input.tick(),input.track(),score->undoStack()->editRevision(),{},input.cursorRevision()};};
+    const auto index=score->undoStack()->currentIndex();
+    Scope right(resolve);
+    EXPECT_EQ(EntryResult::Applied,right.moveEntry(right.cursorToken(),Direction::Next));
+    EXPECT_EQ(next2,input.segment()); EXPECT_EQ(track_idx_t(1),input.track()); EXPECT_EQ(next2->element(1),score->selection().element());
+    Scope left(resolve);
+    EXPECT_EQ(EntryResult::Applied,left.moveEntry(left.cursorToken(),Direction::Previous));
+    EXPECT_EQ(start,input.segment()); EXPECT_EQ(track_idx_t(1),input.track()); EXPECT_EQ(start->element(1),score->selection().element());
+    EXPECT_EQ(index,score->undoStack()->currentIndex());
+}
 TEST_F(LeasedRhythmicEntry, ResolvesKeySignatureInTrebleAndBass)
 {
     std::unique_ptr<MasterScore> piano(ScoreRW::readScore(u"all_elements_data/goldberg.mscx"));
@@ -802,6 +1080,20 @@ TEST_F(LeasedRhythmicEntry, ScopedAccidentalMutatesOnlyOneSpelledNoteAndUndo)
     ASSERT_EQ(EntryResult::Applied, attempt(Scope::Accidental::Natural, 0, true));
     EXPECT_EQ(60, c->pitch());
     EXPECT_EQ(64, e->pitch());
+    ASSERT_EQ(EntryResult::Applied, attempt(Scope::Accidental::RaiseHalfStep, 0));
+    EXPECT_EQ(61, c->pitch());
+    EXPECT_EQ(64, e->pitch());
+    ASSERT_EQ(EntryResult::Applied, attempt(Scope::Accidental::RaiseHalfStep, 0));
+    EXPECT_EQ(62, c->pitch());
+    const auto doubleSharpIndex = score->undoStack()->currentIndex();
+    EXPECT_EQ(EntryResult::Unsupported, attempt(Scope::Accidental::RaiseHalfStep, 0));
+    EXPECT_EQ(doubleSharpIndex, score->undoStack()->currentIndex());
+    ASSERT_EQ(EntryResult::Applied, attempt(Scope::Accidental::LowerHalfStep, 0));
+    EXPECT_EQ(61, c->pitch());
+    EXPECT_EQ(64, e->pitch());
+    undo->undo(nullptr);
+    EXPECT_EQ(62, c->pitch());
+    EXPECT_EQ(64, e->pitch());
 }
 
 TEST_F(LeasedRhythmicEntry, ShortenKeepsChordIdentityPitchesAndBarWithOneUndo)
@@ -964,6 +1256,103 @@ TEST_F(LeasedRhythmicEntry, LengthenUsesOnlyAdjacentPlainRestAndPreservesChordNe
     EXPECT_EQ(initial + 1, score->undoStack()->currentIndex());
 }
 
+TEST_F(LeasedRhythmicEntry, RepeatedDotsUseOnlyAvailableRestsAndUndoIndependently)
+{
+    using Scope = reprise::RhythmicInputScope;
+    class ScoreSource final : public mu::notation::IGetScore {
+    public:
+        Score* score() const override { return current; }
+        muse::async::Notification scoreInited() const override { return {}; }
+        Score* current = nullptr;
+    } source;
+    source.current = score.get();
+    auto undo = std::make_shared<mu::notation::NotationUndoStack>(&source, muse::async::Channel<muse::RectF>());
+    ASSERT_EQ(EntryResult::Applied, apply({{60,0}}, TDuration(DurationType::V_QUARTER)));
+    auto* chord = toChord(slot());
+    ASSERT_TRUE(chord);
+    auto* note = chord->upNote();
+    auto& cursor = score->inputState();
+    score->select(note, SelectType::SINGLE, 0);
+    cursor.setNoteEntryMode(true);
+    cursor.setNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME);
+    const auto resolve = [&]() {
+        return Target{score.get(), cursor.tick(), cursor.track(), score->undoStack()->editRevision(), undo, cursor.cursorRevision()};
+    };
+    // Exercise the runtime's actual QJSEngine module on normalized Qt key
+    // events, then decode its typed request and commit through the live scope.
+    QJSEngine engine;
+    auto modules = engine.newObject();
+    engine.globalObject().setProperty(QStringLiteral("modules"), modules);
+    ASSERT_FALSE(engine.evaluate(QStringLiteral("function require(key) { return modules[key]; }")).isError());
+    const auto candidate = qEnvironmentVariable("REPRISE_QA_BUNDLE_ROOT");
+    const auto moduleRoot = candidate.isEmpty() ? QStringLiteral(reprise_bridge_tests_DATA_ROOT "/../speed-entry")
+                            : QDir(candidate).filePath(QStringLiteral("speed-entry"));
+    const auto load = [&](const QString& name) {
+        QFile file(QDir(moduleRoot).filePath(name));
+        if (!file.open(QIODevice::ReadOnly)) return QJSValue();
+        return engine.evaluate(QStringLiteral("(function(){let exports = {};\n")
+                               + QString::fromUtf8(file.readAll()) + QStringLiteral("\nreturn exports;})()"), file.fileName());
+    };
+    for (const auto& module : {QStringLiteral("alphakey-policy.js"), QStringLiteral("transient-entry-policy.js"),
+                               QStringLiteral("measure-navigation.js")}) {
+        const auto script = load(module);
+        ASSERT_TRUE(script.isObject() && !script.isError()) << script.toString().toStdString();
+        modules.setProperty(QStringLiteral("./") + module, script);
+    }
+    auto script = load(QStringLiteral("computer-keyboard.js"));
+    ASSERT_TRUE(script.isObject() && !script.isError()) << script.toString().toStdString();
+    auto callback = script.property(QStringLiteral("rhythmKey"));
+    ASSERT_TRUE(callback.isCallable());
+    const auto dispatch = [&](const QKeyEvent& input, Scope& scope, bool eligible = true) {
+        const auto event = reprise::normalizeRhythmicKeyEvent(input);
+        if (!event) return QJSValue(false);
+        auto state = engine.newObject();
+        state.setProperty(QStringLiteral("windows"), true);
+        state.setProperty(QStringLiteral("generation"), QString::number(score->undoStack()->editRevision()));
+        state.setProperty(QStringLiteral("entryIsChord"), true);
+        state.setProperty(QStringLiteral("entryDots"), chord->durationType().dots());
+        state.setProperty(QStringLiteral("entryBaseNumerator"), 1);
+        state.setProperty(QStringLiteral("entryBaseDenominator"), 4);
+        state.setProperty(QStringLiteral("ctrl"), input.modifiers().testFlag(Qt::ControlModifier));
+        state.setProperty(QStringLiteral("shift"), input.modifiers().testFlag(Qt::ShiftModifier));
+        const auto& key = event->logical;
+        return callback.call({key.phase,key.key,key.plain,key.keypad,key.repeat,eligible,
+                              input.type() == QEvent::KeyPress ? scope.cursorToken() : QString(), engine.newObject(),
+                              event->layoutBracket,state});
+    };
+    const auto index = score->undoStack()->currentIndex();
+    for (int dots=1; dots<=3; ++dots) {
+        Scope scope(resolve);
+        const auto mods = dots == 2 ? Qt::NoModifier : Qt::KeypadModifier;
+        const auto before = dispatch(QKeyEvent(QEvent::ShortcutOverride, Qt::Key_Period, mods, "."), scope);
+        ASSERT_TRUE(before.isBool() && before.toBool());
+        EXPECT_EQ(index+dots-1, score->undoStack()->currentIndex());
+        const auto value = dispatch(QKeyEvent(QEvent::KeyPress, Qt::Key_Period, mods, "."), scope);
+        const auto edit = reprise::parseScopedEntryRetiming(value);
+        ASSERT_TRUE(edit && edit->consumesRests && edit->dots == dots);
+        ASSERT_EQ(EntryResult::Applied, scope.lengthenEntryOverRests(edit->token, edit->numerator, edit->denominator, edit->dots));
+        EXPECT_EQ(dots, chord->durationType().dots());
+        EXPECT_EQ((Fraction(1,4) * Fraction((1 << (dots+1)) - 1, 1 << dots)), chord->ticks());
+        EXPECT_EQ(index+dots, score->undoStack()->currentIndex());
+        EXPECT_EQ(note, chord->upNote());
+    }
+    Scope limit(resolve);
+    const auto fourth = dispatch(QKeyEvent(QEvent::KeyPress, Qt::Key_Period, Qt::KeypadModifier, "."), limit);
+    EXPECT_TRUE(fourth.isBool() && fourth.toBool());
+    const auto inactive = dispatch(QKeyEvent(QEvent::KeyPress, Qt::Key_Period, Qt::KeypadModifier, "."), limit, false);
+    EXPECT_TRUE(inactive.isBool() && !inactive.toBool());
+    EXPECT_EQ(EntryResult::Invalid, limit.lengthenEntryOverRests(limit.cursorToken(), 1, 4, 4));
+    EXPECT_EQ(index+3, score->undoStack()->currentIndex());
+    Scope originalValue(resolve);
+    ASSERT_EQ(EntryResult::Applied, originalValue.shortenEntry(originalValue.cursorToken(), 1, 4, 0));
+    EXPECT_EQ(0, chord->durationType().dots());
+    for(int dots=3;dots>=0;--dots) {
+        undo->undo(nullptr);
+        EXPECT_EQ(dots, chord->durationType().dots());
+    }
+    EXPECT_EQ(index, score->undoStack()->currentIndex());
+    EXPECT_EQ(note, chord->upNote());
+}
 TEST_F(LeasedRhythmicEntry, RetimeSelectedPriorEntryKeepsActualInputCursorAndLaterNote)
 {
     using Scope = reprise::RhythmicInputScope;

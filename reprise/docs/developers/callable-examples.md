@@ -259,6 +259,10 @@ The plugin can choose what a **scoped rhythmic input lease** means. Three layers
 | Injected gesture callbacks | `begin(host, x, y, doublePress, option)`, `inputOverlay(geometry)`, `noteInputPointerPolicy: "cursor-only"` | Plug-in code interprets authorized pointer events and draws its own overlay. The `host` exists only for callbacks of the active lease. |
 | Internal notation service | `INotationNoteInput::prepareDuration(duration)`, `setTabInputString(visualLine)` | Host-validated native pending state. Neither is a public method on `MuseApi.NotationGestures`. |
 
+### Scoped previous/next entry navigation
+
+An approved rhythmic callback may return `{token, kind: "entry-move", direction: "previous"}` or `"next"`. The host validates the current score, cursor revision, track and lease; it selects the exact destination and synchronizes the input segment without an Undo transaction or score write. It skips only missing entries and gap rests on that track, may enter one adjacent eligible measure, and does not jump to another voice or staff. At the end-of-score boundary, `snapshot.navigationOnly` permits only this navigation request; other typed edits remain inadmissible. The plugin decides which key events to handle and must return a Boolean for shortcut override rather than writing at that phase. No keyboard mapping belongs to the native implementation.
+
 ### CursorOnly: move the caret without entering a note
 
 The [shipped source](../../runtime/modules/speed-entry/computer-keyboard.js) exports `pointerInNoteInput:true` and `noteInputPointerPolicy:"cursor-only"` on its approved rhythmic script. `CursorOnly` is the C++ policy enum; the string is the manifest-independent script value. For comparison, this minimal callback set can replace the pointer part of that script in a disposable build; use the actual `computer-keyboard.js` to test the rest of Speed Entry:
@@ -343,6 +347,23 @@ function profileNoteInputPointer(input) {
 ```
 
 This opt-in applies the host’s native duration change to the whole chord in one Undo step. Shortening fills the released time with rests; lengthening can trim or remove following entries on the same voice. A click at another pitch, with the same duration, or from another input mode is not this command.
+
+For an existing pitch column, a profile can instead return a bounded capture policy and independently request a transient preview style:
+
+```js
+function profileNoteInputPointer(input) {
+    if (input.inputMethod === "repitch" && input.staffGroup === "standard") {
+        return {operation:"replace-chord-pitch-at-column", maxStaffSpaces:2.25};
+    }
+    return "";
+}
+function profileNoteInputPreview(input) {
+    return input.inputMethod === "repitch" && input.staffGroup === "standard"
+        ? {style:"head-only", horizontal:"target-column", vertical:"pointer-staff", maxStaffSpaces:2.25, durationIndicator:"hidden"} : "";
+}
+```
+
+The host accepts only a finite horizontal tolerance of 0.25–4 staff spaces and captures the printed chord column during the press, including a double-press. A rest or distant empty position cannot fall through to another chord. The original, revision-checked chord is the target at release; the release Y supplies the pitch but no rhythmic duration change is requested. The preview callback returns a bounded presentation description (head-only styling with ledger lines, target-column horizontal preview using the same read-only hit resolver and tolerance as the edit (hidden when no chord can be captured), optional nearest visible staff instead of cursor-staff preference, optional duration highlight suppression), never arbitrary drawing code or score data. The generic edit view renders the filled head and pitch-defining ledger lines for that presentation without changing the shadow-note state or score. Other note-input methods and print/export keep native presentation. A profile may also respond to a native note-input toolbar command or a live score shortcut with a validated duration and method-switch request. The bridge performs the exact native mode switch and prepares the next duration without dispatching a second command or retiming the selected entry. The installed plugin owns its opt-in, tolerance, and the decision to request that presentation.
 
 Ordinary pointer tools can opt into mutually exclusive note entry through the installed manifest:
 

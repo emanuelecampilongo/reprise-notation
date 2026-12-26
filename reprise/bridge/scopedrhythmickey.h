@@ -37,9 +37,30 @@ inline std::optional<RhythmicKeyEvent> normalizeRhythmicKeyEvent(const QKeyEvent
     const auto nativePadDigit = windowsKeypadDigit(event.nativeVirtualKey());
     const bool logicalDigit = event.key() >= Qt::Key_0 && event.key() <= Qt::Key_9;
     if (logicalDigit && (logical->keypad || nativePadDigit)) {
-        if ((mods & ~Qt::KeyboardModifiers(Qt::KeypadModifier)) != Qt::NoModifier
+        const auto unkeypad = mods & ~Qt::KeyboardModifiers(Qt::KeypadModifier);
+        if ((unkeypad != Qt::NoModifier && unkeypad != Qt::ControlModifier)
             || (nativePadDigit && int(event.key()) != *nativePadDigit)) return {};
         logical->keypad = true;
+        logical->plain = false;
+        return RhythmicKeyEvent { *logical, false };
+    }
+    // The logical arithmetic symbol is explicitly exposed; the scoped policy
+    // chooses whether to use it. Divide and unrelated keypad operators stay native.
+    if ((event.key() == Qt::Key_Plus || event.key() == Qt::Key_Minus)
+        && (mods & ~(Qt::ShiftModifier | Qt::KeypadModifier)) == Qt::NoModifier
+        && (event.text().isEmpty() || event.text() == logical->key)) {
+        return RhythmicKeyEvent { *logical, false };
+    }
+    // Expose an unmodified decimal key as a logical decimal symbol while
+    // retaining its keypad identity. A native decimal can produce a comma
+    // under locale-specific layouts; an ordinary row comma stays distinct.
+    const bool nativeDecimal = windowsKeypadDecimal(event.nativeVirtualKey());
+    if (logical->keypad && (event.key() == Qt::Key_Period
+                            || (nativeDecimal && event.key() == Qt::Key_Comma))) {
+        if ((mods & ~Qt::KeyboardModifiers(Qt::KeypadModifier)) != Qt::NoModifier
+            || (!event.text().isEmpty() && event.text() != QStringLiteral(".")
+                && !(nativeDecimal && event.text() == QStringLiteral(",")))) return {};
+        logical->key = QStringLiteral(".");
         logical->plain = false;
         return RhythmicKeyEvent { *logical, false };
     }
@@ -62,6 +83,11 @@ inline std::optional<RhythmicKeyEvent> normalizeRhythmicKeyEvent(const QKeyEvent
 
     if (event.modifiers() == Qt::ControlModifier || event.modifiers() == (Qt::ControlModifier | Qt::ShiftModifier)) {
         return RhythmicKeyEvent { *logical, false }; // Existing plain policies still pass these through.
+    }
+
+    // A scoped policy may distinguish shifted letter commands from plain pitch input.
+    if (mods == Qt::ShiftModifier && event.key() >= Qt::Key_A && event.key() <= Qt::Key_Z) {
+        return RhythmicKeyEvent { *logical, false };
     }
 
     // Only the rhythmic lease may opt into shift-arrow navigation.

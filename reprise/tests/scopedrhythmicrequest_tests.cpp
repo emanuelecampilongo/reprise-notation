@@ -24,6 +24,31 @@ TEST(ScopedRhythmicRequest, RejectsCoercionAndChecksPilotReply)
         "duration:{numerator:1,denominator:8,dots:0},notes:[{pitch:60,velocity:true}]")));
 }
 
+TEST(ScopedRhythmicRequest, ValidatesTupletStartAndFillWithoutCoercion)
+{
+    QJSEngine js;
+    const auto parse = [&](const QString& spec) {
+        return reprise::parseScopedRhythmicRequest(js.evaluate(
+            "({token:'01234567-89ab-4cde-8f00-123456789abc',kind:'rest',advance:'end',"
+            "duration:{numerator:1,denominator:8,dots:0},notes:[],tuplet:" + spec + "})"));
+    };
+    const auto start = parse("{mode:'start',numerator:3,denominator:2}");
+    ASSERT_TRUE(start && start->entry.startTuplet);
+    EXPECT_EQ(mu::engraving::Fraction(3,2), *start->entry.startTuplet);
+    const auto fill = parse("{mode:'fill'}");
+    ASSERT_TRUE(fill && fill->entry.fillTupletRest);
+    EXPECT_FALSE(parse("{mode:'start',numerator:'3',denominator:2}"));
+    EXPECT_FALSE(parse("{mode:'start',numerator:2,denominator:2}"));
+    EXPECT_FALSE(parse("{mode:'fill',numerator:3}"));
+    EXPECT_FALSE(parse("{mode:'nested'}"));
+    EXPECT_FALSE(parse("{mode:'start',numerator:999,denominator:2}"));
+    const auto keypad = reprise::normalizeRhythmicKeyEvent(QKeyEvent(QEvent::KeyPress, Qt::Key_3,
+        Qt::ControlModifier | Qt::KeypadModifier));
+    ASSERT_TRUE(keypad);
+    EXPECT_TRUE(keypad->logical.keypad);
+    EXPECT_FALSE(keypad->logical.plain);
+}
+
 TEST(ScopedRhythmicRequest, RequiresExactMeasureMoveDirection)
 {
     QJSEngine js;
@@ -322,4 +347,34 @@ TEST(ScopedRhythmicRequest, WindowsMainPlusAndKeypadAddAreDistinct)
     EXPECT_FALSE(reprise::windowsKeypadDecimal(0xBC)); // VK_OEM_COMMA
     EXPECT_FALSE(reprise::windowsKeypadDecimal(0xBE)); // VK_OEM_PERIOD
 #endif
+}
+
+TEST(ScopedRhythmicRequest, DecimalPreservesPhysicalKeyIdentityWithoutBroadeningModifiers)
+{
+    using reprise::normalizeRhythmicKeyEvent;
+    for (auto phase : {QEvent::ShortcutOverride,QEvent::KeyPress}) {
+        const auto row = normalizeRhythmicKeyEvent(QKeyEvent(phase, Qt::Key_Period, Qt::NoModifier, "."));
+        ASSERT_TRUE(row); EXPECT_TRUE(row->logical.plain); EXPECT_FALSE(row->logical.keypad);
+        const auto pad = normalizeRhythmicKeyEvent(QKeyEvent(phase, Qt::Key_Period, Qt::KeypadModifier, "."));
+        ASSERT_TRUE(pad); EXPECT_EQ(QStringLiteral("."), pad->logical.key);
+        EXPECT_FALSE(pad->logical.plain); EXPECT_TRUE(pad->logical.keypad);
+        EXPECT_FALSE(normalizeRhythmicKeyEvent(QKeyEvent(phase, Qt::Key_Period, Qt::KeypadModifier | Qt::ControlModifier, ".")));
+        EXPECT_FALSE(normalizeRhythmicKeyEvent(QKeyEvent(phase, Qt::Key_Period, Qt::KeypadModifier | Qt::ShiftModifier, ".")));
+        EXPECT_FALSE(normalizeRhythmicKeyEvent(QKeyEvent(phase, Qt::Key_Period, Qt::KeypadModifier, "+")));
+        const auto comma = normalizeRhythmicKeyEvent(QKeyEvent(phase, Qt::Key_Comma, Qt::NoModifier, ","));
+        ASSERT_TRUE(comma); EXPECT_EQ(QStringLiteral(","), comma->logical.key);
+#ifdef Q_OS_WIN
+        const auto local = normalizeRhythmicKeyEvent(QKeyEvent(phase, Qt::Key_Comma, Qt::NoModifier, 0, 0x6E, 0, ","));
+        ASSERT_TRUE(local); EXPECT_EQ(QStringLiteral("."), local->logical.key); EXPECT_TRUE(local->logical.keypad);
+#endif
+    }
+}
+TEST(ScopedRhythmicRequest, EntryMoveOnlyAcceptsExactTypedDirection)
+{
+    QJSEngine js;
+    const auto parse=[&](const QString& d){return reprise::parseScopedEntryMove(js.evaluate(
+        "({token:'01234567-89ab-4cde-8f00-123456789abc',kind:'entry-move',direction:" + d + "})"));};
+    ASSERT_TRUE(parse("'previous'")); EXPECT_EQ(reprise::RhythmicInputScope::EntryDirection::Previous,parse("'previous'")->direction);
+    ASSERT_TRUE(parse("'next'")); EXPECT_EQ(reprise::RhythmicInputScope::EntryDirection::Next,parse("'next'")->direction);
+    EXPECT_FALSE(parse("'current'")); EXPECT_FALSE(parse("1")); EXPECT_FALSE(parse("'right'"));
 }

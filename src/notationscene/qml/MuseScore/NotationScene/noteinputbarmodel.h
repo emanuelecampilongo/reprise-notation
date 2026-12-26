@@ -41,6 +41,7 @@ class NoteInputBarModel : public muse::uicomponents::AbstractMenuModel, public Q
     QML_ELEMENT;
 
     Q_PROPERTY(bool isInputAllowed READ isInputAllowed NOTIFY isInputAllowedChanged)
+    Q_PROPERTY(bool durationIndicatorHidden READ durationIndicatorHidden NOTIFY durationIndicatorHiddenChanged)
 
     muse::GlobalInject<muse::rcommand::ICommandsRegister> commandsRegister;
     muse::ContextInject<muse::ui::IUiState> uiState = { this };
@@ -53,6 +54,8 @@ public:
     QHash<int, QByteArray> roleNames() const override;
 
     bool isInputAllowed() const;
+    bool durationIndicatorHidden() const;
+    Q_INVOKABLE void handleMenuItem(const QString& itemId) override;
 
     static const muse::ui::ToolConfig& defaultNoteInputConfig();
 
@@ -67,6 +70,7 @@ public:
 
 signals:
     void isInputAllowedChanged();
+    void durationIndicatorHiddenChanged();
 
 private:
     enum NoteInputRoles {

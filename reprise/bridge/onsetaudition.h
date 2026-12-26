@@ -12,13 +12,18 @@
 #include "mpe/events.h"
 
 namespace muse::audio { class IPlayback; }
-namespace mu::engraving { class EngravingItem; class Segment; }
+namespace mu::engraving { class Chord; class EngravingItem; class Segment; }
 namespace mu::notation { class INotationPlayback; }
 namespace mu::playback { class IPlaybackController; }
 
 namespace reprise {
 using OnsetAuditionGroups = std::map<mu::engraving::InstrumentTrackId,
                                      std::vector<const mu::engraving::EngravingItem*> >;
+
+// A value snapshot avoids retaining score pointers across a committed edit.
+std::vector<int> chordSoundingPitches(const mu::engraving::Chord& chord);
+bool auditionChangedChordPitches(const std::vector<int>& before, const mu::engraving::Chord& after,
+                                 mu::playback::IPlaybackController& state);
 
 OnsetAuditionGroups auditionGroups(const mu::engraving::Segment& onset,
                                    std::optional<mu::engraving::staff_idx_t> staff);

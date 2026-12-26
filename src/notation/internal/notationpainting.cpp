@@ -111,7 +111,7 @@ bool NotationPainting::isPaintPageBorder() const
     return false;
 }
 
-void NotationPainting::doPaint(Painter* painter, const Options& opt)
+void NotationPainting::doPaint(Painter* painter, const Options& opt, bool headOnlyPreview)
 {
     TRACEFUNC;
     if (!score()) {
@@ -131,7 +131,7 @@ void NotationPainting::doPaint(Painter* painter, const Options& opt)
         eopt.isPrinting = myopt.isPrinting;
         eopt.invertColors = myopt.invertColors;
 
-        static_cast<NotationInteraction*>(m_notation->interaction().get())->paint(painter, eopt);
+        static_cast<NotationInteraction*>(m_notation->interaction().get())->paint(painter, eopt, headOnlyPreview);
     }
 }
 
@@ -185,7 +185,7 @@ void NotationPainting::paintPageSheet(Painter* painter, const Page* page, const 
 }
 
 void NotationPainting::paintView(Painter* painter, const RectF& frameRect, bool isPrinting, bool isAutomation,
-                                 const rendering::PaintOptions::DefaultItemColorOverride& itemColors)
+                                 const rendering::PaintOptions::DefaultItemColorOverride& itemColors, bool headOnlyPreview)
 {
     Options opt;
     opt.isSetViewport = false;
@@ -209,7 +209,7 @@ void NotationPainting::paintView(Painter* painter, const RectF& frameRect, bool 
         };
     }
 
-    doPaint(painter, opt);
+    doPaint(painter, opt, headOnlyPreview && !isPrinting && !isAutomation);
 }
 
 void NotationPainting::paintPdf(Painter* painter, const Options& opt)

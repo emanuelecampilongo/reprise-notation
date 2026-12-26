@@ -54,6 +54,12 @@ public:
     // Shadow note
     virtual mu::engraving::ShadowNote* shadowNote() const = 0;
     virtual void showShadowNoteForPosition(const muse::PointF& pos) = 0;
+    virtual void showShadowNoteForPosition(const muse::PointF& pos, bool /*followPointerX*/) { showShadowNoteForPosition(pos); }
+    virtual void showShadowNoteForPosition(const muse::PointF& pos, bool followPointerX, bool /*usePointerStaff*/)
+    { showShadowNoteForPosition(pos, followPointerX); }
+    // Explicit, read-only horizontal centre for an extension-resolved input position.
+    virtual void showShadowNoteForPosition(const muse::PointF& pos, bool followPointerX, bool usePointerStaff, double /*centerX*/)
+    { showShadowNoteForPosition(pos, followPointerX, usePointerStaff); }
     virtual void showShadowNoteForMidiPitch(const uint8_t pitch) = 0;
     virtual void hideShadowNote() = 0;
     virtual muse::RectF shadowNoteRect() const = 0;

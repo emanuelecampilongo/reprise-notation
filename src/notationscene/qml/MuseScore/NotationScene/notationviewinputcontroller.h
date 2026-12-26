@@ -76,6 +76,10 @@ public:
     virtual muse::RectF fromLogical(const muse::RectF& r) const = 0;
 
     virtual bool isNoteEnterMode() const = 0;
+    virtual bool noteInputPreviewFollowsPointer() { return false; }
+    virtual bool noteInputPreviewUsesPointerStaff() { return false; }
+    // A view-bound extension may present (or hide) a transient preview itself.
+    virtual bool handleNoteInputPreview(const muse::PointF&) { return false; }
 
     virtual void showContextMenu(const ElementType& elementType, const QPointF& pos) = 0;
     virtual void hideContextMenu() = 0;

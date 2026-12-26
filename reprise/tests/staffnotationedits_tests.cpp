@@ -4,6 +4,12 @@
 #include <algorithm>
 #include <map>
 #include <QDir>
+#include <QFile>
+#include <QJSEngine>
+#include <QMouseEvent>
+#include "scriptedpointertool.h"
+#include "pointertoolrouter.h"
+#include "notationscene/qml/MuseScore/NotationScene/tests/mocks/controlledviewmock.h"
 
 #include "engraving/dom/arpeggio.h"
 #include "engraving/dom/chord.h"
@@ -233,6 +239,107 @@ TEST_F(StaffNotationEditsTests, NativeAlignedCopyThroughNotationPreservesOffsetA
     EXPECT_EQ(toChord(pasted->element(0))->upNote()->pitch(), pitch);
     EXPECT_EQ(toChord(pasted->element(0))->ticks(), length);
     EXPECT_EQ(nativeUndo->currentStateIndex(), before + 1);
+    nativeUndo->undo(nullptr);
+    EXPECT_EQ(nativeUndo->currentStateIndex(), before);
+    EXPECT_FALSE(score->tick2segment(dst.tick, false, SegmentType::ChordRest));
+
+    // The full Qt mouse sequence enters the installed profile script, invokes
+    // the real scoped GestureHost, and uses the native notation copy/Undo path.
+    // No OS-level input is synthesized by this test.
+    class CopyPointerAdapter final : public PointerTool {
+    public:
+        CopyPointerAdapter(QJSEngine& engine, QJSValue callbacks, GestureHost& host, const INotationPtr& notation)
+            : m_callbacks(std::move(callbacks)), m_host(host), m_notation(notation)
+        {
+            QJSEngine::setObjectOwnership(&host, QJSEngine::CppOwnership);
+            m_port = engine.newQObject(&host);
+        }
+        bool begin(const QMouseEvent& event) override {
+            m_host.open(m_notation);
+            return call(QStringLiteral("begin"), event).toBool();
+        }
+        void move(const QMouseEvent& event) override { call(QStringLiteral("move"), event); }
+        void finish(const QMouseEvent& event) override {
+            m_host.setReleasePhase();
+            call(QStringLiteral("finish"), event);
+            m_host.clear();
+        }
+        void cancel() override { m_host.clear(); }
+        void resetInputState() override { m_callbacks.property(QStringLiteral("inputReset")).call(); }
+    private:
+        QJSValue call(const QString& name, const QMouseEvent& event) {
+            const auto response = m_callbacks.property(name).call({m_port, event.position().x(), event.position().y(),
+                event.type() == QEvent::MouseButtonDblClick, QString(), profileModifiers(event.modifiers()), false});
+            EXPECT_FALSE(response.isError()) << response.toString().toStdString();
+            return response;
+        }
+        QJSValue m_callbacks, m_port;
+        GestureHost& m_host;
+        INotationPtr m_notation;
+    };
+
+    QJSEngine engine;
+    auto registry = engine.newObject();
+    engine.globalObject().setProperty(QStringLiteral("modules"), registry);
+    ASSERT_FALSE(engine.evaluate(QStringLiteral("function require(key) { return modules[key]; }")).isError());
+    const auto load = [&](const QString& name) -> QJSValue {
+        // On a separate QA machine the compiled source-data path can name an
+        // earlier checkout. Point this integration case at the exact installed
+        // candidate bundle if supplied; otherwise use the current source tree.
+        const auto candidate = qEnvironmentVariable("REPRISE_QA_BUNDLE_ROOT");
+        const auto product = candidate.isEmpty() ? QStringLiteral(reprise_bridge_tests_DATA_ROOT "/../product-info")
+                             : QDir(candidate).filePath(QStringLiteral("product-info"));
+        QFile file(QDir(product).filePath(name));
+        if (!file.open(QIODevice::ReadOnly)) return {};
+        return engine.evaluate(QStringLiteral("(function(){let exports = {};\n") + QString::fromUtf8(file.readAll())
+                               + QStringLiteral("\nreturn exports;})()"), file.fileName());
+    };
+    for (const QString& key : {QStringLiteral("./score-shortcuts.js"), QStringLiteral("./selected-tab-edit.js"),
+            QStringLiteral("./finale-beam-policy.js"), QStringLiteral("./backward-tie.js"),
+            QStringLiteral("./tie-direction.js"), QStringLiteral("./finale-pointer-policy.js"),
+            QStringLiteral("./sticky-articulation-policy.js"), QStringLiteral("../metatools/policy.js"),
+            QStringLiteral("./sticky-articulation-routing.js")}) {
+        const auto exports = load(key.startsWith(QStringLiteral("./")) ? key.mid(2) : key);
+        ASSERT_TRUE(exports.isObject() && !exports.isError()) << key.toStdString() << ": " << exports.toString().toStdString();
+        registry.setProperty(key, exports);
+    }
+    const auto callbacks = load(QStringLiteral("finale-pointer.js"));
+    ASSERT_TRUE(callbacks.property(QStringLiteral("begin")).isCallable()) << callbacks.toString().toStdString();
+    NiceMock<ControlledViewMock> view;
+    NiceMock<NotationConfigurationMock> config;
+    ON_CALL(view, notationInteraction()).WillByDefault(Return(real->interaction()));
+    ON_CALL(view, currentScaling()).WillByDefault(Return(1.0));
+    ON_CALL(view, toLogical(::testing::A<const QPointF&>())).WillByDefault([](const QPointF& point) {
+        return muse::PointF(point.x(), point.y());
+    });
+    GestureHost host(view, config);
+    PointerToolRouter router;
+    router.setTool(std::make_shared<CopyPointerAdapter>(engine, callbacks, host, real));
+    auto reselect = [&]() {
+        auto* srcStart = score->tick2segment(src.tick, false, SegmentType::ChordRest);
+        auto* srcEnd = score->tick2segment(src.tick + src.length, false, SegmentType::ChordRest);
+        score->selection().setRange(srcStart, srcEnd, 0, 1);
+        score->selection().updateSelectedElements();
+    };
+    const QPointF point(position.x(), position.y());
+    const auto event = [&](QEvent::Type phase, Qt::MouseButtons buttons, Qt::KeyboardModifiers mods, const QPointF& p) {
+        QMouseEvent mouse(phase, p, p, phase == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, buttons, mods);
+        return router.handleEvent(mouse, true);
+    };
+    reselect();
+    EXPECT_FALSE(event(QEvent::MouseButtonPress, Qt::LeftButton, Qt::AltModifier, point));
+    EXPECT_FALSE(event(QEvent::MouseButtonRelease, Qt::NoButton, Qt::AltModifier, point));
+    EXPECT_EQ(nativeUndo->currentStateIndex(), before);
+    ASSERT_TRUE(event(QEvent::MouseButtonPress, Qt::LeftButton, Qt::ControlModifier, point));
+    ASSERT_TRUE(event(QEvent::MouseMove, Qt::LeftButton, Qt::NoModifier, point));
+    ASSERT_TRUE(event(QEvent::MouseButtonRelease, Qt::NoButton, Qt::ControlModifier, point));
+    EXPECT_EQ(nativeUndo->currentStateIndex(), before);
+    ASSERT_TRUE(event(QEvent::MouseButtonPress, Qt::LeftButton, Qt::ControlModifier, point));
+    ASSERT_TRUE(event(QEvent::MouseButtonRelease, Qt::NoButton, Qt::ControlModifier, point));
+    const auto* clickedPaste = score->tick2segment(dst.tick, false, SegmentType::ChordRest);
+    ASSERT_TRUE(clickedPaste && clickedPaste->element(0) && clickedPaste->element(0)->isChord());
+    EXPECT_EQ(toChord(clickedPaste->element(0))->upNote()->pitch(), pitch);
+    EXPECT_EQ(nativeUndo->currentStateIndex(), before+1);
     nativeUndo->undo(nullptr);
     EXPECT_EQ(nativeUndo->currentStateIndex(), before);
     EXPECT_FALSE(score->tick2segment(dst.tick, false, SegmentType::ChordRest));

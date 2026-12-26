@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <limits>
 
 #include "engraving/dom/chord.h"
 #include "engraving/dom/factory.h"
@@ -20,6 +21,10 @@
 #include "engraving/dom/trill.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
+#include "engraving/dom/part.h"
+#include "engraving/dom/staff.h"
+#include "engraving/dom/stafftype.h"
+#include "engraving/dom/instrument.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/system.h"
 #include "engraving/editing/editslur.h"
@@ -217,6 +222,73 @@ std::optional<NotationAnchors::RhythmAnchor> NotationAnchors::hitStaffMeasureRhy
     anchor.m_position = nearest->canvasPos();
     anchor.m_generation = m_generation;
     return anchor;
+}
+
+std::optional<NotationAnchors::RhythmAnchor> NotationAnchors::hitChordAtInputColumn(const QPointF& viewPosition, voice_idx_t voice, qreal maxStaffSpaces) const
+{
+    const auto notation = activeNotation();
+    if (!notation) return {};
+    const auto hit = findChordAtInputColumn(*notation->elements()->msScore(), m_view.toLogical(viewPosition), voice, maxStaffSpaces);
+    if (!hit) return {};
+    const auto* chord = hit->chord;
+    RhythmAnchor anchor;
+    anchor.m_tick = chord->tick();
+    anchor.m_track = chord->track();
+    anchor.m_identity = chord;
+    anchor.m_position = chord->upNote()->canvasPos();
+    anchor.m_generation = m_generation;
+    return anchor;
+}
+
+std::optional<NotationAnchors::ChordColumnHit> NotationAnchors::findChordAtInputColumn(
+    Score& nativeScore, const muse::PointF& point, voice_idx_t voice, qreal maxStaffSpaces)
+{
+    if (voice >= VOICES || !qIsFinite(point.x()) || !qIsFinite(point.y())
+        || !qIsFinite(maxStaffSpaces) || maxStaffSpaces < 0.25 || maxStaffSpaces > 4.0) return {};
+    auto* score = &nativeScore;
+    // Resolve the visible staff and actual notehead columns independently of
+    // the current input cursor. Native insertion intentionally prefers that
+    // cursor's staff and the segment origin rather than the printed head.
+    staff_idx_t staffIndex = muse::nidx;
+    const auto* measure = score->pos2measure(point, &staffIndex, nullptr, nullptr, nullptr);
+    if (!measure || measure->isMMRest() || staffIndex >= score->nstaves()
+        || !measure->visible(staffIndex)) return {};
+    const auto measureRect = measure->canvasBoundingRect();
+    if (point.x() < measureRect.left() || point.x() > measureRect.right()) return {};
+    const auto track = staffIndex * VOICES + voice;
+    const ChordRest* nearest = nullptr;
+    double nearestCenter = 0.0;
+    double distance = std::numeric_limits<double>::infinity();
+    for (auto* at = measure->first(SegmentType::ChordRest); at; at = at->next(SegmentType::ChordRest)) {
+        const auto* item = at->element(track);
+        if (!at->enabled() || !item || !item->isChordRest() || !item->visible()) continue;
+        const auto* entry = toChordRest(item);
+        double centerX = entry->canvasBoundingRect().center().x();
+        double dx = std::abs(centerX - point.x());
+        if (entry->isChord()) {
+            const auto* candidate = toChord(entry);
+            if (candidate->isGrace()) continue;
+            dx = std::numeric_limits<double>::infinity();
+            for (const auto* note : candidate->notes()) {
+                const double x = note->canvasBoundingRect().center().x();
+                if (note->visible() && std::abs(x - point.x()) < dx) {
+                    dx = std::abs(x - point.x());
+                    centerX = x;
+                }
+            }
+        }
+        // A rest is a barrier: don't jump to a neighbouring chord.
+        if (dx <= distance) { nearest = entry; distance = dx; nearestCenter = centerX; }
+    }
+    if (!nearest || !nearest->isChord() || !std::isfinite(distance)) return {};
+    const auto* chord = toChord(nearest);
+    const auto* staff = chord->staff();
+    if (!staff || !staff->part() || !staff->part()->instrument(chord->tick())
+        || staff->part()->instrument(chord->tick())->useDrumset()
+        || staff->staffType(chord->tick())->group() != StaffGroup::STANDARD || !chord->upNote()
+        || chord->staffMove() || chord->part()->isSharedPart()) return {};
+    if (distance > chord->spatium() * maxStaffSpaces) return {};
+    return ChordColumnHit{chord, nearestCenter};
 }
 
 const Segment* NotationAnchors::resolveOnset(const OnsetAnchor& anchor) const

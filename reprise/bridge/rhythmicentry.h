@@ -43,5 +43,11 @@ using ResolveTarget = std::function<Target()>;
 EntryResult replacePlainRest(const Target& expected, const ResolveTarget& resolveCurrent,
                              const TDuration& duration, const std::vector<Pitch>& pitches,
                              CursorMove cursorMove = CursorMove::Stay);
+
+// A bounded native tuplet transaction: start on a plain rest, or fill an
+// exact existing, non-nested tuplet rest. Never overwrite another entry.
+EntryResult replaceTupletRest(const Target& expected, const ResolveTarget& resolveCurrent,
+                              const TDuration& duration, const std::vector<Pitch>& pitches,
+                              std::optional<Fraction> startRatio, CursorMove cursorMove);
 }
 }

@@ -21,6 +21,32 @@
 using namespace mu::engraving;
 
 namespace reprise {
+std::vector<int> chordSoundingPitches(const Chord& chord)
+{
+    std::vector<int> result;
+    result.reserve(chord.notes().size());
+    for (const auto* note : chord.notes()) {
+        if (note->play()) result.push_back(note->pitch());
+    }
+    std::sort(result.begin(), result.end());
+    return result;
+}
+
+bool auditionChangedChordPitches(const std::vector<int>& before, const Chord& after,
+                                 mu::playback::IPlaybackController& state)
+{
+    const auto pitches = chordSoundingPitches(after);
+    if (pitches.empty() || pitches == before || !state.isPlaybackInited() || state.isPlaying()) return false;
+    std::vector<const EngravingItem*> items;
+    for (const auto* note : after.notes()) {
+        if (note->play()) items.push_back(note);
+    }
+    // Native edit audition checks the user's sound-on-edit preferences, routes the
+    // real score notes by their instrument and does not synthesize another voice.
+    state.playElements(items);
+    return true;
+}
+
 OnsetAuditionGroups auditionGroups(const Segment& onset, std::optional<staff_idx_t> target)
 {
     OnsetAuditionGroups groups;

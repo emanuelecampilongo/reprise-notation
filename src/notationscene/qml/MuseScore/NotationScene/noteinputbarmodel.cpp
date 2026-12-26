@@ -20,6 +20,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "noteinputbarmodel.h"
+#include "inotationviewinputhook.h"
 
 #include "rcommand/commandtypes.h"
 #include "types/translatablestring.h"
@@ -90,6 +91,7 @@ void NoteInputBarModel::init()
         emit isInputAllowedChanged();
     });
 
+    commandsController()->noteInputStateChanged().onNotify(this, [this]() { emit durationIndicatorHiddenChanged(); });
     load();
 }
 
@@ -99,9 +101,9 @@ const muse::ui::ToolConfig& NoteInputBarModel::defaultNoteInputConfig()
     if (!config.isValid()) {
         config.items = {
             { ToggleNoteInputByNameCommand::id, true },
-            { ToggleNoteInputByDurationCommand::id, true },
+            { ToggleNoteInputByDurationCommand::id, false },
+            { ToggleNoteInputRepitchCommand::id, true },
             { ToggleNoteInputRhythmCommand::id, false },
-            { ToggleNoteInputRepitchCommand::id, false },
             { ToggleNoteInputRealtimeAutoCommand::id, false },
             { ToggleNoteInputRealtimeManualCommand::id, false },
             { ToggleNoteInputTimewiseCommand::id, false },
@@ -119,12 +121,12 @@ const muse::ui::ToolConfig& NoteInputBarModel::defaultNoteInputConfig()
             { SetDurationWholeCommand::id, true },
             { SetDurationBreveCommand::id, false },
             { SetDurationLongaCommand::id, false },
-            { ToolConfig::____________, true },
             { ToggleDotCommand::id, true },
             { ToggleDot2Command::id, false },
             { ToggleDot3Command::id, false },
             { ToggleDot4Command::id, false },
             { ToggleRestCommand::id, true },
+            { TUPLET_SUBITEMS, true },              // service
             { ToolConfig::____________, true },
             { ToggleFlat2Command::id, true },
             { ToggleFlatCommand::id, true },
@@ -133,22 +135,19 @@ const muse::ui::ToolConfig& NoteInputBarModel::defaultNoteInputConfig()
             { ToggleSharp2Command::id, true },
             { ToolConfig::____________, true },
             { TOGGLE_TIE_COMMAND, true },
-            { ADD_SLUR_COMMAND, true },
+            { ADD_SLUR_COMMAND, false },
             { TOGGLE_LV_COMMAND, false },
-            { ToolConfig::____________, true },
-            { TOGGLE_MARCATO_COMMAND, true },
-            { TOGGLE_SFORZATO_COMMAND, true },
-            { TOGGLE_TENUTO_COMMAND, true },
-            { TOGGLE_STACCATO_COMMAND, true },
-            { ToolConfig::____________, true },
             { CROSS_STAFF_BEAMING_SUBITEMS, true }, // service
-            { TUPLET_SUBITEMS, true },              // service
             { FlipCommand::id, true },
+            { TOGGLE_MARCATO_COMMAND, false },
+            { TOGGLE_SFORZATO_COMMAND, false },
+            { TOGGLE_TENUTO_COMMAND, false },
+            { TOGGLE_STACCATO_COMMAND, false },
             { ToolConfig::____________, true },
             { USE_VOICE_1_COMMAND, true },
             { USE_VOICE_2_COMMAND, true },
-            { USE_VOICE_3_COMMAND, false },
-            { USE_VOICE_4_COMMAND, false }
+            { USE_VOICE_3_COMMAND, true },
+            { USE_VOICE_4_COMMAND, true }
         };
     }
     return config;
@@ -192,6 +191,25 @@ void NoteInputBarModel::load()
 bool NoteInputBarModel::isInputAllowed() const
 {
     return commandsController()->isNoteInputAllowed();
+}
+
+void NoteInputBarModel::handleMenuItem(const QString& itemId)
+{
+    if (commandsController()->isNoteInputMode() && isInputAllowed()) {
+        auto& menuItem = findItem(itemId);
+        if (menuItem.enabled() && menuItem.params().empty()) {
+            const auto provider = muse::modularity::ioc(iocContext())->resolve<INotationViewInputHookProvider>("notationscene");
+            if (provider && provider->handleNoteInputToolbarCommand(QString::fromStdString(menuItem.intent()))) return;
+        }
+    }
+    AbstractMenuModel::handleMenuItem(itemId);
+}
+
+bool NoteInputBarModel::durationIndicatorHidden() const
+{
+    if (!commandsController()->isNoteInputMode()) return false;
+    const auto provider = muse::modularity::ioc(iocContext())->resolve<INotationViewInputHookProvider>("notationscene");
+    return provider && provider->noteInputDurationIndicatorHidden();
 }
 
 NoteInputBarModel::ServiceItemInfo NoteInputBarModel::serviceItemInfo(const std::string& intent)
