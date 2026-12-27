@@ -125,6 +125,85 @@ std::optional<NotationAnchors::RhythmAnchor> NotationAnchors::hitRhythm(const QP
     return {};
 }
 
+Note* NotationAnchors::findExactNotehead(Score& score, const muse::PointF& point,
+                                         const std::vector<EngravingItem*>& hits,
+                                         std::optional<voice_idx_t> preferredVoice)
+{
+    if (!qIsFinite(point.x()) || !qIsFinite(point.y())) return nullptr;
+    Note* best = nullptr;
+    double bestDistance = std::numeric_limits<double>::infinity();
+    const auto consider = [&](Note* note) {
+        if (!note || !note->visible() || !note->selectable() || !note->isInteractionAvailable()
+            || note->score() != &score || !note->staffType() || note->staffType()->group() != StaffGroup::STANDARD) return;
+        const auto* chord = note->chord();
+        if (!chord || chord->isGrace() || !chord->visible() || !chord->measure()
+            || !chord->measure()->visible(chord->staffIdx()) || !chord->segment() || !chord->segment()->enabled()
+            || chord->segment()->element(chord->track()) != chord) return;
+        const auto box = note->canvasBoundingRect();
+        if (!box.contains(point)) return;
+        // Adjacent/displaced seconds and overlapping voices can both intersect
+        // the point. Pick the printed head nearest its own center; the active
+        // voice resolves coincident heads, otherwise preserve native ordering.
+        const auto center = box.center();
+        const double dx = center.x() - point.x();
+        const double dy = center.y() - point.y();
+        const double distance = dx * dx + dy * dy;
+        const bool closer = distance < bestDistance;
+        const bool preferredTie = best && preferredVoice && qFuzzyCompare(distance + 1.0, bestDistance + 1.0)
+            && note->voice() == *preferredVoice && best->voice() != *preferredVoice;
+        if (!best || closer || preferredTie) {
+            best = note;
+            bestDistance = distance;
+        }
+    };
+    for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
+        if (*it && (*it)->isNote()) consider(toNote(*it));
+        else if (*it && (*it)->isChord()) {
+            for (auto* note : toChord(*it)->notes()) consider(note);
+        }
+    }
+    // A native hit-shape search can omit a head's bounding-box edge when
+    // another item has a hit at that point. Inspect only the printed heads of
+    // this measure, never snap an empty position to a neighbouring onset.
+    auto* mb = score.searchMeasureBase(point, true);
+    auto* measure = mb && mb->isMeasure() ? toMeasure(mb) : nullptr;
+    if (measure && !measure->isMMRest()) {
+        for (auto* at = measure->first(SegmentType::ChordRest); at; at = at->next(SegmentType::ChordRest)) {
+            if (!at->enabled()) continue;
+            for (track_idx_t track = 0; track < score.ntracks(); ++track) {
+                auto* item = at->element(track);
+                if (!item || !item->isChord()) continue;
+                for (auto* note : toChord(item)->notes()) consider(note);
+            }
+        }
+    }
+    return best;
+}
+
+std::optional<NotationAnchors::RhythmAnchor> NotationAnchors::hitExactNotehead(const QPointF& viewPosition) const
+{
+    const auto notation = activeNotation();
+    const double scale = m_view.currentScaling();
+    if (!notation || !qIsFinite(scale) || scale <= 0.0
+        || !qIsFinite(viewPosition.x()) || !qIsFinite(viewPosition.y())) return {};
+    auto* score = notation->elements()->msScore();
+    const auto point = m_view.toLogical(viewPosition);
+    const auto hits = notation->interaction()->hitElements(point, static_cast<float>(std::min(qreal(1.0) / scale, qreal(64.0))));
+    const auto& cursor = score->inputState();
+    const auto voice = cursor.noteEntryMode() && cursor.isValid() ? std::optional<voice_idx_t>(cursor.voice()) : std::nullopt;
+    auto* note = findExactNotehead(*score, point, hits, voice);
+    if (!note) return {};
+    auto* chord = note->chord();
+    RhythmAnchor anchor;
+    anchor.m_tick = chord->tick();
+    anchor.m_track = chord->track();
+    anchor.m_identity = chord;
+    anchor.m_noteIdentity = note;
+    anchor.m_position = note->canvasPos();
+    anchor.m_generation = m_generation;
+    return anchor;
+}
+
 std::optional<NotationAnchors::RhythmAnchor> NotationAnchors::nextRhythm(const RhythmAnchor& from, bool includeRests) const
 {
     const auto* start = resolve(from);

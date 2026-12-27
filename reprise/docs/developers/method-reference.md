@@ -568,10 +568,13 @@ host.copyMarkingsTo(startX, startY, filter !== "dynamics", filter !== "articulat
 
 ```cpp
 Q_INVOKABLE bool previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial)
+Q_INVOKABLE bool previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial, bool allowOverlap)
 Q_INVOKABLE bool commitNativeAlignedCopyAt(qreal x, qreal y)
 ```
 
 At press, prepare a native range copy to the measure and staff at view coordinates `x, y`, preserving the source range's starting beat offset. Preparation does not edit the score. Pass `false` for `allowPartial` to require whole-measure boundaries in both source and destination. Native selection eligibility applies; the bridge also bounds traversal to 128 measures, the source to 16 staves, and the serialized payload to 16 MiB.
+
+The four-argument overload lets the caller opt in to an overlapping destination with `allowOverlap`. The source is serialized before any destination change, so the native paste uses the original material even where the target intersects it. Exact self-copy is rejected. The three-argument overload still rejects overlapping destinations. Native paste preserves existing destination voices where the corresponding source measure contains no entries in those voices.
 
 At release, commit only the matching prepared copy. The host checks score revision, source and destination again; native drop owns the undo transaction. The plugin chooses the modifiers and declines drags. Use the existing method pairs for filtered and parameterized copies.
 
@@ -692,6 +695,7 @@ These methods operate only on the current gesture or authorized tool callback. A
 | `beginVerticalNoteDrag(x,y)` | Capture an exact pitched notehead on press. No score edit. |
 | `previewVerticalNoteDrag(x,y)` | Update a bounded, snapped vertical preview of the captured note without editing the score. |
 | `commitVerticalNoteDrag(x,y,applyPreparedDuration)` | On release, revalidate the captured note and use the native vertical drag. Optional prepared-duration edit uses the existing duration operation; merge the two undo changes where both are applied. |
+| `commitCapturedChordNoteRemoval(x,y)` | On a stationary release over the same captured notehead, validate the score revision, chord membership and live by-note-name entry context (same prepared duration and active voice). Remove exactly that note via native deletion in one Undo transaction if another member remains; do not remove a lone note. |
 | `beginChordPitchReplacement(x,y,maxStaffSpaces=1.5)` | Capture the closest visible pitched entry by printed notehead column in the current voice, within a validated horizontal tolerance (0.25–4 staff spaces). Rests block neighbouring entries. No score edit. |
 | `commitChordPitchReplacement(x,y,auditionChangedPitch=false)` | On matched release in native Re-pitch mode, reposition the input cursor to the captured entry and invoke native pitch replacement, preserving rhythmic duration. An opt-in flag requests native edit audition only when the committed sounding pitches differ, using the original track and tick. |
 | `cancelVerticalNoteDrag()` | Discard an uncommitted captured drag or pitch replacement; clear the preview. |
@@ -1183,7 +1187,15 @@ readonly property var choices: [1, 2, 3, 4, 5, 6, 7, -7, -6, -5, -4, -3, -2, -1,
 Q_INVOKABLE QVariantMap selectedKeyTransposeContext() const
 ```
 
-Read-only snapshot of the validated key-transposition operation. Returns `available`, `bounded`, `measureCount` and `reason` (empty map if the editor lease is invalid). The reason is a stable code: `available`, `requires-all-staves`, `selection-filter`, `linked-parts`, `boundary-tie`, `unsupported-span` or `unavailable`. A bounded operation covers only the selected complete measures; an anchored operation runs to the next existing key change or score end. The operation must revalidate before writing.
+Read-only snapshot of the validated key-transposition operation. Returns `available`, `bounded`, `measureCount` and `reason` (empty map if the editor lease is invalid). The reason is a stable code: `available`, `requires-all-staves`, `selection-filter`, `linked-parts`, `boundary-tie`, `unsupported-span` or `unavailable`. Structural preflight can also return `invalid-span`, `linked-staff`, `missing-instrument`, `instrument-at-start`, `instrument-inside`, `instrument-at-end`, `multi-measure-rest`, `percussion-change`, `unsupported-key`, `internal-key-change`, `derived-restore`, `no-pitched-staves` or `independent-active-key`. These detailed reason codes do not relax the operation's validation or change its selected scope. A bounded operation covers only the selected complete measures; an anchored operation runs to the next existing key change or score end. The operation must revalidate before writing.
+
+### `selectedKeyTransposeContextWithPolicy`
+
+```cpp
+Q_INVOKABLE QVariantMap selectedKeyTransposeContextWithPolicy(bool allowExplicitBoundaryInstrumentChange, bool preserveIndependentSilentKeys) const
+```
+
+Additive read-only opt-in for the same validated selection. `allowExplicitBoundaryInstrumentChange` permits an instrument change exactly at an exclusive end measure boundary only if an existing independent, ordinary key event there prevents any restoration write. Interior/start instrument changes, missing or derived boundary keys, linked parts, cross-boundary ties and incomplete scopes remain guarded. `preserveIndependentSilentKeys` preserves the entire local signature timeline of any independently keyed staff containing no chord or grace onset in the interval; every sounding pitched staff must share the native reference concert key. If the first pitched staff is silent and has a different key from sounding staves, the operation refuses rather than selecting a different interval. The result also reports `preservedKeyStaffCount`. Both options default to false in the original API.
 
 ### `changeSelectedConcertKey`
 
@@ -1218,6 +1230,14 @@ value?.cancellationNaturals !== false,
 value?.doubleBarline !== false)
 : edits?.changeSelectedConcertKey(root.choices[root.selected], transposeNotes) ?? "stale"
 ```
+
+### `changeSelectedConcertKeyWithPolicy`
+
+```cpp
+Q_INVOKABLE QString changeSelectedConcertKeyWithPolicy(int fifths, bool transposeNotes, bool naturals, bool doubleBarline, bool allowExplicitBoundaryInstrumentChange, bool preserveIndependentSilentKeys)
+```
+
+Transposes with the options from `selectedKeyTransposeContextWithPolicy`, which the caller must use consistently for preview and apply. The generic operation revalidates the scope and each restriction immediately before its single undo transaction. The options affect transposition only; key-only and atonal editing retain their original semantics. Returns `applied`, `stale`, `unsupported`, `transpose-unavailable`, `boundary-tie` or `failed`.
 
 ### `changeSelectedAtonalKey`
 

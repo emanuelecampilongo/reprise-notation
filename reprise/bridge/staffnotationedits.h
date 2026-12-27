@@ -42,8 +42,12 @@ public:
     Q_INVOKABLE int keyMeasureCount() const;
     Q_INVOKABLE bool canTransposeSelectedKey() const;
     Q_INVOKABLE QVariantMap selectedKeyTransposeContext() const;
+    Q_INVOKABLE QVariantMap selectedKeyTransposeContextWithPolicy(bool allowExplicitBoundaryInstrumentChange,
+                                                                 bool preserveIndependentSilentKeys) const;
     Q_INVOKABLE QString changeSelectedConcertKey(int fifths, bool transposeNotes);
     Q_INVOKABLE QString changeSelectedConcertKeyWithAppearance(int fifths, bool transposeNotes, bool naturals, bool doubleBarline);
+    Q_INVOKABLE QString changeSelectedConcertKeyWithPolicy(int fifths, bool transposeNotes, bool naturals, bool doubleBarline,
+                                                          bool allowExplicitBoundaryInstrumentChange, bool preserveIndependentSilentKeys);
     Q_INVOKABLE QString changeSelectedAtonalKey(bool naturals, bool doubleBarline);
     Q_INVOKABLE bool canApplySelectedMark() const;
     Q_INVOKABLE bool hasMarkRange() const;

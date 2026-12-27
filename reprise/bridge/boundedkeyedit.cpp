@@ -43,20 +43,25 @@ bool restorableKey(const KeySigEvent& event)
                                   && event.customKeyDefs().empty() && !event.forInstrumentChange());
 }
 
-std::vector<StaffKeys> scopedStaves(const Score& score, const Fraction& start, const Fraction& end)
+std::vector<StaffKeys> scopedStaves(const Score& score, const Fraction& start, const Fraction& end,
+                                    KeyRangeIssue* issue = nullptr, KeyTransposeOptions options = {})
 {
+    if (issue) *issue = KeyRangeIssue::None;
+    const auto reject = [issue](KeyRangeIssue why) {
+        if (issue) *issue = why;
+        return std::vector<StaffKeys>{};
+    };
     const auto* first = score.tick2measure(start);
     const auto* boundary = end < score.endTick() ? score.tick2measure(end) : nullptr;
     if (&score != score.masterScore() || !score.masterScore()->excerpts().empty() || score.readOnly()
         || !score.undoStack() || score.undoStack()->hasActiveTransaction() || !first || first->tick() != start
         || start >= end || end > score.endTick() || (end < score.endTick() && (!boundary || boundary->tick() != end))) {
-        return {};
+        return reject(KeyRangeIssue::InvalidSpan);
     }
     std::vector<StaffKeys> targets;
     for (Staff* staff : score.staves()) {
-        if (!staff->part() || staff->part()->instruments().empty() || staff->staffList().size() != 1) {
-            return {};
-        }
+        if (!staff->part() || staff->part()->instruments().empty()) return reject(KeyRangeIssue::MissingInstrument);
+        if (staff->staffList().size() != 1) return reject(KeyRangeIssue::LinkedStaff);
         // A distant instrument change need not block a bounded signature
         // change. Preserve the active timbre/transposition across both write
         // points, including a change exactly at the restore boundary.
@@ -64,14 +69,21 @@ std::vector<StaffKeys> scopedStaves(const Score& score, const Fraction& start, c
         auto change = instruments.lower_bound(start.ticks());
         if (change == instruments.begin() && change->first <= 0) ++change;
         if (change != instruments.end() && change->first <= end.ticks()) {
-            return {};
+            // End is exclusive. A real, independent key event exactly at a
+            // measure boundary protects the new instrument from a previous
+            // key write; we must never have to synthesize its restore key.
+            const bool safeEnd = options.allowExplicitBoundaryInstrumentChange && boundary
+                && change->first == end.ticks() && !staff->isDrumStaff(start)
+                && staff->currentKeyTick(end) == end && standardKey(staff->keySigEvent(end));
+            if (!safeEnd) return reject(change->first == start.ticks() ? KeyRangeIssue::InstrumentAtStart
+                          : change->first == end.ticks() ? KeyRangeIssue::InstrumentAtEnd
+                          : KeyRangeIssue::InstrumentInside);
         }
         const bool percussion = staff->isDrumStaff(start);
         for (auto* measure = first; measure && measure->tick() < end; measure = measure->nextMeasure()) {
-            if (staff->isDrumStaff(measure->tick()) != percussion || measure->isMMRest()
-                || measure->coveringMMRestOrThis() != measure) {
-                return {};
-            }
+            if (staff->isDrumStaff(measure->tick()) != percussion) return reject(KeyRangeIssue::PercussionChange);
+            if (measure->isMMRest() || measure->coveringMMRestOrThis() != measure)
+                return reject(KeyRangeIssue::MultiMeasureRest);
         }
         if (percussion) {
             continue;
@@ -80,9 +92,12 @@ std::vector<StaffKeys> scopedStaves(const Score& score, const Fraction& start, c
         const auto after = staff->keySigEvent(end);
         const auto* list = staff->keyList();
         const auto internal = list->upper_bound(start.ticks());
-        if (!restorableKey(before) || (boundary && !restorableKey(after))
-            || (internal != list->end() && internal->first < end.ticks())) {
-            return {};
+        if (!restorableKey(before) || (boundary && !restorableKey(after))) {
+            return reject(before.forInstrumentChange() || (boundary && after.forInstrumentChange())
+                          ? KeyRangeIssue::DerivedRestore : KeyRangeIssue::UnsupportedKey);
+        }
+        if (internal != list->end() && internal->first < end.ticks()) {
+            return reject(KeyRangeIssue::InternalKeyChange);
         }
         if (boundary && staff->currentKeyTick(end) != end) {
             // The restore is written first. The native key setter would also
@@ -90,37 +105,52 @@ std::vector<StaffKeys> scopedStaves(const Score& score, const Fraction& start, c
             // explicit key. Reject before modifying anything outside the span.
             const int next = list->nextKeyTick(end.ticks());
             if (next != -1 && list->key(next).forInstrumentChange()) {
-                return {};
+                return reject(KeyRangeIssue::DerivedRestore);
             }
         }
         targets.push_back({staff, before, after});
     }
+    if (targets.empty()) return reject(KeyRangeIssue::NoPitchedStaves);
     return targets;
 }
 
 KeyRangeResult transposePreflight(const Score& score, const Fraction& start, const Fraction& end,
-                                  const std::vector<StaffKeys>& staves, const Selection& selection, const SelectionFilter& filter)
+                                  const std::vector<StaffKeys>& staves, const Selection& selection, const SelectionFilter& filter,
+                                  KeyRangeIssue* issue = nullptr, KeyTransposeOptions options = {},
+                                  int* preservedKeyStaffCount = nullptr)
 {
+    if (preservedKeyStaffCount) *preservedKeyStaffCount = 0;
     if (staves.empty() || !selection.isRange() || selection.staffStart() != 0 || selection.staffEnd() != score.nstaves()
         || selection.tickStart() != start || selection.tickEnd() != end
         || !filter.isFiltered(VoicesSelectionFilterTypes::ALL)
         || !filter.isFiltered(NotesInChordSelectionFilterTypes::ALL) || !filter.includeSingleNotes()) {
         return KeyRangeResult::TransposeUnavailable;
     }
+    // Native TO_KEY uses the first pitched staff as the interval reference.
+    // Never use a different key from an independently keyed sounding staff.
     const auto source = staves.front().before.concertKey();
+    int independentCount = 0;
+    bool hasReferenceNotes = false;
     for (const auto& entry : staves) {
         const auto* primary = entry.staff->primaryStaff();
         const auto origin = Fraction(0, 1);
-        // scopedStaves already rejects instrument changes in this span and
-        // at its restore boundary. Native Note::transpose uses the active
+        // scopedStaves rejects instrument changes inside the span and only
+        // permits an explicitly protected exclusive boundary. Native Note::transpose uses the active
         // instrument at each note tick, not the number of instruments in the part.
         if (!standardKey(entry.before) || !entry.staff->isPitchedStaff(start)
-            || entry.before.concertKey() != source || entry.staff->isDrumStaff(origin)
+            || entry.staff->isDrumStaff(origin)
             || (primary && primary->isDrumStaff(origin))
             || entry.staff->staffType(origin)->group() == StaffGroup::PERCUSSION
             || entry.staff->staffType(start)->group() == StaffGroup::PERCUSSION
             || (primary && primary->staffType(origin)->group() == StaffGroup::PERCUSSION)) {
             return KeyRangeResult::TransposeUnavailable;
+        }
+        if (entry.before.concertKey() != source) {
+            if (!options.preserveIndependentSilentKeys) {
+                if (issue) *issue = KeyRangeIssue::IndependentActiveKey;
+                return KeyRangeResult::TransposeUnavailable;
+            }
+            ++independentCount;
         }
     }
 
@@ -172,7 +202,15 @@ KeyRangeResult transposePreflight(const Score& score, const Fraction& start, con
             if (!item->staff()->isPitchedStaff(segment->tick())) {
                 return KeyRangeResult::TransposeUnavailable;
             }
+            // A chord on an independently keyed staff cannot use the single
+            // native interval. Refuse even a nonstandard/empty chord rather
+            // than silently excluding notes, including grace chords.
+            if (item->staff()->concertKey(start) != source) {
+                if (issue) *issue = KeyRangeIssue::IndependentActiveKey;
+                return KeyRangeResult::TransposeUnavailable;
+            }
             const auto* chord = toChord(item);
+            hasReferenceNotes |= !chord->notes().empty() || !chord->graceNotes().empty();
             for (const auto* note : chord->notes()) {
                 const auto result = validNote(note);
                 if (result != KeyRangeResult::Applied) {
@@ -189,6 +227,13 @@ KeyRangeResult transposePreflight(const Score& score, const Fraction& start, con
             }
         }
     }
+    // If all staves are silent but their keys differ, no sounding reference
+    // establishes which independent key should change. Do not guess.
+    if (independentCount && !hasReferenceNotes) {
+        if (issue) *issue = KeyRangeIssue::IndependentActiveKey;
+        return KeyRangeResult::TransposeUnavailable;
+    }
+    if (preservedKeyStaffCount) *preservedKeyStaffCount = independentCount;
     return KeyRangeResult::Applied;
 }
 
@@ -209,11 +254,14 @@ bool prepareRange(Score& score, const Fraction& start, const Fraction& end, Sele
 }
 }
 
-KeyRangeResult keyTransposeIntervalResult(const Score& score, const Fraction& start, const Fraction& end)
+KeyRangeResult keyTransposeIntervalResult(const Score& score, const Fraction& start, const Fraction& end,
+                                            KeyRangeIssue* issue, KeyTransposeOptions options, int* preservedKeyStaffCount)
 {
-    const auto staves = scopedStaves(score, start, end);
+    if (preservedKeyStaffCount) *preservedKeyStaffCount = 0;
+    const auto staves = scopedStaves(score, start, end, issue, options);
     return staves.empty() ? KeyRangeResult::Unsupported
-           : transposePreflight(score, start, end, staves, score.selection(), score.selectionFilter());
+           : transposePreflight(score, start, end, staves, score.selection(), score.selectionFilter(),
+                                issue, options, preservedKeyStaffCount);
 }
 
 bool canTransposeKeyInterval(const Score& score, const Fraction& start, const Fraction& end)
@@ -241,22 +289,30 @@ void prepareKeyChangeAppearance(Score& score, const Fraction& tick, KeyChangeApp
 namespace {
 KeyRangeResult changeConcertKey(mu::notation::INotationUndoStack& undo, Score& score, const Fraction& start,
                                 const Fraction& end, Key target, const Selection* selection, const SelectionFilter& filter,
-                                KeyChangeAppearance appearance, bool atonal = false)
+                                KeyChangeAppearance appearance, bool atonal = false, KeyTransposeOptions options = {})
 {
     if (undo.isLocked() || int(target) < -7 || int(target) > 7) {
         return KeyRangeResult::Unsupported;
     }
-    const auto staffs = scopedStaves(score, start, end);
+    // The opt-in is for transposition only. Preserve existing nontranspose
+    // signature editing semantics and all atonal handling.
+    if (!selection) options = {};
+    const auto staffs = scopedStaves(score, start, end, nullptr, options);
     if (staffs.empty()) {
         return KeyRangeResult::Unsupported;
     }
     if (selection) {
-        const auto result = transposePreflight(score, start, end, staffs, *selection, filter);
+        const auto result = transposePreflight(score, start, end, staffs, *selection, filter, nullptr, options);
         if (result != KeyRangeResult::Applied) {
             return result;
         }
     }
-    const auto alreadyTarget = [target, atonal](const StaffKeys& entry) {
+    const auto source = staffs.front().before.concertKey();
+    // The same preflight proved that every independently keyed staff has no
+    // chord or grace-note onset in this exact span. Leave its complete key
+    // timeline unchanged, rather than normalizing it to the common key.
+    const auto alreadyTarget = [target, atonal, source, options](const StaffKeys& entry) {
+        if (options.preserveIndependentSilentKeys && entry.before.concertKey() != source) return true;
         return atonal ? entry.before.isAtonal() : !entry.before.isAtonal() && entry.before.concertKey() == target;
     };
     if (std::all_of(staffs.begin(), staffs.end(), alreadyTarget)) {
@@ -307,10 +363,10 @@ KeyRangeResult changeConcertKey(mu::notation::INotationUndoStack& undo, Score& s
 }
 
 KeyRangeResult changeBoundedConcertKey(mu::notation::INotationUndoStack& undo, Score& score, const Fraction& start,
-                                      const Fraction& end, Key target, bool transposeNotes, KeyChangeAppearance appearance)
+                                      const Fraction& end, Key target, bool transposeNotes, KeyChangeAppearance appearance, KeyTransposeOptions options)
 {
     return changeConcertKey(undo, score, start, end, target, transposeNotes ? &score.selection() : nullptr,
-                            score.selectionFilter(), appearance);
+                            score.selectionFilter(), appearance, false, options);
 }
 
 KeyRangeResult changeBoundedAtonalKey(mu::notation::INotationUndoStack& undo, Score& score, const Fraction& start,
@@ -333,13 +389,18 @@ std::optional<Fraction> nextConcertKeyBoundary(const Score& score, const Fractio
     return foundStaff && start < end ? std::optional<Fraction>(end) : std::nullopt;
 }
 
-KeyRangeResult keyTransposeSpanResult(Score& score, const Fraction& start, const Fraction& end)
+KeyRangeResult keyTransposeSpanResult(Score& score, const Fraction& start, const Fraction& end,
+                                        KeyRangeIssue* issue, KeyTransposeOptions options, int* preservedKeyStaffCount)
 {
+    if (preservedKeyStaffCount) *preservedKeyStaffCount = 0;
     Selection range(&score);
-    if (!prepareRange(score, start, end, range)) return KeyRangeResult::TransposeUnavailable;
-    const auto staves = scopedStaves(score, start, end);
+    if (!prepareRange(score, start, end, range)) {
+        if (issue) *issue = KeyRangeIssue::InvalidSpan;
+        return KeyRangeResult::TransposeUnavailable;
+    }
+    const auto staves = scopedStaves(score, start, end, issue, options);
     return staves.empty() ? KeyRangeResult::Unsupported
-           : transposePreflight(score, start, end, staves, range, SelectionFilter());
+           : transposePreflight(score, start, end, staves, range, SelectionFilter(), issue, options, preservedKeyStaffCount);
 }
 
 bool canTransposeKeySpan(Score& score, const Fraction& start, const Fraction& end)
@@ -348,10 +409,10 @@ bool canTransposeKeySpan(Score& score, const Fraction& start, const Fraction& en
 }
 
 KeyRangeResult changeConcertKeySpan(mu::notation::INotationUndoStack& undo, Score& score,
-                                    const Fraction& start, const Fraction& end, Key target, KeyChangeAppearance appearance)
+                                    const Fraction& start, const Fraction& end, Key target, KeyChangeAppearance appearance, KeyTransposeOptions options)
 {
     Selection range(&score);
     if (!prepareRange(score, start, end, range)) return KeyRangeResult::TransposeUnavailable;
-    return changeConcertKey(undo, score, start, end, target, &range, SelectionFilter(), appearance);
+    return changeConcertKey(undo, score, start, end, target, &range, SelectionFilter(), appearance, false, options);
 }
 }

@@ -366,8 +366,14 @@ bool GestureHost::previewMeasureAlignedRangeCopyAt(qreal x, qreal y)
 
 bool GestureHost::previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial)
 {
+    return previewNativeAlignedCopyAt(x, y, allowPartial, false);
+}
+
+bool GestureHost::previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial, bool allowOverlap)
+{
     if (m_phase != Phase::Press || m_view.isNoteEnterMode()) return false;
     m_nativeAlignedCopy = false;
+    m_copyAllowsOverlap = allowOverlap;
     m_copyAlignment = allowPartial ? CopyAlignment::PreserveBeatOffsets : CopyAlignment::WholeMeasures;
     const auto notation = m_notation.lock();
     m_copyRevision.reset();
@@ -376,7 +382,7 @@ bool GestureHost::previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial
     if (!m_copySource || notation->interaction() != m_view.notationInteraction()
         || !qIsFinite(x) || !qIsFinite(y)) return false;
     const auto* score = notation->elements()->msScore();
-    m_copyTarget = nativeAlignedCopyTargetAt(*score, *m_copySource, m_view.toLogical(QPointF(x, y)));
+    m_copyTarget = nativeAlignedCopyTargetAt(*score, *m_copySource, m_view.toLogical(QPointF(x, y)), m_copyAllowsOverlap);
     if (!m_copyTarget) return false;
     if (!allowPartial) {
         const auto endTick = m_copyTarget->tick + m_copyTarget->length;
@@ -401,13 +407,15 @@ bool GestureHost::commitNativeAlignedCopyAt(qreal x, qreal y)
         || nativeCopyableRange(notation, m_copyAlignment) != source
         || notation->elements()->msScore()->undoStack()->editRevision() != *revision) return false;
     m_phase = Phase::Idle;
-    return dropNativeAlignedCopy(notation, *source, *target, m_view.toLogical(QPointF(x, y)), m_copyAlignment);
+    return dropNativeAlignedCopy(notation, *source, *target, m_view.toLogical(QPointF(x, y)),
+                                 m_copyAlignment, m_copyAllowsOverlap);
 }
 
 bool GestureHost::previewRangeCopy(qreal x, qreal y, CopyAlignment alignment)
 {
     if (m_phase != Phase::Press || m_view.isNoteEnterMode()) return false;
     m_nativeAlignedCopy = false;
+    m_copyAllowsOverlap = false;
     m_copyAlignment = alignment;
     const auto notation = m_notation.lock();
     m_copyRevision.reset();
@@ -1595,7 +1603,7 @@ QVariant GestureHost::displayedStepAt(qreal viewY) const
 bool GestureHost::beginVerticalNoteDrag(qreal x, qreal y)
 {
     if (m_phase != Phase::Press || m_verticalNoteDrag || !qIsFinite(x) || !qIsFinite(y)) return false;
-    const auto anchor = m_anchors.hitRhythm(QPointF(x, y), 1.0, false);
+    const auto anchor = m_anchors.hitExactNotehead(QPointF(x, y));
     auto* note = anchor ? m_anchors.capturedNote(*anchor) : nullptr;
     const auto pos = m_view.toLogical(QPointF(x, y));
     if (!note || !note->canvasBoundingRect().contains(pos) || !note->staffType()
@@ -1666,6 +1674,45 @@ bool GestureHost::commitVerticalNoteDrag(qreal x, qreal y, bool applyPreparedDur
     interaction->endDrag();
     if (applyPreparedDuration && undo->currentStateIndex() == before + 2) undo->mergeTransactions(before);
     return true;
+}
+
+// A stationary exact-note release may opt into removal without weakening the
+// native drag or applying a change to an unrelated selection.
+bool GestureHost::commitCapturedChordNoteRemoval(qreal x, qreal y)
+{
+    using namespace mu::engraving;
+    if (m_phase != Phase::Release || !m_verticalNoteDrag || !qIsFinite(x) || !qIsFinite(y)) return false;
+    const auto anchor = m_verticalNoteDrag->anchor;
+    cancelVerticalNoteDrag();
+    const auto notation = m_notation.lock();
+    auto* note = m_anchors.capturedNote(anchor);
+    const auto interaction = notation ? notation->interaction() : nullptr;
+    const auto undo = notation ? notation->undoStack() : nullptr;
+    if (!note || !interaction || interaction != m_view.notationInteraction() || !notation->isMaster()
+        || !undo || undo->isLocked() || interaction->isTextEditingStarted()
+        || interaction->isEditingElement() || interaction->isGripEditStarted() || interaction->isDragStarted()) return false;
+    const auto release = m_anchors.hitExactNotehead(QPointF(x, y));
+    if (!release || m_anchors.capturedNote(*release) != note
+        || !note->canvasBoundingRect().contains(m_view.toLogical(QPointF(x, y)))) return false;
+    auto* chord = note->chord();
+    auto* score = note->score();
+    if (!chord || chord->isGrace() || chord->notes().size() <= 1 || note->generated()
+        || !score || score->selection().isRange() || score->selection().isLocked()
+        || !note->staffType() || note->staffType()->group() != StaffGroup::STANDARD) return false;
+    const auto& cursor = score->inputState();
+    // Revalidate the live entry context. A different duration, voice, mode or
+    // armed accidental is not an unambiguous repeat of the existing pitch.
+    if (!cursor.noteEntryMode() || !cursor.isValid() || cursor.staffGroup() != StaffGroup::STANDARD
+        || !cursor.usingNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME) || cursor.rest()
+        || cursor.voice() != chord->voice() || cursor.duration() != chord->durationType()
+        || cursor.accidentalType() != AccidentalType::NONE) return false;
+    const auto before = chord->notes().size();
+    undo->transaction(muse::TranslatableString("undoableAction", "Remove note from chord"), [&](Transaction&) {
+        score->deleteItem(note); // Native note deletion selects a surviving member.
+    });
+    if (const auto input = interaction->noteInput()) input->stateChanged().notify();
+    m_view.scheduleRedraw();
+    return chord->notes().size() == before - 1;
 }
 
 bool GestureHost::beginChordPitchReplacement(qreal x, qreal y, qreal maxStaffSpaces)
@@ -1772,6 +1819,7 @@ void GestureHost::clear()
     clearPreview();
     m_anchors.clear();
     m_nativeAlignedCopy = false;
+    m_copyAllowsOverlap = false;
     m_copySource.reset();
     m_copyTarget.reset();
     m_copyRevision.reset();
@@ -2012,6 +2060,7 @@ bool ScriptedPointerTool::profileNoteInputPointer(const QEvent& event, bool allo
         m_entryDragTracking = false;
         m_entryDragMoved = false;
         m_entryDragRetime = false;
+        m_entryRemoveChordNote = false;
         m_entryReplacePitch = false;
         m_entryAuditionChangedPitch = false;
     };
@@ -2047,10 +2096,14 @@ bool ScriptedPointerTool::profileNoteInputPointer(const QEvent& event, bool allo
     }
     if (type == QEvent::MouseButtonRelease) {
         if (m_entryDragTracking && allowStart && m_pointerLease && m_pointerLease()
-            && mouse.modifiers() == Qt::NoModifier && (m_entryDragMoved || m_entryReplacePitch || m_entryDragRetime)) {
+            && mouse.modifiers() == Qt::NoModifier) {
             m_host.setReleasePhase();
             if (m_entryReplacePitch) m_host.commitChordPitchReplacement(mouse.position().x(), mouse.position().y(), m_entryAuditionChangedPitch);
-            else m_host.commitVerticalNoteDrag(mouse.position().x(), mouse.position().y(), m_entryDragRetime);
+            else if (m_entryDragMoved || m_entryDragRetime)
+                m_host.commitVerticalNoteDrag(mouse.position().x(), mouse.position().y(), m_entryDragRetime);
+            else if (m_entryRemoveChordNote
+                     && (mouse.position() - m_entryDragOrigin).manhattanLength() < m_host.platformDragDistance())
+                m_host.commitCapturedChordNoteRemoval(mouse.position().x(), mouse.position().y());
         }
         cancelDrag();
         return std::exchange(m_entryPressConsumed, false);
@@ -2078,13 +2131,7 @@ bool ScriptedPointerTool::profileNoteInputPointer(const QEvent& event, bool allo
     if (!qIsFinite(scale) || scale <= 0.0) return false;
     const auto pos = m_view.toLogical(mouse.position());
     const auto hits = interaction->hitElements(pos, static_cast<float>(std::min(qreal(1.0) / scale, qreal(64.0))));
-    Note* note = nullptr;
-    for (auto it = hits.rbegin(); it != hits.rend(); ++it) {
-        if (*it && (*it)->isNote() && (*it)->canvasBoundingRect().contains(pos)) {
-            note = toNote(*it);
-            break;
-        }
-    }
+    auto* note = NotationAnchors::findExactNotehead(*score, pos, hits, cursor.voice());
     auto* chord = note ? note->chord() : nullptr;
     if (chord && (chord->score() != score || !chord->staff() || chord->isGrace()
         || chord->staff()->staffType(chord->tick())->group() != StaffGroup::STANDARD)) return false;
@@ -2125,12 +2172,14 @@ bool ScriptedPointerTool::profileNoteInputPointer(const QEvent& event, bool allo
         }
         return true;
     }
-    if ((operation == QStringLiteral("vertical-note-drag") || operation == QStringLiteral("vertical-note-drag-retime")) && chord) {
+    if ((operation == QStringLiteral("vertical-note-drag") || operation == QStringLiteral("vertical-note-drag-retime")
+         || operation == QStringLiteral("vertical-note-drag-or-remove-chord-note")) && chord) {
         m_entryPressConsumed = true;
         if (type == QEvent::MouseButtonPress) {
             m_host.open(notation);
             m_entryDragTracking = m_host.beginVerticalNoteDrag(mouse.position().x(), mouse.position().y());
             m_entryDragRetime = m_entryDragTracking && operation == QStringLiteral("vertical-note-drag-retime");
+            m_entryRemoveChordNote = m_entryDragTracking && operation == QStringLiteral("vertical-note-drag-or-remove-chord-note");
             m_entryDragOrigin = mouse.position();
         }
         return true;
@@ -3830,6 +3879,7 @@ void ScriptedPointerTool::resetInputState()
     m_entryDragTracking = false;
     m_entryDragMoved = false;
     m_entryDragRetime = false;
+    m_entryRemoveChordNote = false;
     m_entryReplacePitch = false;
     m_entryAuditionChangedPitch = false;
     clearHover();

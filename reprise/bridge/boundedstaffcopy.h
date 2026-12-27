@@ -32,9 +32,10 @@ std::optional<CopyArea> measureAlignedCopyTargetAt(const mu::engraving::Score& s
                                                    const muse::PointF& position, CopyAlignment alignment);
 std::optional<CopyArea> nativeCopyableRange(const mu::notation::INotationPtr& notation, CopyAlignment alignment);
 std::optional<CopyArea> nativeAlignedCopyTargetAt(const mu::engraving::Score& score, const CopyArea& source,
-                                                  const muse::PointF& position);
+                                                  const muse::PointF& position, bool allowOverlap = false);
 bool dropNativeAlignedCopy(const mu::notation::INotationPtr& notation, const CopyArea& source,
-                           const CopyArea& target, const muse::PointF& position, CopyAlignment alignment);
+                           const CopyArea& target, const muse::PointF& position, CopyAlignment alignment,
+                           bool allowOverlap = false);
 bool pasteMeasureAlignedCopy(mu::engraving::Score& score, mu::notation::INotationUndoStack& undo, const CopyArea& source,
                              const CopyArea& target, const muse::ByteArray& data);
 bool measureBoundariesMatch(const mu::engraving::Score& score, const CopyArea& source, const CopyArea& target);

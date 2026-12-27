@@ -61,6 +61,7 @@ public:
     Q_INVOKABLE int copyMarkingsTo(qreal x, qreal y, bool articulations, bool dynamics);
     Q_INVOKABLE bool previewRangeCopyAt(qreal x, qreal y);
     Q_INVOKABLE bool previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial);
+    Q_INVOKABLE bool previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial, bool allowOverlap);
     Q_INVOKABLE bool commitNativeAlignedCopyAt(qreal x, qreal y);
     Q_INVOKABLE bool previewMeasureAlignedRangeCopyAt(qreal x, qreal y);
     Q_INVOKABLE bool previewFilteredRangeCopyAt(qreal x, qreal y);
@@ -127,6 +128,7 @@ public:
     Q_INVOKABLE bool beginVerticalNoteDrag(qreal x, qreal y);
     Q_INVOKABLE bool previewVerticalNoteDrag(qreal x, qreal y);
     Q_INVOKABLE bool commitVerticalNoteDrag(qreal x, qreal y, bool applyPreparedDuration = false);
+    Q_INVOKABLE bool commitCapturedChordNoteRemoval(qreal x, qreal y);
     Q_INVOKABLE bool beginChordPitchReplacement(qreal x, qreal y, qreal maxStaffSpaces = 1.5);
     Q_INVOKABLE bool commitChordPitchReplacement(qreal x, qreal y, bool auditionChangedPitch = false);
     Q_INVOKABLE void cancelVerticalNoteDrag();
@@ -210,6 +212,7 @@ private:
     std::optional<CopyArea> m_copyTarget;
     std::optional<uint64_t> m_copyRevision;
     bool m_nativeAlignedCopy = false;
+    bool m_copyAllowsOverlap = false;
     std::optional<PassageEditorRequest> m_passageEditorRequest;
     std::optional<NotationAnchors::RhythmAnchor> m_target;
     std::optional<NotationAnchors::OnsetAnchor> m_onsetOrigin;
@@ -342,6 +345,7 @@ private:
     bool m_entryDragTracking = false;
     bool m_entryDragMoved = false;
     bool m_entryDragRetime = false;
+    bool m_entryRemoveChordNote = false;
     bool m_entryReplacePitch = false;
     bool m_entryAuditionChangedPitch = false;
     QPointF m_entryDragOrigin;

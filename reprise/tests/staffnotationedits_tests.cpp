@@ -3,6 +3,7 @@
 #include <chrono>
 #include <algorithm>
 #include <map>
+#include <tuple>
 #include <QDir>
 #include <QFile>
 #include <QJSEngine>
@@ -26,6 +27,8 @@
 #include "engraving/editing/editdata.h"
 #include "engraving/editing/transaction/transaction.h"
 #include "engraving/dom/key.h"
+#include "engraving/dom/keylist.h"
+#include "engraving/dom/instrument.h"
 #include "engraving/dom/masterscore.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
@@ -233,6 +236,13 @@ TEST_F(StaffNotationEditsTests, NativeAlignedCopyThroughNotationPreservesOffsetA
                                 b->system()->staff(0)->bbox().center().y() + b->system()->canvasPos().y());
     ASSERT_EQ(nativeCopyableRange(real, CopyAlignment::PreserveBeatOffsets), std::optional(src));
     ASSERT_EQ(nativeAlignedCopyTargetAt(*score, src, position), std::optional(dst));
+    // Click near either end of the destination measure: keep the original
+    // fractional beat offset, not the rhythmic onset under the pointer.
+    for (double fraction : {0.15, 0.85}) {
+        const auto bounds = b->canvasBoundingRect();
+        const muse::PointF elsewhere(bounds.left() + bounds.width() * fraction, position.y());
+        EXPECT_EQ(nativeAlignedCopyTargetAt(*score, src, elsewhere, true), std::optional(dst));
+    }
     ASSERT_TRUE(dropNativeAlignedCopy(real, src, dst, position, CopyAlignment::PreserveBeatOffsets));
     const auto* pasted = score->tick2segment(dst.tick, false, SegmentType::ChordRest);
     ASSERT_TRUE(pasted && pasted->element(0) && pasted->element(0)->isChord());
@@ -343,6 +353,150 @@ TEST_F(StaffNotationEditsTests, NativeAlignedCopyThroughNotationPreservesOffsetA
     nativeUndo->undo(nullptr);
     EXPECT_EQ(nativeUndo->currentStateIndex(), before);
     EXPECT_FALSE(score->tick2segment(dst.tick, false, SegmentType::ChordRest));
+
+    // Both conventional two-staff fixtures have a four-measure score. One
+    // contains different passages in m2 and m3; the other has material in
+    // both staves and voices. Copy the original m2-m3 rather than letting an
+    // overlapping destination change the second half of the source mid-copy.
+    for (const auto* fixture : {"copypaste50.mscx", "copypaste22.mscx"}) {
+        SCOPED_TRACE(fixture);
+        const auto path = QStringLiteral("copypaste_data/") + QString::fromLatin1(fixture);
+        const std::unique_ptr<MasterScore> multi(ScoreRW::readScore(muse::String::fromQString(path)));
+        ASSERT_TRUE(multi);
+        ASSERT_EQ(multi->nstaves(), 2u);
+        auto* m1 = multi->firstMeasure();
+        auto* m2 = m1 ? m1->nextMeasure() : nullptr;
+        auto* m3 = m2 ? m2->nextMeasure() : nullptr;
+        auto* m4 = m3 ? m3->nextMeasure() : nullptr;
+        ASSERT_TRUE(m1 && m2 && m3 && m4 && !m4->nextMeasure());
+        const auto passageLength = m4->tick() - m2->tick();
+        const CopyArea from{m2->tick(), passageLength, 0, 2};
+        const CopyArea right{m3->tick(), passageLength, 0, 2};
+        const CopyArea left{m1->tick(), passageLength, 0, 2};
+        const auto multiReal = std::make_shared<Notation>(nullptr, multi->iocContext(), multi.get());
+        ON_CALL(view, notationInteraction()).WillByDefault(Return(multiReal->interaction()));
+        router.setTool(std::make_shared<CopyPointerAdapter>(engine, callbacks, host, multiReal));
+        const auto multiUndo = multiReal->undoStack();
+        const auto multiBefore = multiUndo->currentStateIndex();
+        const auto selectPassage = [&] {
+            multi->selection().setRange(m2->first(SegmentType::ChordRest), m4->first(SegmentType::ChordRest), 0, 2);
+            multi->selection().updateSelectedElements();
+        };
+        const auto pointInBar = [](Measure* measure, staff_idx_t staff, double horizontal) {
+            const auto* system = measure->system();
+            const auto bounds = measure->canvasBoundingRect();
+            return muse::PointF(bounds.left() + bounds.width() * horizontal,
+                                system->staff(staff)->bbox().center().y() + system->canvasPos().y());
+        };
+        using Entry = std::tuple<track_idx_t, int, int, bool, std::vector<int>>;
+        const auto entries = [multiScore = multi.get()](Measure* measure) {
+            std::vector<Entry> result;
+            for (auto* seg = measure->first(SegmentType::ChordRest); seg; seg = seg->next(SegmentType::ChordRest)) {
+                for (track_idx_t track = 0; track < multiScore->nstaves() * VOICES; ++track) {
+                    const auto* item = seg->element(track);
+                    if (!item || !item->isChordRest()) continue;
+                    if (item->isRest() && toRest(item)->isGap()) continue;
+                    const auto* cr = toChordRest(item);
+                    std::vector<int> pitches;
+                    if (item->isChord()) {
+                        for (const auto* note : toChord(item)->notes()) pitches.push_back(note->pitch());
+                    }
+                    std::sort(pitches.begin(), pitches.end());
+                    result.emplace_back(track, (seg->tick() - measure->tick()).ticks(), cr->ticks().ticks(),
+                                        item->isRest(), std::move(pitches));
+                }
+            }
+            return result;
+        };
+        selectPassage();
+        ASSERT_EQ(nativeCopyableRange(multiReal, CopyAlignment::WholeMeasures), std::optional(from));
+        const auto original1 = entries(m1), original2 = entries(m2), original3 = entries(m3), original4 = entries(m4);
+        ASSERT_NE(original2, original3);
+        const auto assertOriginal = [&] {
+            EXPECT_EQ(entries(m1), original1);
+            EXPECT_EQ(entries(m2), original2);
+            EXPECT_EQ(entries(m3), original3);
+            EXPECT_EQ(entries(m4), original4);
+            EXPECT_EQ(multiUndo->currentStateIndex(), multiBefore);
+        };
+        EXPECT_FALSE(nativeAlignedCopyTargetAt(*multi, from, pointInBar(m3, 0, 0.8)));
+        EXPECT_FALSE(nativeAlignedCopyTargetAt(*multi, from, pointInBar(m2, 0, 0.7), true)); // exact self
+        EXPECT_FALSE(nativeAlignedCopyTargetAt(*multi, from, pointInBar(m3, 1, 0.7), true)); // two staves do not fit
+        EXPECT_FALSE(nativeAlignedCopyTargetAt(*multi, from, pointInBar(m4, 0, 0.7), true)); // two measures do not fit
+        for (const auto fraction : {0.25, 0.8}) {
+            EXPECT_EQ(nativeAlignedCopyTargetAt(*multi, from, pointInBar(m3, 0, fraction), true), std::optional(right));
+            EXPECT_EQ(nativeAlignedCopyTargetAt(*multi, from, pointInBar(m1, 0, fraction), true), std::optional(left));
+        }
+        EXPECT_FALSE(dropNativeAlignedCopy(multiReal, from, right, pointInBar(m3, 0, 0.8), CopyAlignment::WholeMeasures));
+        assertOriginal();
+        // Full Qt gesture -> installed plugin -> scoped native range-copy API.
+        // Move right into the selected range, then Undo and move left.
+        for (bool moveRight : {true, false}) {
+            selectPassage();
+            const auto canvas = pointInBar(moveRight ? m3 : m1, 0, 0.8);
+            const QPointF click(canvas.x(), canvas.y());
+            ASSERT_TRUE(event(QEvent::MouseButtonPress, Qt::LeftButton, Qt::ControlModifier, click));
+            ASSERT_TRUE(event(QEvent::MouseButtonRelease, Qt::NoButton, Qt::ControlModifier, click));
+            EXPECT_EQ(entries(moveRight ? m3 : m1), original2);
+            auto expectedSecond = original3;
+            if (!moveRight && QString::fromLatin1(fixture) == QStringLiteral("copypaste22.mscx")) {
+                // Native paste retains a destination voice when the source
+                // measure has no entries in that voice. In this fixture, m3
+                // has no voice 2 and the original m2 has exactly two. This
+                // scoped copy must not erase either unrelated target entry.
+                ASSERT_TRUE(std::none_of(original3.begin(), original3.end(), [](const Entry& entry) {
+                    return std::get<0>(entry) == 1;
+                }));
+                for (const auto& entry : original2) {
+                    if (std::get<0>(entry) == 1) expectedSecond.push_back(entry);
+                }
+                ASSERT_EQ(expectedSecond.size(), original3.size() + 2u);
+                std::sort(expectedSecond.begin(), expectedSecond.end(), [](const Entry& a, const Entry& b) {
+                    return std::tie(std::get<1>(a), std::get<0>(a)) < std::tie(std::get<1>(b), std::get<0>(b));
+                });
+            }
+            EXPECT_EQ(entries(moveRight ? m4 : m2), expectedSecond);
+            EXPECT_EQ(entries(moveRight ? m2 : m3), moveRight ? original2 : original3);
+            EXPECT_EQ(entries(moveRight ? m1 : m4), moveRight ? original1 : original4);
+            EXPECT_EQ(multiUndo->currentStateIndex(), multiBefore + 1);
+            multiUndo->undo(nullptr);
+            assertOriginal();
+        }
+        // A single-staff selection copied to a different staff at the same
+        // ticks must start on the independently clicked staff. The second
+        // fixture has cross-staff slurs; use the ordinary two-part fixture
+        // here to test staff placement without conflating linked anchors.
+        if (QString::fromLatin1(fixture) == QStringLiteral("copypaste50.mscx")) {
+            multi->selection().setRange(m2->first(SegmentType::ChordRest), m4->first(SegmentType::ChordRest), 0, 1);
+            multi->selection().updateSelectedElements();
+            const CopyArea oneStaff{from.tick, from.length, 0, 1};
+            const CopyArea otherStaff{from.tick, from.length, 1, 1};
+            const auto canvas = pointInBar(m2, 1, 0.8);
+            ASSERT_EQ(nativeAlignedCopyTargetAt(*multi, oneStaff, canvas, true), std::optional(otherStaff));
+            const QPointF click(canvas.x(), canvas.y());
+            ASSERT_TRUE(event(QEvent::MouseButtonPress, Qt::LeftButton, Qt::ControlModifier, click));
+            ASSERT_TRUE(event(QEvent::MouseButtonRelease, Qt::NoButton, Qt::ControlModifier, click));
+            auto expected = [](const std::vector<Entry>& original) {
+                std::vector<Entry> both;
+                for (auto entry : original) {
+                    if (std::get<0>(entry) >= VOICES) continue;
+                    both.push_back(entry);
+                    std::get<0>(entry) += VOICES;
+                    both.push_back(entry);
+                }
+                return both;
+            };
+            EXPECT_EQ(entries(m2), expected(original2));
+            EXPECT_EQ(entries(m3), expected(original3));
+            EXPECT_EQ(entries(m1), original1);
+            EXPECT_EQ(entries(m4), original4);
+            EXPECT_EQ(multiUndo->currentStateIndex(), multiBefore + 1);
+            multiUndo->undo(nullptr);
+            assertOriginal();
+        }
+        router.setTool(std::make_shared<CopyPointerAdapter>(engine, callbacks, host, real));
+        ON_CALL(view, notationInteraction()).WillByDefault(Return(real->interaction()));
+    }
 }
 
 TEST_F(StaffNotationEditsTests, PartialMeasureCopyPreservesBeatOffsetAndUndoIntoAnUnsplitRest)
@@ -963,8 +1117,17 @@ TEST_F(StaffNotationEditsTests, TransposeAfterDistantInstrumentChangePreservesOt
     auto* after = pitchAt(d);
     ASSERT_TRUE(before && inside && after);
     const int oldBefore = before->pitch(), oldInside = inside->pitch(), oldAfter = after->pitch();
-    EXPECT_FALSE(canTransposeKeySpan(*score, a->tick(), b->tick()));
-    EXPECT_FALSE(canTransposeKeySpan(*score, b->tick(), c->tick()));
+    KeyRangeIssue issue = KeyRangeIssue::None;
+    EXPECT_EQ(keyTransposeSpanResult(*score, a->tick(), b->tick(), &issue), KeyRangeResult::Unsupported);
+    EXPECT_EQ(issue, KeyRangeIssue::InstrumentAtEnd);
+    EXPECT_EQ(keyTransposeSpanResult(*score, a->tick(), b->tick(), &issue, {true, true}), KeyRangeResult::Unsupported);
+    EXPECT_EQ(issue, KeyRangeIssue::InstrumentAtEnd); // No explicit boundary key.
+    EXPECT_EQ(keyTransposeSpanResult(*score, b->tick(), c->tick(), &issue), KeyRangeResult::Unsupported);
+    EXPECT_EQ(issue, KeyRangeIssue::InstrumentAtStart);
+    EXPECT_EQ(keyTransposeSpanResult(*score, a->tick(), c->tick(), &issue), KeyRangeResult::Unsupported);
+    EXPECT_EQ(issue, KeyRangeIssue::InstrumentInside);
+    EXPECT_EQ(keyTransposeSpanResult(*score, c->tick(), d->tick(), &issue), KeyRangeResult::Applied);
+    EXPECT_EQ(issue, KeyRangeIssue::None);
     ASSERT_TRUE(canTransposeKeySpan(*score, c->tick(), d->tick()));
     EXPECT_EQ(changeConcertKeySpan(*undo, *score, c->tick(), d->tick(), Key::D), KeyRangeResult::Applied);
     EXPECT_EQ(before->pitch(), oldBefore);
@@ -976,6 +1139,185 @@ TEST_F(StaffNotationEditsTests, TransposeAfterDistantInstrumentChangePreservesOt
     undo->undo(nullptr);
     EXPECT_EQ(inside->pitch(), oldInside);
     EXPECT_EQ(staff->concertKey(c->tick()), Key::C);
+}
+
+
+TEST_F(StaffNotationEditsTests, TransposeStopsBeforeInstrumentChangeAndPreservesIndependentSilentStaff)
+{
+    score.reset(ScoreRW::readScore(muse::String::fromUtf8(engraving_tests_DATA_ROOT
+        "/../../../reprise/tests/fixtures/key-transpose-independent-rest.mscx"), true));
+    ASSERT_TRUE(score);
+    ASSERT_EQ(score->nstaves(), 3u);
+    source.value = score.get();
+    undo = std::make_shared<NotationUndoStack>(&source, muse::async::Channel<muse::RectF>());
+    ON_CALL(*notation, undoStack()).WillByDefault(Return(undo));
+    ON_CALL(*elements, msScore()).WillByDefault(Return(score.get()));
+
+    auto* a = score->firstMeasure();
+    auto* b = a ? a->nextMeasure() : nullptr;
+    auto* c = b ? b->nextMeasure() : nullptr;
+    auto* d = c ? c->nextMeasure() : nullptr;
+    ASSERT_TRUE(a && b && c && d && !d->nextMeasure());
+    const auto start = b->tick();
+    const auto end = c->tick();
+    auto* top = score->staff(0);
+    auto* independent = score->staff(1);
+    auto* bottom = score->staff(2);
+    ASSERT_TRUE(top && independent && bottom && independent->part()->instrument());
+
+    // Fixture-specific initial concert keys and explicit boundary events.
+    // Key writes precede the drum instrument: the boundary already exists
+    // and must not be rewritten by a subsequent transposition.
+    undo->prepareChanges(muse::TranslatableString("undoableAction", "Fixture key events"));
+    auto* tx = score->transactionManager()->currentTransaction();
+    ASSERT_TRUE(tx);
+    for (auto* staff : score->staves()) {
+        KeySigEvent initial;
+        initial.setConcertKey(staff == independent ? Key::F : Key::C);
+        EditKeySig::undoChangeKeySig(*tx, score.get(), staff, a->tick(), initial);
+        KeySigEvent boundary;
+        boundary.setConcertKey(Key::G);
+        EditKeySig::undoChangeKeySig(*tx, score.get(), staff, end, boundary);
+    }
+    undo->commitChanges();
+    Instrument drums(*independent->part()->instrument());
+    drums.setUseDrumset(true);
+    independent->part()->setInstrument(drums, end);
+    ASSERT_FALSE(independent->isDrumStaff(start));
+    ASSERT_TRUE(independent->isDrumStaff(end));
+    ASSERT_EQ(independent->currentKeyTick(end), end);
+    ASSERT_EQ(independent->concertKey(start), Key::F);
+    ASSERT_EQ(top->concertKey(start), Key::C);
+    ASSERT_EQ(bottom->concertKey(start), Key::C);
+    ASSERT_EQ(nextConcertKeyBoundary(*score, start), std::optional(end));
+
+    auto* insideSegment = b->first(SegmentType::ChordRest);
+    auto* endSegment = c->first(SegmentType::ChordRest);
+    ASSERT_TRUE(insideSegment && endSegment);
+    ASSERT_TRUE(insideSegment->element(0) && insideSegment->element(0)->isChord());
+    ASSERT_TRUE(insideSegment->element(VOICES) && insideSegment->element(VOICES)->isRest());
+    ASSERT_TRUE(insideSegment->element(2 * VOICES) && insideSegment->element(2 * VOICES)->isChord());
+    ASSERT_TRUE(endSegment->element(VOICES) && endSegment->element(VOICES)->isChord());
+    auto* topChord = toChord(insideSegment->element(0));
+    auto* bottomChord = toChord(insideSegment->element(2 * VOICES));
+    auto* independentRest = toRest(insideSegment->element(VOICES));
+    ASSERT_TRUE(independentRest->isFullMeasureRest());
+    auto* drumNote = toChord(endSegment->element(VOICES))->upNote();
+    const auto* drumInstrument = independent->part()->instrument(end);
+    using NoteSnapshot = std::tuple<const Note*, int, int, int>;
+    const auto pitches = [](const Chord* chord) {
+        std::vector<NoteSnapshot> result;
+        for (const auto* n : chord->notes()) result.emplace_back(n, n->pitch(), n->tpc1(), n->tpc2());
+        return result;
+    };
+    const auto topBefore = pitches(topChord);
+    const auto bottomBefore = pitches(bottomChord);
+    const auto outsidePitch = drumNote->pitch();
+    const auto outsideTpc1 = drumNote->tpc1(), outsideTpc2 = drumNote->tpc2();
+    using KeySnapshot = std::tuple<int, int, int, bool>;
+    const auto keys = [](Staff& staff) {
+        std::vector<KeySnapshot> result;
+        for (const auto& entry : *staff.keyList()) {
+            result.emplace_back(entry.first, int(entry.second.concertKey()), int(entry.second.key()), entry.second.forInstrumentChange());
+        }
+        return result;
+    };
+    const auto independentBefore = keys(*independent);
+    const auto topKeysBefore = keys(*top);
+    const auto bottomKeysBefore = keys(*bottom);
+    const auto topBoundary = top->keySigEvent(end);
+    const auto bottomBoundary = bottom->keySigEvent(end);
+    const auto revision = undo->currentStateIndex();
+
+    KeyRangeIssue issue = KeyRangeIssue::None;
+    int preserved = -1;
+    const KeyTransposeOptions options{true, true};
+    // Old API and independent opt-in flags are still closed by default.
+    EXPECT_EQ(keyTransposeSpanResult(*score, start, end, &issue), KeyRangeResult::Unsupported);
+    EXPECT_EQ(issue, KeyRangeIssue::InstrumentAtEnd);
+    EXPECT_EQ(keyTransposeSpanResult(*score, start, end, &issue, {false, true}), KeyRangeResult::Unsupported);
+    EXPECT_EQ(issue, KeyRangeIssue::InstrumentAtEnd);
+    EXPECT_EQ(keyTransposeSpanResult(*score, start, end, &issue, {true, false}), KeyRangeResult::TransposeUnavailable);
+    EXPECT_EQ(issue, KeyRangeIssue::IndependentActiveKey);
+    // A sounding independently keyed staff cannot be dropped. First pitched
+    // staff is silent in m1, but must not give a different interval to m1's
+    // glockenspiel. The same guard holds when m1+m2 are selected together.
+    EXPECT_EQ(keyTransposeSpanResult(*score, a->tick(), start, &issue, options), KeyRangeResult::TransposeUnavailable);
+    EXPECT_EQ(issue, KeyRangeIssue::IndependentActiveKey);
+    EXPECT_EQ(keyTransposeSpanResult(*score, a->tick(), end, &issue, options), KeyRangeResult::TransposeUnavailable);
+    EXPECT_EQ(issue, KeyRangeIssue::IndependentActiveKey);
+    EXPECT_EQ(undo->currentStateIndex(), revision);
+
+    ASSERT_EQ(keyTransposeSpanResult(*score, start, end, &issue, options, &preserved), KeyRangeResult::Applied);
+    EXPECT_EQ(issue, KeyRangeIssue::None);
+    EXPECT_EQ(preserved, 1);
+    // Exercise both public editor scopes; use one transaction per edit.
+    for (const bool bounded : {false, true}) {
+        SCOPED_TRACE(bounded);
+        auto range = std::make_shared<NiceMock<NotationSelectionRangeMock>>();
+        ON_CALL(*selection, isRange()).WillByDefault(Return(bounded));
+        ON_CALL(*selection, range()).WillByDefault(Return(range));
+        ON_CALL(*range, startTick()).WillByDefault(Return(start));
+        ON_CALL(*range, endTick()).WillByDefault(Return(end));
+        ON_CALL(*range, startStaffIndex()).WillByDefault(Return(staff_idx_t(0)));
+        ON_CALL(*range, endStaffIndex()).WillByDefault(Return(score->nstaves()));
+        auto* anchor = topChord->upNote();
+        if (bounded) {
+            score->selection().setRange(insideSegment, endSegment, 0, score->nstaves());
+            score->selection().updateSelectedElements();
+        } else {
+            score->select(anchor, SelectType::SINGLE, 0);
+            ON_CALL(*selection, element()).WillByDefault(Return(anchor));
+        }
+        StaffNotationEdits editor(project, StaffSelectionScope::CompleteMeasureSpan);
+        EXPECT_FALSE(editor.canTransposeSelectedKey());
+        const auto context = editor.selectedKeyTransposeContextWithPolicy(true, true);
+        ASSERT_TRUE(context.value(QStringLiteral("available")).toBool());
+        EXPECT_EQ(context.value(QStringLiteral("bounded")).toBool(), bounded);
+        EXPECT_EQ(context.value(QStringLiteral("measureCount")).toInt(), 1);
+        EXPECT_EQ(context.value(QStringLiteral("preservedKeyStaffCount")).toInt(), 1);
+        ASSERT_EQ(editor.changeSelectedConcertKeyWithPolicy(2, true, false, false, true, true), QStringLiteral("applied"));
+        EXPECT_EQ(undo->currentStateIndex(), revision + 1);
+        const auto assertTransposed = [](const std::vector<NoteSnapshot>& snapshot) {
+            for (const auto& [note, pitch, tpc1, tpc2] : snapshot) {
+                EXPECT_EQ(note->pitch(), pitch + 2);
+                EXPECT_EQ(note->tpc1(), tpc1 + 2);
+                EXPECT_EQ(note->tpc2(), tpc2 + 2);
+            }
+        };
+        assertTransposed(topBefore);
+        assertTransposed(bottomBefore);
+        EXPECT_EQ(top->concertKey(start), Key::D);
+        EXPECT_EQ(bottom->concertKey(start), Key::D);
+        EXPECT_EQ(top->keySigEvent(end), topBoundary);
+        EXPECT_EQ(top->keySigEvent(end).key(), topBoundary.key());
+        EXPECT_EQ(bottom->keySigEvent(end), bottomBoundary);
+        EXPECT_EQ(bottom->keySigEvent(end).key(), bottomBoundary.key());
+        EXPECT_EQ(keys(*independent), independentBefore);
+        EXPECT_EQ(insideSegment->element(VOICES), independentRest);
+        EXPECT_EQ(independent->part()->instrument(end), drumInstrument);
+        EXPECT_TRUE(independent->isDrumStaff(end));
+        EXPECT_EQ(drumNote->pitch(), outsidePitch);
+        EXPECT_EQ(drumNote->tpc1(), outsideTpc1);
+        EXPECT_EQ(drumNote->tpc2(), outsideTpc2);
+        if (bounded) {
+            EXPECT_EQ(score->selection().tickStart(), start);
+            EXPECT_EQ(score->selection().tickEnd(), end);
+            EXPECT_EQ(score->selection().staffStart(), 0u);
+            EXPECT_EQ(score->selection().staffEnd(), score->nstaves());
+        } else {
+            EXPECT_EQ(score->selection().element(), anchor);
+        }
+        undo->undo(nullptr);
+        EXPECT_EQ(undo->currentStateIndex(), revision);
+        EXPECT_EQ(pitches(topChord), topBefore);
+        EXPECT_EQ(pitches(bottomChord), bottomBefore);
+        EXPECT_EQ(keys(*top), topKeysBefore);
+        EXPECT_EQ(keys(*bottom), bottomKeysBefore);
+        EXPECT_EQ(keys(*independent), independentBefore);
+        EXPECT_EQ(independent->part()->instrument(end), drumInstrument);
+        EXPECT_EQ(drumNote->pitch(), outsidePitch);
+    }
 }
 
 TEST_F(StaffNotationEditsTests, BoundedSignatureRefusesToRewriteFutureInstrumentKey)
@@ -1003,6 +1345,9 @@ TEST_F(StaffNotationEditsTests, BoundedSignatureRefusesToRewriteFutureInstrument
     const auto before = undo->currentStateIndex();
     const auto existing = staff->keySigEvent(d->tick());
     ASSERT_TRUE(existing.forInstrumentChange());
+    KeyRangeIssue issue = KeyRangeIssue::None;
+    EXPECT_EQ(keyTransposeSpanResult(*score, b->tick(), c->tick(), &issue), KeyRangeResult::Unsupported);
+    EXPECT_EQ(issue, KeyRangeIssue::DerivedRestore);
     EXPECT_EQ(changeBoundedConcertKey(*undo, *score, b->tick(), c->tick(), Key::G, false), KeyRangeResult::Unsupported);
     EXPECT_EQ(undo->currentStateIndex(), before);
     EXPECT_EQ(staff->keySigEvent(b->tick()), present);

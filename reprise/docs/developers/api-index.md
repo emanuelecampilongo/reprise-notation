@@ -58,6 +58,7 @@ For copyable calls and context, start with [Callable Reprise examples](callable-
     Q_INVOKABLE void clearChordAnchor()
     Q_INVOKABLE int copyMarkingsTo(qreal x, qreal y, bool articulations, bool dynamics)
     Q_INVOKABLE bool previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial)
+    Q_INVOKABLE bool previewNativeAlignedCopyAt(qreal x, qreal y, bool allowPartial, bool allowOverlap)
     Q_INVOKABLE bool commitNativeAlignedCopyAt(qreal x, qreal y)
     Q_INVOKABLE bool previewRangeCopyAt(qreal x, qreal y)
     Q_INVOKABLE bool previewMeasureAlignedRangeCopyAt(qreal x, qreal y)
@@ -114,6 +115,7 @@ For copyable calls and context, start with [Callable Reprise examples](callable-
     Q_INVOKABLE bool beginVerticalNoteDrag(qreal x, qreal y)
     Q_INVOKABLE bool previewVerticalNoteDrag(qreal x, qreal y)
     Q_INVOKABLE bool commitVerticalNoteDrag(qreal x, qreal y, bool applyPreparedDuration = false)
+    Q_INVOKABLE bool commitCapturedChordNoteRemoval(qreal x, qreal y)
     Q_INVOKABLE bool beginChordPitchReplacement(qreal x, qreal y, qreal maxStaffSpaces = 1.5)
     Q_INVOKABLE bool commitChordPitchReplacement(qreal x, qreal y)
     Q_INVOKABLE void cancelVerticalNoteDrag()
@@ -131,8 +133,10 @@ For copyable calls and context, start with [Callable Reprise examples](callable-
     Q_INVOKABLE int keyMeasureCount() const
     Q_INVOKABLE bool canTransposeSelectedKey() const
     Q_INVOKABLE QVariantMap selectedKeyTransposeContext() const
+    Q_INVOKABLE QVariantMap selectedKeyTransposeContextWithPolicy(bool allowExplicitBoundaryInstrumentChange, bool preserveIndependentSilentKeys) const
     Q_INVOKABLE QString changeSelectedConcertKey(int fifths, bool transposeNotes)
     Q_INVOKABLE QString changeSelectedConcertKeyWithAppearance(int fifths, bool transposeNotes, bool naturals, bool doubleBarline)
+    Q_INVOKABLE QString changeSelectedConcertKeyWithPolicy(int fifths, bool transposeNotes, bool naturals, bool doubleBarline, bool allowExplicitBoundaryInstrumentChange, bool preserveIndependentSilentKeys)
     Q_INVOKABLE QString changeSelectedAtonalKey(bool naturals, bool doubleBarline)
     Q_INVOKABLE bool canApplySelectedMark() const
     Q_INVOKABLE bool hasMarkRange() const

@@ -346,7 +346,7 @@ function profileNoteInputPointer(input) {
 }
 ```
 
-This opt-in applies the host’s native duration change to the whole chord in one Undo step. Shortening fills the released time with rests; lengthening can trim or remove following entries on the same voice. A click at another pitch, with the same duration, or from another input mode is not this command.
+This opt-in applies the host’s native duration change to the whole chord in one Undo step. Shortening fills the released time with rests; lengthening can trim or remove following entries on the same voice. A click at another pitch, with the same duration, or from another input mode is not this command. A profile that also intercepts vertical drags may request `vertical-note-drag-or-remove-chord-note` instead for a same-duration notehead hit. The host then distinguishes a genuine drag from a stationary release at the same captured notehead; only the latter may remove a member of its chord, in one Undo step, leaving a lone note untouched.
 
 For an existing pitch column, a profile can instead return a bounded capture policy and independently request a transient preview style:
 

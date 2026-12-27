@@ -697,7 +697,9 @@ test("Simple Entry retimes a directly hit notehead with a shorter or longer prep
     const input = {inputMethod:"by-note-name", staffGroup:"standard", target:"notehead", preparedIsShorter:true};
     const pick = scope.exports.profileNoteInputPointer;
     assert.equal(pick(input), "vertical-note-drag-retime");
-    assert.equal(pick({...input, preparedIsShorter:false, preparedIsLonger:false}), "vertical-note-drag");
+    assert.equal(pick({...input, preparedIsShorter:false, preparedIsLonger:false}), "vertical-note-drag-or-remove-chord-note");
+    assert.equal(pick({...input, preparedIsShorter:false, preparedIsLonger:false,
+        settings:{finaleBehaviors:{simpleEntryVerticalDrag:false}}}), ""); // Native toggle remains available.
     assert.equal(pick({...input, settings:{finaleBehaviors:{simpleEntryVerticalDrag:false}}}), "retime-to-prepared-duration");
     assert.equal(pick({...input, preparedIsShorter:false, preparedIsLonger:true}), "vertical-note-drag-retime");
     assert.equal(pick({...input, preparedIsShorter:false, preparedIsLonger:true,
@@ -1014,7 +1016,7 @@ test("disabling looser passage copy keeps whole-measure Ctrl+click and disabling
     let settings = {finaleBehaviors:{partialCtrlClickCopy:false, cursorScrub:false}};
     const host = {storedSettings:() => settings, platformDragDistance:() => 8,
         previewRangeCopyAt:() => assert.fail("dialog whole-copy path reached"),
-        previewNativeAlignedCopyAt:(x,y,partial) => (calls.push([partial ? "partial" : "whole",x,y]), true),
+        previewNativeAlignedCopyAt:(x,y,partial,overlap) => (assert.equal(overlap, true), calls.push([partial ? "partial" : "whole",x,y]), true),
         commitNativeAlignedCopyAt:(x,y) => calls.push(["commit",x,y])};
     const key = (phase, modifiers, nativeFallback) => adapter.profileKey(host, {active:true,key:"Space",phase,modifiers,nativeFallback});
     for (const phase of ["override","press","release"]) {

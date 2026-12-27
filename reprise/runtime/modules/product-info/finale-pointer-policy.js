@@ -505,7 +505,9 @@ function profileNoteInputPointer(input) {
     if (behaviorEnabled(input.settings, "simpleEntryVerticalDrag") && input.inputMethod === "by-note-name"
         && input.staffGroup === "standard" && input.target === "notehead") {
         const retime = input.preparedIsShorter === true || input.preparedIsLonger === true;
-        if (!retime) return "vertical-note-drag";
+        // Keep the native same-duration chord-member toggle when a click
+        // remains stationary; a moved gesture still owns the vertical drag.
+        if (!retime) return "vertical-note-drag-or-remove-chord-note";
         if (behaviorEnabled(input.settings, "shortenExistingChord")) return "vertical-note-drag-retime";
         return "";
     }

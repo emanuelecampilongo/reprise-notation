@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <optional>
+#include <vector>
 
 #include <QPointF>
 
@@ -67,6 +68,11 @@ public:
 
     std::optional<ChordAnchor> hitChord(const QPointF& viewPosition) const;
     std::optional<RhythmAnchor> hitRhythm(const QPointF& viewPosition, qreal radiusInViewPixels, bool includeRests) const;
+    // Exact printed notehead geometry, not the native insertion segment column.
+    static mu::engraving::Note* findExactNotehead(mu::engraving::Score& score, const muse::PointF& point,
+                                                 const std::vector<mu::engraving::EngravingItem*>& hits,
+                                                 std::optional<mu::engraving::voice_idx_t> preferredVoice = {});
+    std::optional<RhythmAnchor> hitExactNotehead(const QPointF& viewPosition) const;
     std::optional<RhythmAnchor> nextRhythm(const RhythmAnchor& from, bool includeRests) const;
     bool isValid(const ChordAnchor& anchor) const;
     mu::engraving::ChordRest* resolveRhythm(const RhythmAnchor& anchor) const { return resolve(anchor); }

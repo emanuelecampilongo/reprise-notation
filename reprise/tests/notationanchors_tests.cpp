@@ -27,12 +27,15 @@
 #include "engraving/dom/inputposition.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
+#include "engraving/dom/noteval.h"
 #include "engraving/dom/page.h"
 #include "engraving/dom/segment.h"
 #include "engraving/dom/staff.h"
 #include "engraving/dom/system.h"
 #include "engraving/tests/utils/scorerw.h"
 #include "notation/internal/notationundostack.h"
+#include "notation/internal/notation.h"
+#include "global/modularity/ioc.h"
 #include "notation/internal/notationnoteinput.h"
 #include "preparedurationtransition.h"
 #include "notation/tests/mocks/notationconfigurationmock.h"
@@ -532,6 +535,239 @@ TEST_F(NotationAnchorsTests, RememberedMeasureExtentSurvivesFirstNativeClickAndR
     host.setReleasePhase();
     EXPECT_FALSE(host.selectRememberedMeasureInterval());
     EXPECT_EQ(undo->currentStateIndex(), 0u);
+}
+
+TEST_F(NotationAnchorsTests, StationaryCapturedChordMemberRemovalIsExactAndUndoable)
+{
+    auto* chord = start->chord();
+    ASSERT_EQ(chord->notes().size(), 1u);
+    auto* extra = Factory::createNote(chord);
+    extra->setTrack(chord->track());
+    extra->setNval(NoteVal(67), chord->tick());
+    undo->transaction(muse::TranslatableString("undoableAction", "Fixture chord"), [&](Transaction&) {
+        score->undoAddElement(extra);
+    });
+    ASSERT_EQ(chord->notes().size(), 2u);
+    ASSERT_EQ(chord->findNote(67), extra);
+    score->doLayout();
+    auto& cursor = score->inputState();
+    cursor.setNoteEntryMode(true);
+    cursor.setNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME);
+    cursor.setTrack(chord->track());
+    cursor.moveInputPos(chord);
+    cursor.setDuration(chord->durationType());
+    cursor.setRest(false);
+    cursor.setAccidentalType(AccidentalType::NONE);
+    ON_CALL(*notation, isMaster()).WillByDefault(Return(true));
+    const auto before = undo->currentStateIndex();
+    const auto memberPitch = extra->pitch();
+    const auto survivorPitch = start->pitch();
+    const auto duration = chord->durationType();
+    const auto endPitch = end->pitch();
+
+    Note* hitNote = nullptr;
+    ON_CALL(*interaction, hitElements(::testing::_, ::testing::_)).WillByDefault([&](const muse::PointF&, float) {
+        return hitNote ? std::vector<EngravingItem*>{hitNote} : std::vector<EngravingItem*>{};
+    });
+    GestureHost host(view, config);
+    const auto point = [](const Note* target) {
+        const auto center = target->canvasBoundingRect().center();
+        return QPointF(center.x() * 2.0, center.y() * 2.0);
+    };
+    const auto begin = [&](Note* target) {
+        hitNote = target;
+        host.open(notation);
+        const auto p = point(target);
+        QMouseEvent press(QEvent::MouseButtonPress, p, p, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        return host.beginVerticalNoteDrag(press.position().x(), press.position().y());
+    };
+    const auto finish = [&](Note* target) {
+        hitNote = target;
+        host.setReleasePhase();
+        const auto p = point(target);
+        QMouseEvent release(QEvent::MouseButtonRelease, p, p, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        return host.commitCapturedChordNoteRemoval(release.position().x(), release.position().y());
+    };
+    ASSERT_TRUE(begin(extra));
+    EXPECT_FALSE(finish(end)); // Releasing on an adjacent entry must not delete either.
+    EXPECT_FALSE(finish(extra)); // The captured operation is single-use, even on a refusal.
+    ASSERT_TRUE(begin(end));
+    EXPECT_FALSE(finish(end)); // Never delete the only note at an onset.
+    ASSERT_TRUE(begin(extra));
+    cursor.setTrack(chord->track() + 1);
+    EXPECT_FALSE(finish(extra));
+    cursor.setTrack(chord->track());
+    ASSERT_TRUE(begin(extra));
+    cursor.setNoteEntryMethod(NoteEntryMethod::REPITCH);
+    EXPECT_FALSE(finish(extra));
+    cursor.setNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME);
+    ASSERT_TRUE(begin(extra));
+    cursor.setDuration(TDuration(DurationType::V_WHOLE));
+    EXPECT_FALSE(finish(extra));
+    cursor.setDuration(duration);
+    ASSERT_TRUE(begin(extra));
+    cursor.setAccidentalType(AccidentalType::SHARP);
+    EXPECT_FALSE(finish(extra));
+    cursor.setAccidentalType(AccidentalType::NONE);
+    EXPECT_EQ(undo->currentStateIndex(), before);
+    ASSERT_EQ(chord->notes().size(), 2u);
+    EXPECT_EQ(end->pitch(), endPitch);
+
+    // The existing moved-gesture port still dispatches the native vertical drag
+    // for the original captured head rather than the stationary removal port.
+    bool dragging = false;
+    ON_CALL(*interaction, isDragStarted()).WillByDefault([&]() { return dragging; });
+    EXPECT_CALL(*interaction, startDrag(std::vector<EngravingItem*>{extra}, ::testing::_, ::testing::_))
+    .WillOnce([&](const auto&, const auto&, const auto&) { dragging = true; });
+    EXPECT_CALL(*interaction, drag(::testing::_, ::testing::_, DragMode::OnlyY));
+    EXPECT_CALL(*interaction, endDrag()).WillOnce([&]() { dragging = false; });
+    ASSERT_TRUE(begin(extra));
+    host.setReleasePhase();
+    const auto displaced = point(extra) + QPointF(0, extra->spatium() * 2.0);
+    EXPECT_TRUE(host.commitVerticalNoteDrag(displaced.x(), displaced.y(), false));
+    EXPECT_EQ(chord->notes().size(), 2u);
+    EXPECT_EQ(undo->currentStateIndex(), before);
+
+    score->select(extra, SelectType::SINGLE, chord->staffIdx());
+    ASSERT_TRUE(begin(extra));
+    ASSERT_TRUE(finish(extra));
+    ASSERT_EQ(chord->notes().size(), 1u);
+    EXPECT_EQ(chord->upNote(), start);
+    EXPECT_EQ(start->pitch(), survivorPitch);
+    EXPECT_EQ(chord->durationType(), duration);
+    EXPECT_EQ(end->pitch(), endPitch);
+    EXPECT_EQ(undo->currentStateIndex(), before + 1);
+    EXPECT_FALSE(finish(start));
+    ASSERT_TRUE(begin(start));
+    EXPECT_FALSE(finish(start));
+    EXPECT_EQ(undo->currentStateIndex(), before + 1);
+    undo->undo(nullptr);
+    EXPECT_EQ(undo->currentStateIndex(), before);
+    ASSERT_EQ(chord->notes().size(), 2u);
+    EXPECT_EQ(chord->findNote(memberPitch), extra);
+    EXPECT_EQ(chord->durationType(), duration);
+}
+
+TEST(ExactHeadDurationTests, DisplacedSecondsRetimeWholeChordAtCapturedOnset)
+{
+    const auto score = std::unique_ptr<MasterScore>(ScoreRW::readScore(
+        muse::String::fromUtf8(engraving_tests_DATA_ROOT "/../../../reprise/tests/fixtures/audition-multitrack.mscx"), true));
+    ASSERT_TRUE(score && score->nstaves() == 6);
+    auto* first = score->firstMeasure()->first(SegmentType::ChordRest);
+    ASSERT_TRUE(first && first->element(0) && first->element(0)->isChord()
+        && first->element(1) && first->element(VOICES));
+    auto* chord = toChord(first->element(0));
+    auto* otherVoice = toChordRest(first->element(1));
+    auto* otherStaff = toChordRest(first->element(VOICES));
+    auto* following = first->next(SegmentType::ChordRest)->cr(0);
+    ASSERT_TRUE(following && following->isChord());
+    const auto originalOnset = chord->tick();
+    const auto originalDuration = chord->durationType();
+    const auto originalFollowing = following->tick();
+    const auto otherVoiceDuration = otherVoice->durationType();
+    const auto otherStaffDuration = otherStaff->durationType();
+    const auto followingPitch = toChord(following)->upNote()->pitch();
+    struct ScopedNotationConfiguration {
+        const std::string module = "reprise-native-retime-test";
+        bool ownsExport = false;
+        ScopedNotationConfiguration()
+        {
+            auto* ioc = muse::modularity::globalIoc();
+            if (!ioc->resolve<INotationConfiguration>(module)) {
+                ioc->registerExport<INotationConfiguration>(module, std::make_shared<NiceMock<NotationConfigurationMock>>());
+                ownsExport = true;
+            }
+        }
+        ~ScopedNotationConfiguration()
+        {
+            if (ownsExport) muse::modularity::globalIoc()->unregister<INotationConfiguration>(module);
+        }
+    } configuration;
+    auto notation = std::make_shared<Notation>(nullptr, score->iocContext(), score.get());
+    const auto undo = notation->undoStack();
+    ASSERT_TRUE(undo && notation->interaction());
+    auto* low = chord->downNote();
+    auto* high = Factory::createNote(chord);
+    high->setTrack(chord->track());
+    high->setNval(NoteVal(low->pitch() + 2), chord->tick());
+    undo->transaction(muse::TranslatableString("undoableAction", "Fixture displaced second"), [&](Transaction&) {
+        score->undoAddElement(high);
+    });
+    score->doLayout();
+    ASSERT_EQ(chord->notes().size(), 2u);
+    ASSERT_NE(low->line(), high->line());
+    ASSERT_GT(std::abs(low->canvasBoundingRect().center().x() - high->canvasBoundingRect().center().x()), chord->spatium() * 0.1);
+    const int lowPitch = low->pitch(), highPitch = high->pitch();
+    const int lowTpc = low->tpc(), highTpc = high->tpc();
+    const auto before = undo->currentStateIndex();
+    NiceMock<ControlledViewMock> view;
+    NiceMock<NotationConfigurationMock> config;
+    ON_CALL(view, notationInteraction()).WillByDefault(Return(notation->interaction()));
+    ON_CALL(view, currentScaling()).WillByDefault(Return(2.0));
+    ON_CALL(view, toLogical(::testing::A<const QPointF&>())).WillByDefault([](const QPointF& p) {
+        return muse::PointF(p.x() * 0.5, p.y() * 0.5);
+    });
+    GestureHost host(view, config);
+    auto& cursor = score->inputState();
+    for (auto* note : { low, high }) {
+        // Put the caret on a later note to expose accidental re-targeting.
+        score->select(toChord(following)->upNote(), SelectType::SINGLE, following->staffIdx());
+        cursor.setNoteEntryMode(true);
+        cursor.setNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME);
+        cursor.setDuration(TDuration(DurationType::V_EIGHTH));
+        cursor.setRest(false);
+        cursor.setAccidentalType(AccidentalType::NONE);
+        const auto printedHead = note->canvasBoundingRect().center();
+        const auto actualHits = notation->interaction()->hitElements(printedHead, 0.5f);
+        ASSERT_EQ(NotationAnchors::findExactNotehead(*score, printedHead, actualHits, cursor.voice()), note);
+        // Even when a native hit list omits the note, the real layout gives the
+        // same exact printed head and onset rather than an insertion segment.
+        ASSERT_EQ(NotationAnchors::findExactNotehead(*score, printedHead, {}, cursor.voice()), note);
+        const QPointF screen(printedHead.x() * 2.0, printedHead.y() * 2.0);
+        QMouseEvent press(QEvent::MouseButtonPress, screen, screen, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, screen, screen, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        host.open(notation);
+        ASSERT_TRUE(host.beginVerticalNoteDrag(press.position().x(), press.position().y()));
+        host.setReleasePhase();
+        ASSERT_TRUE(host.commitVerticalNoteDrag(release.position().x(), release.position().y(), true));
+        EXPECT_EQ(chord->tick(), originalOnset);
+        EXPECT_EQ(chord->durationType(), TDuration(DurationType::V_EIGHTH));
+        ASSERT_EQ(chord->notes().size(), 2u);
+        EXPECT_EQ(low->pitch(), lowPitch);
+        EXPECT_EQ(high->pitch(), highPitch);
+        EXPECT_EQ(low->tpc(), lowTpc);
+        EXPECT_EQ(high->tpc(), highTpc);
+        auto* gap = score->tick2segment(originalOnset + Fraction(1, 8), false, SegmentType::ChordRest);
+        ASSERT_TRUE(gap && gap->element(0) && gap->element(0)->isRest());
+        EXPECT_EQ(toChordRest(gap->element(0))->ticks(), Fraction(1, 8));
+        EXPECT_EQ(following->tick(), originalFollowing);
+        EXPECT_EQ(toChord(following)->upNote()->pitch(), followingPitch);
+        EXPECT_EQ(otherVoice->durationType(), otherVoiceDuration);
+        EXPECT_EQ(otherStaff->durationType(), otherStaffDuration);
+        EXPECT_EQ(otherVoice->tick(), originalOnset);
+        EXPECT_EQ(otherStaff->tick(), originalOnset);
+        EXPECT_EQ(cursor.track(), chord->track());
+        EXPECT_EQ(cursor.segment(), chord->segment());
+        EXPECT_EQ(cursor.accidentalType(), AccidentalType::NONE);
+        EXPECT_EQ(undo->currentStateIndex(), before + 1);
+        undo->undo(nullptr);
+        score->doLayout();
+        EXPECT_EQ(chord->durationType(), originalDuration);
+        EXPECT_EQ(undo->currentStateIndex(), before);
+        EXPECT_FALSE(score->tick2segment(originalOnset + Fraction(1, 8), false, SegmentType::ChordRest));
+    }
+    // Outside printed heads the edit hook admits no capture: an ordinary new
+    // pitch at another staff height still belongs to native note entry.
+    cursor.setNoteEntryMode(true);
+    cursor.setNoteEntryMethod(NoteEntryMethod::BY_NOTE_NAME);
+    cursor.setTrack(chord->track());
+    cursor.setSegment(chord->segment());
+    cursor.setDuration(originalDuration);
+    const auto point = muse::PointF(chord->segment()->canvasPos().x(), high->canvasBoundingRect().center().y() - chord->spatium() * 2.0);
+    EXPECT_EQ(NotationAnchors::findExactNotehead(*score, point, notation->interaction()->hitElements(point, 0.5f), cursor.voice()), nullptr);
+    host.open(notation);
+    EXPECT_FALSE(host.beginVerticalNoteDrag(point.x() * 2.0, point.y() * 2.0));
+    EXPECT_EQ(undo->currentStateIndex(), before);
 }
 
 TEST_F(NotationAnchorsTests, DurationHandoffSwitchesInputMethodWithoutEditingSelectedNote)

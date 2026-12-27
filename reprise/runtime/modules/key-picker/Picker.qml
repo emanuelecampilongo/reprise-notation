@@ -26,7 +26,9 @@ Item {
     readonly property bool atonal: selected === choices.length
     property string status: ""
     readonly property int measureCount: scoreEdits?.keyMeasureCount() ?? 0
-    readonly property var transposeContext: typeof scoreEdits?.selectedKeyTransposeContext === "function"
+    readonly property var transposeContext: typeof scoreEdits?.selectedKeyTransposeContextWithPolicy === "function"
+                                             ? scoreEdits.selectedKeyTransposeContextWithPolicy(true, true)
+                                             : typeof scoreEdits?.selectedKeyTransposeContext === "function"
                                              ? scoreEdits.selectedKeyTransposeContext() : ({})
     readonly property bool fullTransposeAvailable: measureCount > 0
         && (transposeContext.available ?? scoreEdits?.canTransposeSelectedKey() ?? false)
@@ -70,6 +72,20 @@ Item {
         "Enable all voices and notes in the selection filter to transpose this passage.": "Per trasporre il passaggio, abilita tutte le voci e le note nel filtro di selezione.",
         "This passage has linked parts that cannot be transposed safely by this operation.": "Il passaggio contiene parti collegate che questa operazione non può trasporre in sicurezza.",
         "The selection or score changed. Open the picker again.": "La selezione o la partitura è cambiata. Riapri il selettore.",
+        "The selected interval does not align with complete measures.": "L'intervallo selezionato non coincide con battute intere.",
+        "The passage contains linked staves that cannot be changed safely.": "Il passaggio contiene righi collegati che non si possono modificare in sicurezza.",
+        "A staff has no valid instrument in this passage.": "Un rigo non ha uno strumento valido in questo passaggio.",
+        "An instrument change occurs at the first measure of this interval.": "Un cambio di strumento coincide con l'inizio dell'intervallo.",
+        "An instrument change occurs within this interval.": "L'intervallo contiene un cambio di strumento.",
+        "An instrument change occurs at the right boundary of this interval.": "Un cambio di strumento coincide con la fine dell'intervallo.",
+        "The passage contains a collapsed multimeasure rest. Expand multimeasure rests before changing key.": "Il passaggio contiene una pausa multipla compressa. Espandi le pause multiple prima di cambiare tonalit\u00e0.",
+        "A staff changes between pitched and unpitched notation in this passage.": "Nel passaggio un rigo cambia tra notazione intonata e non intonata.",
+        "A key signature at the start or end of this interval cannot be restored safely.": "Una delle armature ai confini dell'intervallo non si pu\u00f2 ripristinare in sicurezza.",
+        "This interval contains an internal key change.": "L'intervallo contiene un cambio di tonalit\u00e0 interno.",
+        "An instrument-derived key signature would need to be rewritten.": "L'operazione modificherebbe un'armatura derivata da un cambio di strumento.",
+        "The passage has no pitched staves.": "Il passaggio non contiene righi intonati.",
+        "The passage contains an independently keyed sounding staff, or no common sounding reference key.": "Il passaggio contiene un rigo con note in una tonalit\u00e0 indipendente, o non ha una tonalit\u00e0 di riferimento comune.",
+        "Independent key signatures on staves without notes in this passage are preserved.": "Le armature indipendenti dei righi senza note in questo passaggio restano invariate.",
         "This interval is not supported. Select complete measures with no internal key or instrument changes in the main score.": "Intervallo non supportato. Nella partitura principale, seleziona battute intere senza cambi interni di tonalità o di strumento.",
         "This selection cannot be transposed as a whole.": "Non è possibile trasporre la selezione per intero.",
         "A tie crosses the selection boundary. Nothing was changed.": "Una legatura di valore attraversa il confine della selezione. Non è stato modificato nulla.",
@@ -77,6 +93,11 @@ Item {
         "Cancel": "Annulla"
     })
     function tr(text) { return /^it(?:[-_]|$)/i.test(languageTag) ? italian[text] || text : text }
+    function withPreservedKeys(text) {
+        return (transposeContext.preservedKeyStaffCount ?? 0) > 0
+            ? text + " " + tr("Independent key signatures on staves without notes in this passage are preserved.")
+            : text
+    }
     function transposeExplanation() {
         if (atonal) return tr("Transposition is not available for an atonal key signature.")
         if (fullTransposeAvailable) {
@@ -87,11 +108,11 @@ Item {
                              : "Transpose notes across all pitched staves for the selected %1 complete measures. Chord symbols are unchanged."
                     : single ? "Transpose notes across all pitched staves from this measure to the next key change or the end of the score (one measure). Chord symbols are unchanged."
                              : "Transpose notes across all pitched staves from this measure to the next key change or the end of the score (%1 measures). Chord symbols are unchanged."
-                return single ? tr(description) : tr(description).arg(transposeContext.measureCount)
+                return withPreservedKeys(single ? tr(description) : tr(description).arg(transposeContext.measureCount))
             }
-            return tr(measureCount === 1
+            return withPreservedKeys(tr(measureCount === 1
                       ? "With this option on, notes are transposed up to the next key change or the end of the score. Chord symbols are unchanged."
-                      : "Chord symbols are unchanged.")
+                      : "Chord symbols are unchanged."))
         }
         const reason = transposeContext.reason
         if (reason === "requires-all-staves")
@@ -100,6 +121,22 @@ Item {
             return tr("Enable all voices and notes in the selection filter to transpose this passage.")
         if (reason === "boundary-tie")
             return tr("A tie crosses the selection boundary. Nothing was changed.")
+        const structuralReasons = ({
+            "invalid-span": "The selected interval does not align with complete measures.",
+            "linked-staff": "The passage contains linked staves that cannot be changed safely.",
+            "missing-instrument": "A staff has no valid instrument in this passage.",
+            "instrument-at-start": "An instrument change occurs at the first measure of this interval.",
+            "instrument-inside": "An instrument change occurs within this interval.",
+            "instrument-at-end": "An instrument change occurs at the right boundary of this interval.",
+            "multi-measure-rest": "The passage contains a collapsed multimeasure rest. Expand multimeasure rests before changing key.",
+            "percussion-change": "A staff changes between pitched and unpitched notation in this passage.",
+            "unsupported-key": "A key signature at the start or end of this interval cannot be restored safely.",
+            "internal-key-change": "This interval contains an internal key change.",
+            "derived-restore": "An instrument-derived key signature would need to be rewritten.",
+            "no-pitched-staves": "The passage has no pitched staves.",
+            "independent-active-key": "The passage contains an independently keyed sounding staff, or no common sounding reference key."
+        })
+        if (structuralReasons[reason]) return tr(structuralReasons[reason])
         if (reason === "unsupported-span")
             return tr("This interval is not supported. Select complete measures with no internal key or instrument changes in the main score.")
         if (reason === "linked-parts")
@@ -272,6 +309,10 @@ Item {
                     const status = root.atonal
                                  ? edits?.changeSelectedAtonalKey(value?.cancellationNaturals !== false,
                                                                  value?.doubleBarline !== false) ?? "stale"
+                                 : typeof edits?.changeSelectedConcertKeyWithPolicy === "function"
+                                 ? edits.changeSelectedConcertKeyWithPolicy(root.choices[root.selected], transposeNotes,
+                                                                            value?.cancellationNaturals !== false,
+                                                                            value?.doubleBarline !== false, true, true)
                                  : typeof edits?.changeSelectedConcertKeyWithAppearance === "function"
                                  ? edits.changeSelectedConcertKeyWithAppearance(root.choices[root.selected], transposeNotes,
                                                                                 value?.cancellationNaturals !== false,

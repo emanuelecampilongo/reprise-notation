@@ -69,16 +69,17 @@ static std::optional<StaffClipboardDetails> staffClipboardDetails(const muse::By
     return StaffClipboardDetails { length, stretch, static_cast<size_t>(staves) };
 }
 
-static bool fitsCopyTarget(const CopyArea& source, const CopyArea& target, Fraction scoreEnd, size_t scoreStaves)
+static bool fitsCopyTarget(const CopyArea& source, const CopyArea& target, Fraction scoreEnd, size_t scoreStaves,
+                           bool allowOverlap = false)
 {
     if (!inScore(source, scoreEnd, scoreStaves) || !inScore(target, scoreEnd, scoreStaves)
-        || source.length != target.length || source.staves != target.staves) {
+        || source.length != target.length || source.staves != target.staves || source == target) {
         return false;
     }
 
     const bool overlapsTicks = source.tick < target.tick + target.length && target.tick < source.tick + source.length;
     const bool overlapsStaves = source.staff < target.staff + target.staves && target.staff < source.staff + source.staves;
-    return !(overlapsTicks && overlapsStaves);
+    return allowOverlap || !(overlapsTicks && overlapsStaves);
 }
 
 std::optional<CopyArea> copyableMeasureRange(const mu::notation::INotationPtr& notation, CopyAlignment alignment)
@@ -272,7 +273,7 @@ std::optional<CopyArea> nativeCopyableRange(const mu::notation::INotationPtr& no
 }
 
 std::optional<CopyArea> nativeAlignedCopyTargetAt(const Score& score, const CopyArea& source,
-                                                  const muse::PointF& position)
+                                                  const muse::PointF& position, bool allowOverlap)
 {
     if (!inScore(source, score.endTick(), score.nstaves())) return {};
     Measure* measure = nullptr;
@@ -285,7 +286,7 @@ std::optional<CopyArea> nativeAlignedCopyTargetAt(const Score& score, const Copy
     // The aligned gesture must never silently use a different start tick.
     if (tick >= measure->endTick()) return {};
     const CopyArea target{tick, source.length, staff, source.staves};
-    if (!fitsCopyTarget(source, target, score.endTick(), score.nstaves())) return {};
+    if (!fitsCopyTarget(source, target, score.endTick(), score.nstaves(), allowOverlap)) return {};
     for (int i = 0; measure && i < 128; ++i, measure = measure->nextMeasure()) {
         if (measure->endTick() >= target.tick + target.length) return target;
     }
@@ -293,16 +294,18 @@ std::optional<CopyArea> nativeAlignedCopyTargetAt(const Score& score, const Copy
 }
 
 bool dropNativeAlignedCopy(const mu::notation::INotationPtr& notation, const CopyArea& source,
-                           const CopyArea& target, const muse::PointF& position, CopyAlignment alignment)
+                           const CopyArea& target, const muse::PointF& position, CopyAlignment alignment, bool allowOverlap)
 {
     if (nativeCopyableRange(notation, alignment) != std::optional(source)) return false;
     const auto* score = notation->elements()->msScore();
-    if (nativeAlignedCopyTargetAt(*score, source, position) != std::optional(target)) return false;
+    if (nativeAlignedCopyTargetAt(*score, source, position, allowOverlap) != std::optional(target)) return false;
     if (alignment == CopyAlignment::WholeMeasures) {
         const auto* end = score->tick2measure(target.tick + target.length - Fraction::fromTicks(1));
         if (!end || end->endTick() != target.tick + target.length) return false;
     }
     const auto interaction = notation->interaction();
+    // Snapshot the complete source before native paste can replace any part of
+    // it. Overlap is safe for an explicitly authorized copy, never a move.
     const auto data = interaction->selection()->mimeData();
     constexpr size_t MAX_BYTES = 16 * 1024 * 1024;
     if (data.empty() || data.size() > MAX_BYTES

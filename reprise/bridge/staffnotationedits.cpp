@@ -605,6 +605,13 @@ int StaffNotationEdits::keyMeasureCount() const
 
 QVariantMap StaffNotationEdits::selectedKeyTransposeContext() const
 {
+    return selectedKeyTransposeContextWithPolicy(false, false);
+}
+
+QVariantMap StaffNotationEdits::selectedKeyTransposeContextWithPolicy(bool allowExplicitBoundaryInstrumentChange,
+                                                                      bool preserveIndependentSilentKeys) const
+{
+    const KeyTransposeOptions options{allowExplicitBoundaryInstrumentChange, preserveIndependentSilentKeys};
     const auto notation = m_state->resolve();
     if (!notation) return {};
     auto* score = notation->elements()->msScore();
@@ -624,19 +631,41 @@ QVariantMap StaffNotationEdits::selectedKeyTransposeContext() const
     } else if (boundary) {
         for (auto* bar = measure; bar && bar->tick() < *boundary; bar = bar->nextMeasure()) ++count;
     }
+    auto issue = KeyRangeIssue::None;
+    int preservedKeyStaffCount = 0;
     const auto result = bounded && wholeMeasureInterval(notation, m_state->allowSingleMeasure) == interval
-        ? keyTransposeIntervalResult(*score, interval->start, interval->end)
-        : !bounded && boundary ? keyTransposeSpanResult(*score, measure->tick(), *boundary)
+        ? keyTransposeIntervalResult(*score, interval->start, interval->end, &issue, options, &preservedKeyStaffCount)
+        : !bounded && boundary ? keyTransposeSpanResult(*score, measure->tick(), *boundary, &issue, options, &preservedKeyStaffCount)
                               : KeyRangeResult::TransposeUnavailable;
     const bool available = result == KeyRangeResult::Applied;
     if (available) reason = QStringLiteral("available");
     else if (reason == QStringLiteral("unavailable")) {
         if (!score->masterScore()->excerpts().empty()) reason = QStringLiteral("linked-parts");
         else if (result == KeyRangeResult::BoundaryTie) reason = QStringLiteral("boundary-tie");
-        else if (result == KeyRangeResult::Unsupported) reason = QStringLiteral("unsupported-span");
+        else {
+            switch (issue) {
+            case KeyRangeIssue::InvalidSpan: reason = QStringLiteral("invalid-span"); break;
+            case KeyRangeIssue::LinkedStaff: reason = QStringLiteral("linked-staff"); break;
+            case KeyRangeIssue::MissingInstrument: reason = QStringLiteral("missing-instrument"); break;
+            case KeyRangeIssue::InstrumentAtStart: reason = QStringLiteral("instrument-at-start"); break;
+            case KeyRangeIssue::InstrumentInside: reason = QStringLiteral("instrument-inside"); break;
+            case KeyRangeIssue::InstrumentAtEnd: reason = QStringLiteral("instrument-at-end"); break;
+            case KeyRangeIssue::MultiMeasureRest: reason = QStringLiteral("multi-measure-rest"); break;
+            case KeyRangeIssue::PercussionChange: reason = QStringLiteral("percussion-change"); break;
+            case KeyRangeIssue::UnsupportedKey: reason = QStringLiteral("unsupported-key"); break;
+            case KeyRangeIssue::InternalKeyChange: reason = QStringLiteral("internal-key-change"); break;
+            case KeyRangeIssue::DerivedRestore: reason = QStringLiteral("derived-restore"); break;
+            case KeyRangeIssue::NoPitchedStaves: reason = QStringLiteral("no-pitched-staves"); break;
+            case KeyRangeIssue::IndependentActiveKey: reason = QStringLiteral("independent-active-key"); break;
+            case KeyRangeIssue::None:
+                if (result == KeyRangeResult::Unsupported) reason = QStringLiteral("unsupported-span");
+                break;
+            }
+        }
     }
     return {{QStringLiteral("available"), available}, {QStringLiteral("bounded"), bounded},
-            {QStringLiteral("measureCount"), count}, {QStringLiteral("reason"), reason}};
+            {QStringLiteral("measureCount"), count}, {QStringLiteral("reason"), reason},
+            {QStringLiteral("preservedKeyStaffCount"), preservedKeyStaffCount}};
 }
 
 bool StaffNotationEdits::canTransposeSelectedKey() const
@@ -662,7 +691,14 @@ QString StaffNotationEdits::changeSelectedConcertKey(int fifths, bool transposeN
 
 QString StaffNotationEdits::changeSelectedConcertKeyWithAppearance(int fifths, bool transposeNotes, bool naturals, bool doubleBarline)
 {
+    return changeSelectedConcertKeyWithPolicy(fifths, transposeNotes, naturals, doubleBarline, false, false);
+}
+
+QString StaffNotationEdits::changeSelectedConcertKeyWithPolicy(int fifths, bool transposeNotes, bool naturals, bool doubleBarline,
+                                                               bool allowExplicitBoundaryInstrumentChange, bool preserveIndependentSilentKeys)
+{
     const KeyChangeAppearance appearance {naturals, doubleBarline};
+    const KeyTransposeOptions options{allowExplicitBoundaryInstrumentChange, preserveIndependentSilentKeys};
     const auto notation = m_state->resolve();
     if (!notation || fifths < -7 || fifths > 7 || !keyMeasureCount()) {
         return QStringLiteral("stale");
@@ -672,7 +708,7 @@ QString StaffNotationEdits::changeSelectedConcertKeyWithAppearance(int fifths, b
     if (m_state->interval) {
         result = changeBoundedConcertKey(*notation->undoStack(), *score,
                                          m_state->interval->start, m_state->interval->end,
-                                         static_cast<Key>(fifths), transposeNotes, appearance);
+                                         static_cast<Key>(fifths), transposeNotes, appearance, options);
     } else if (!transposeNotes) {
         return setScoreKeySignatureWithAppearance(fifths, appearance) ? QStringLiteral("applied") : QStringLiteral("unsupported");
     } else {
@@ -680,7 +716,7 @@ QString StaffNotationEdits::changeSelectedConcertKeyWithAppearance(int fifths, b
         if (!measure) return QStringLiteral("stale");
         const auto start = measure->tick();
         const auto end = nextConcertKeyBoundary(*score, start);
-        if (end) result = changeConcertKeySpan(*notation->undoStack(), *score, start, *end, static_cast<Key>(fifths), appearance);
+        if (end) result = changeConcertKeySpan(*notation->undoStack(), *score, start, *end, static_cast<Key>(fifths), appearance, options);
     }
     switch (result) {
     case KeyRangeResult::Applied: return QStringLiteral("applied");

@@ -18,7 +18,7 @@ const policy = create({
         const settings = portSettings(host);
         if (!behaviorEnabled(settings, "measureCopyGestures")) return null;
         const accepted = action === "copy"
-            ? host.previewNativeAlignedCopyAt(x, y, behaviorEnabled(settings, "partialCtrlClickCopy"))
+            ? host.previewNativeAlignedCopyAt(x, y, behaviorEnabled(settings, "partialCtrlClickCopy"), true)
             : action === "filtered" ? host.previewFilteredRangeCopyAt(x, y) : host.previewRangeCopyAt(x, y);
         return accepted ? {x, y} : null;
     },
