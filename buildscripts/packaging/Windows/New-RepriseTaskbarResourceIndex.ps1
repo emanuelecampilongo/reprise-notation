@@ -20,7 +20,14 @@ $id=$m.Package.Identity.Name
 if($id -ne 'EmanueleCampilongo.RepriseNotation'){throw "Unexpected identity: $id"}
 $app=$m.Package.Applications.Application
 if($app.Id -ne 'RepriseNotation' -or $app.VisualElements.Square44x44Logo -ne 'Assets\Logo44.png'){throw 'Unexpected application contract'}
-$baseNames=@('Logo150.png','Logo44.png','Logo50.png','mscx.png','mscz.png','RepriseAppIcon.ico')
+# Index only PNG resources. Including the desktop-shortcut ICO makes Windows
+# serialize an indirect ms-resource icon reference that can render as a blank page.
+# The ICO must remain in the final package as an ordinary file.
+$shortcut=@($m.SelectNodes('//*[local-name()="Shortcut"]'))
+if($shortcut.Count -ne 1 -or $shortcut[0].Icon -ne 'Assets\RepriseAppIcon.ico'){throw 'Unexpected desktop shortcut icon'}
+$shortcutIcon=Join-Path $base $shortcut[0].Icon
+if(-not (Test-Path -LiteralPath $shortcutIcon -PathType Leaf)){throw 'Missing desktop shortcut ICO'}
+$baseNames=@('Logo150.png','Logo44.png','Logo50.png','mscx.png','mscz.png')
 $expected=@{}
 foreach($n in 16,20,24,30,32,36,40,48,60,64,72,80,96,256){foreach($f in '','UNPLATED','LIGHTUNPLATED'){$suffix=if($f){'_altform-'+$f.ToLowerInvariant()}else{''};$expected["Logo44.targetsize-${n}${suffix}.png"]=@{TargetSize=[string]$n;AlternateForm=$f}}}
 $actual=@(Get-ChildItem -LiteralPath $variants -File | Select-Object -ExpandProperty Name)
@@ -43,13 +50,13 @@ if($LASTEXITCODE){throw "dump $LASTEXITCODE"}
 $maps=@($d.SelectNodes('//ResourceMap'))
 if($maps.Count -ne 1 -or $maps[0].name -ne $id -or $maps[0].primary -ne 'true'){throw 'Unexpected resource map'}
 $nodes=@($maps[0].SelectNodes('ResourceMapSubtree[@name="Files"]/ResourceMapSubtree[@name="Assets"]/NamedResource'))
-if($nodes.Count -ne 6 -or @(Compare-Object $baseNames @($nodes|ForEach-Object{$_.name})).Count){throw 'Unexpected asset resources'}
-if(@($maps[0].SelectNodes('.//NamedResource')).Count -ne 7){throw 'Unexpected named resources'}
+if($nodes.Count -ne 5 -or @(Compare-Object $baseNames @($nodes|ForEach-Object{$_.name})).Count){throw 'Unexpected asset resources'}
+if(@($maps[0].SelectNodes('.//NamedResource')).Count -ne 6){throw 'Unexpected named resources'}
 $logo=$nodes|Where-Object {$_.name -eq 'Logo44.png'}
 $candidates=@($logo.SelectNodes('Candidate'))
 if($candidates.Count -ne 43 -or @($candidates | Where-Object {$_.Value -eq 'Assets\Logo44.png'}).Count -ne 1){throw 'Missing base or variant candidates'}
 $seen=@{}
 foreach($c in $candidates){if($c.type -ne 'Path'){throw 'Candidate must be a path'}; $rel=[string]$c.Value;if($rel -eq 'Assets\Logo44.png'){if(@($c.SelectNodes('QualifierSet/Qualifier')).Count -ne 0){throw 'Base candidate is not neutral'};continue};$name=[IO.Path]::GetFileName($rel);if($rel -ne "Assets\$name" -or -not $expected.ContainsKey($name) -or $seen.ContainsKey($name)){throw "Unexpected or duplicate candidate $rel"};$q=@{};foreach($qual in $c.SelectNodes('QualifierSet/Qualifier')){$q[$qual.name]=[string]$qual.value};$ex=$expected[$name];if($q.TargetSize -ne $ex.TargetSize -or [string]$q.AlternateForm -ne $ex.AlternateForm -or $q.Count -ne $(if($ex.AlternateForm){2}else{1})){throw "Qualifier mismatch $rel"};$seen[$name]=$true}
 if($seen.Count -ne 42){throw 'Incomplete candidate coverage'}
-[ordered]@{PackageIdentity=$id;ManifestSha256=(Get-FileHash $manifest).Hash;ResourceMap=$maps[0].name;NamedResources=7;Logo44Candidates=43;TargetSizeCandidates=$seen.Count;ResourcesPriSha256=(Get-FileHash "$out\resources.pri").Hash;BaseFilesByteIdentical=$true;MakePriVersion=(Get-Item $MakePri).VersionInfo.FileVersion;VariantFiles=@($actual|Sort-Object)}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath "$out\resource-index-audit.json" -Encoding UTF8
-Write-Output 'PASS: 42 qualified candidates + one neutral base; 7 named resources; exact package identity; unchanged base files.'
+[ordered]@{PackageIdentity=$id;ManifestSha256=(Get-FileHash $manifest).Hash;ResourceMap=$maps[0].name;NamedResources=6;DesktopShortcutIconIndexed=$false;DesktopShortcutIconSha256=(Get-FileHash -LiteralPath $shortcutIcon).Hash;Logo44Candidates=43;TargetSizeCandidates=$seen.Count;ResourcesPriSha256=(Get-FileHash "$out\resources.pri").Hash;BaseFilesByteIdentical=$true;MakePriVersion=(Get-Item $MakePri).VersionInfo.FileVersion;VariantFiles=@($actual|Sort-Object)}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath "$out\resource-index-audit.json" -Encoding UTF8
+Write-Output 'PASS: 42 qualified candidates + one neutral base; 6 named resources; desktop shortcut ICO excluded from PRI; exact package identity; unchanged base files.'
