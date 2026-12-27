@@ -8,6 +8,8 @@ Start with the bundle manifest. An action specifies its title, script and where 
 
 **API availability.** The Reprise-registered JavaScript module is MuseApi.NotationGestures. The stock framework modules remain upstream APIs. The methods on editor objects and pointer callbacks are separate injected contracts, not separately require-able global APIs. Registration does not mean unrestricted access: trusted installed API2 scope, live enabled state, matching canonical manifest and declared local file matter. The ordinary Info form requires no tool privileges. A copied URI, user folder or hand-built manifest does not authorize privileged commands.
 
+The installed product declares `contributes.initialActivation: [{enabled: true}]`. The native registry applies this generic default only for an unambiguous, non-legacy bundle from the installed extension directory when no stored choice exists. User-installed extensions cannot enable themselves with this declaration; an explicit disable is retained on reload, restart, and upgrade. This is activation only, not a privilege grant.
+
 Read the [source-derived entry-point inventory](api-index.md) alongside the runnable bundle examples below. It distinguishes exported methods from internal QML/gesture hosts.
 
 ## 2. Add a labelled action without editing a native toolbar

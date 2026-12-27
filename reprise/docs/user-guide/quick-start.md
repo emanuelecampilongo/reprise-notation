@@ -4,6 +4,8 @@
 
 ## Quick start: the first five minutes
 
+The bundled **Reprise Notation Plugin** is enabled on a fresh installation. If you explicitly disable it in **Home > Plugins**, Reprise remembers that choice; you can enable it again on the same page.
+
 1. Open a copy of a score on the **Notation** page. Find the separate Reprise toolbar; keep the native note-input controls visible too.
 2. Start in **Selection**. Click one note and verify that the score highlights it. Activate **Articulations**, open its picker, choose an accent, and confirm.
 3. Inspect the score. If the mark is wrong, use **Ctrl+Z**. If the picker is still open and nothing has changed, cancel it instead.

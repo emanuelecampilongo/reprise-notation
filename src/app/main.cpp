@@ -29,6 +29,9 @@
 #include <QSslSocket>
 
 #include "appfactory.h"
+#if defined(Q_OS_WIN) && defined(MUE_BUILD_REPRISE_BRIDGE)
+#include "../../reprise/product/windowsdesktopshortcut.h"
+#endif
 #include "internal/commandlineparser.h"
 #include "global/iapplication.h"
 
@@ -187,6 +190,12 @@ int main(int argc, char** argv)
     if (qobject_cast<QApplication*>(qapp)) {
         QGuiApplication::setApplicationDisplayName(MUSE_APP_NAME_HUMAN_READABLE);
         QApplication::setWindowIcon(QIcon(QStringLiteral(":/resources/appIcon.png")));
+#if defined(Q_OS_WIN) && defined(MUE_BUILD_REPRISE_BRIDGE)
+        if (opt->runMode == IApplication::RunMode::GuiApp) {
+            // Installer integration only: repair an existing package link before a window is shown.
+            reprise::repairPackagedDesktopShortcut();
+        }
+#endif
     }
 
     // Setup application

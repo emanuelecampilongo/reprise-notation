@@ -31,6 +31,7 @@ function alter(root, module, edit) {
 test("one identity, distinct action codes and one included settings contribution", () => {
     const { manifest, settingsSections, preferencesUi } = composePlan(source);
     assert.equal(manifest.uri, "extension://reprise/product");
+    assert.deepEqual(manifest.contributes.initialActivation, [{enabled: true}]);
     assert.equal(manifest.category, undefined, "Do not repeat the bundle title as a menu category");
     assert.equal(new Set(manifest.actions.map(a => a.code)).size, manifest.actions.length);
     for (const name of ["clef", "meter", "key", "volta"]) {
@@ -196,4 +197,21 @@ test("rejects duplicate IDs, unsafe labels and paths, and declarations from inte
     restore();
     alter(root, "speed-entry", m => m.shortcutPresets = [{...original}]);
     assert.throws(() => composePlan(root), /Individual pilot modules cannot supply/);
+});
+
+
+test("requires exactly one initial activation declaration from the consolidated product", t => {
+    const root = fixture(t);
+    const reject = edit => {
+        alter(root, "product-info", m => edit(m.contributes));
+        assert.throws(() => composePlan(root), /Invalid initial activation declaration/);
+    };
+    reject(c => { delete c.initialActivation; });
+    reject(c => { c.initialActivation = [{enabled: false}]; });
+    reject(c => { c.initialActivation = [{enabled: "true"}]; });
+    reject(c => { c.initialActivation = [{enabled: true, extra: true}]; });
+    reject(c => { c.initialActivation = [{enabled: true}, {enabled: true}]; });
+    alter(root, "product-info", m => { m.contributes.initialActivation = [{enabled: true}]; });
+    alter(root, "clef-picker", m => { m.contributes = {initialActivation: [{enabled: true}]}; });
+    assert.throws(() => composePlan(root), /separate explicit review/);
 });

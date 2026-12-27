@@ -109,6 +109,7 @@ QString ScopedEditorOffer::createRepriseDesktopShortcut() const
         return muse::qtrc("reprise/desktop-shortcut", "Reprise Notation shortcut created on your desktop.");
     case DesktopShortcutStatus::Updated:
         return muse::qtrc("reprise/desktop-shortcut", "Reprise Notation shortcut updated on your desktop.");
+    case DesktopShortcutStatus::NoRepairNeeded:
     case DesktopShortcutStatus::AlreadyPresent:
         return muse::qtrc("reprise/desktop-shortcut", "The Reprise Notation shortcut is already on your desktop.");
     case DesktopShortcutStatus::NameConflict:

@@ -24,6 +24,7 @@
     }
   ],
   "contributes": {
+    "initialActivation": [{ "enabled": true }],
     "leftRectangleSelection": [{ "behavior": "rectangle", "setting": "finaleBehaviors.leftRectangleSelection" }],
     "rightRectangleSelection": [{ "behavior": "rectangle", "setting": "finaleBehaviors.rightRectangleSelection" }],
     "toolEscape": [{ "behavior": "release-and-clear", "setting": "finaleBehaviors.escapeToSelection" }],

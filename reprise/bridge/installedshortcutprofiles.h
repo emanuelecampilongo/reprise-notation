@@ -24,8 +24,6 @@ public:
     using View = muse::shortcuts::ExternalPresetView;
     using Rows = muse::shortcuts::ShortcutList;
 
-    bool claimFirstProfileInitialization() { return !std::exchange(m_firstProfileInitialized, true); }
-
     void bind(const void* contextMarker, const std::shared_ptr<Registry>& registry, const QString& installedRoot)
     {
         if (!contextMarker || !registry || installedRoot.isEmpty()) return;
@@ -238,7 +236,6 @@ private:
     }
 
     std::map<const void*, Bound> m_registries;
-    bool m_firstProfileInitialized = false;
     muse::async::Notification m_changed;
 };
 }

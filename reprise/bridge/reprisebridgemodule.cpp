@@ -1593,17 +1593,9 @@ public:
             const auto root = QDir(configuration->appDataPath().toQString()).canonicalPath();
             const auto expected = QDir(root).filePath(QStringLiteral("extensions/") + QString::fromLatin1(installedProduct.folder));
             if (!root.isEmpty() && QDir(expected).canonicalPath() == expected) {
-                const muse::Uri productUri(installedProduct.uri);
-                if (configuration->startedWithNewUserProfile() && registry->exists(productUri)
-                    && m_shortcutProfiles->claimFirstProfileInitialization() && !registry->isEnabled(productUri)) {
-                    const auto manifest = registry->manifest(productUri);
-                    const auto entries = discoverNamedPresets(QString::fromLatin1(installedProduct.uri),
-                                                             manifest.path.toQString(), true, {expected});
-                    if (manifest.isValid() && !manifest.isRemovable
-                        && std::any_of(entries.cbegin(), entries.cend(), [](const auto& entry) { return entry.initialDefault; })) {
-                        registry->setEnabled(productUri, true);
-                    }
-                }
+                // Activation is resolved by the installed bundle's generic
+                // declaration in ExtensionsRegister. Shortcut profile discovery
+                // must not change explicit user activation choices.
                 m_shortcutProfiles->bind(this, registry, expected);
             }
         }

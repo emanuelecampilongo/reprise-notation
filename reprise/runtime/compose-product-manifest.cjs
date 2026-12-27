@@ -32,7 +32,7 @@ function readManifest(root, folder) {
     assert.ok(["form", "macros"].includes(manifest.type));
     assert.ok(Array.isArray(manifest.actions) && manifest.actions.length);
     assert.ok(!manifest.contributes || (folder === product && Object.keys(manifest.contributes).every(
-        key => ["toolbarIcons", "toolbarLabels", "toolbarLayout", "toolbarDividers", "measureContextMenu", "measureContextPolicy", "toolEscape", "pointerOnNoteInput", "noteInputMarkTarget", "toolbarVisibility", "leftRectangleSelection", "rightRectangleSelection"].includes(key))),
+        key => ["initialActivation", "toolbarIcons", "toolbarLabels", "toolbarLayout", "toolbarDividers", "measureContextMenu", "measureContextPolicy", "toolEscape", "pointerOnNoteInput", "noteInputMarkTarget", "toolbarVisibility", "leftRectangleSelection", "rightRectangleSelection"].includes(key))),
         "Product contributions need a separate explicit review");
     return manifest;
 }
@@ -245,7 +245,10 @@ function composePlan(sourceModules) {
             rectanglePolicies[name] = rows;
         }
     }
+    const initialActivation = identity.contributes?.initialActivation;
+    assert.deepEqual(initialActivation, [{enabled: true}], "Invalid initial activation declaration");
     output.contributes = {
+        initialActivation,
         ...rectanglePolicies,
         toolEscape,
         scoreDisplayColors: require("./modules/product-info/score-display-colors.js").rules(),

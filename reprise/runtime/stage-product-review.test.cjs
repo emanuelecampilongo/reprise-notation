@@ -54,6 +54,7 @@ test("puts the approved cover in a final staging bundle only", t => {
     const manifest = JSON.parse(fs.readFileSync(path.join(bundle, "manifest.json")));
     assert.equal(manifest.thumbnail, "product-info/Thumbnail.png");
     assert.equal(manifest.type, "macros");
+    assert.deepEqual(manifest.contributes.initialActivation, [{enabled: true}]);
     assert.equal(manifest.ui_context, "ProjectOpened");
     assert.equal(manifest.modal, false);
     const selection = manifest.actions.find(a => a.code === "metatools-select-articulation-tool");
