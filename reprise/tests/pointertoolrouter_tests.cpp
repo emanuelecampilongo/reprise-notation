@@ -9,6 +9,8 @@
 #include "declaredscoredisplaycolors.h"
 #include "notation/internal/scopedbooleansettingoverride.h"
 #include <QJSEngine>
+#include <thread>
+#include "notationscene/qml/MuseScore/NotationScene/noteinputcursor.h"
 
 #include "pointertoolrouter.h"
 #include "scopedkeyevent.h"
@@ -17,6 +19,56 @@
 
 namespace reprise {
 namespace {
+TEST(NoteInputPresentationTests, CapturesOnlyOnGuiAndReplacesEveryFrame)
+{
+    using namespace mu::notation;
+    struct Hook final : INotationViewInputHook {
+        bool handleEvent(QEvent&, bool) override { return false; }
+        void cancelGesture() override {}
+        void mouseUngrabbed() override {}
+        bool noteInputPreviewHeadOnly() override { ++previews; return repitch; }
+        std::vector<muse::RectF> noteInputOverlay(const NoteInputOverlayGeometry& g) override
+        {
+            ++overlays;
+            return custom ? std::vector<muse::RectF>{ g.entry } : std::vector<muse::RectF>{};
+        }
+        bool repitch = true, custom = false;
+        int previews = 0, overlays = 0;
+    } hook;
+    const QColor accent(Qt::blue);
+    NoteInputOverlayGeometry geometry { muse::RectF(10, 20, 2, 40), 0, 100, 5, 35, 2.5 };
+    const auto repitch = NoteInputPresentation::capture(&hook, accent, geometry);
+    EXPECT_TRUE(repitch.headOnly);
+    EXPECT_TRUE(repitch.marks.empty());
+    hook.repitch = false;
+    hook.custom = true;
+    const auto overlay = NoteInputPresentation::capture(&hook, accent, geometry);
+    geometry.entry = muse::RectF(40, 100, 2, 40);
+    const auto otherStaff = NoteInputPresentation::capture(&hook, accent, geometry);
+    ASSERT_EQ(overlay.marks.size(), 1u);
+    ASSERT_EQ(otherStaff.marks.size(), 1u);
+    EXPECT_EQ(otherStaff.marks.front().top(), 100);
+    std::thread render([&] {
+        EXPECT_TRUE(repitch.headOnly);
+        EXPECT_FALSE(overlay.headOnly);
+        EXPECT_EQ(overlay.marks.front().top(), 20);
+        const auto rejected = NoteInputPresentation::capture(&hook, accent, geometry);
+        EXPECT_FALSE(rejected.headOnly);
+        EXPECT_TRUE(rejected.marks.empty());
+    });
+    render.join();
+    EXPECT_EQ(hook.previews, 3);
+    EXPECT_EQ(hook.overlays, 3);
+    EXPECT_TRUE(NoteInputPresentation::capture(&hook, accent, std::nullopt).marks.empty());
+    EXPECT_TRUE(NoteInputPresentation::capture(&hook, QColor{}, geometry).marks.empty());
+    EXPECT_EQ(hook.overlays, 3);
+    hook.custom = false;
+    EXPECT_TRUE(NoteInputPresentation::capture(&hook, accent, geometry).marks.empty());
+    const auto disarmed = NoteInputPresentation::capture(nullptr, accent, geometry);
+    EXPECT_FALSE(disarmed.headOnly);
+    EXPECT_TRUE(disarmed.marks.empty());
+}
+
 TEST(DeclaredScoreDisplayColorsTests, ManifestDefaultHonorsExplicitChoiceAndRejectsInvalidDeclaration)
 {
     using muse::Val;

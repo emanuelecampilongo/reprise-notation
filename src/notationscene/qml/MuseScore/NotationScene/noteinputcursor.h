@@ -23,6 +23,7 @@
 #define MU_NOTATION_NOTEINPUTCURSOR_H
 
 #include <QColor>
+#include <QThread>
 #include <optional>
 #include "inotationviewinputhook.h"
 
@@ -31,6 +32,26 @@
 #include "notation/inotationconfiguration.h"
 
 namespace mu::notation {
+// Built in GUI polish. No tool, session, selection or score references cross into paint.
+struct NoteInputPresentation {
+    bool headOnly = false;
+    QColor accent;
+    std::vector<muse::RectF> marks;
+
+    static NoteInputPresentation capture(INotationViewInputHook* hook, const QColor& accent,
+                                         const std::optional<NoteInputOverlayGeometry>& geometry)
+    {
+        if (!hook || !QThread::isMainThread()) return {};
+        NoteInputPresentation result;
+        result.headOnly = hook->noteInputPreviewHeadOnly();
+        if (geometry && accent.isValid()) {
+            result.accent = accent;
+            result.marks = hook->noteInputOverlay(*geometry);
+        }
+        return result;
+    }
+};
+
 class NoteInputCursor : public muse::Contextable
 {
     muse::GlobalInject<INotationConfiguration> configuration;
@@ -41,7 +62,7 @@ public:
 
     void paint(muse::draw::Painter* painter);
     static std::optional<NoteInputOverlayGeometry> overlayGeometry(const INotationNoteInput& input);
-    bool paintOverlay(muse::draw::Painter* painter, const QColor& accent, INotationViewInputHook& hook);
+    static bool paintOverlay(muse::draw::Painter* painter, const NoteInputPresentation& presentation);
 
 private:
     INotationNoteInputPtr currentNoteInput() const;

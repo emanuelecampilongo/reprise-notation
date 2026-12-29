@@ -63,9 +63,9 @@ public:
     // A view-bound extension may present (or hide) a transient preview itself.
     virtual bool handleNoteInputPreview(const muse::PointF&) { return false; }
     virtual std::vector<muse::RectF> noteInputOverlay(const NoteInputOverlayGeometry&) { return {}; }
+    // Only a pure native color transform with immutable captures may run during paint.
     virtual engraving::rendering::PaintOptions::DefaultItemColorOverride scoreDisplayColors() const { return {}; }
-    // A paint-pass filter for edit-view markers, or empty when inactive.
-    // The painter requests it once and does not retain it between passes.
+    // Marker filters, in contrast, are evaluated during GUI polish and discarded.
     virtual SelectedItemOverlayFilter selectedItemOverlayFilter() const { return {}; }
     // Native rectangle selection can be enabled for additional mouse buttons.
     virtual Qt::MouseButtons rectangleSelectionButtons() const { return {}; }

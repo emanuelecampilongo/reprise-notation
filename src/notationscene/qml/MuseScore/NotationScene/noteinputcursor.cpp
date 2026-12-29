@@ -55,6 +55,7 @@ std::optional<NoteInputOverlayGeometry> NoteInputCursor::overlayGeometry(const I
     }
     const auto cursor = input.cursorRect();
     const auto* staffType = staff->staffType(state.tick());
+    if (!staffType) return {};
     const double spatium = staffType->spatium();
     const double halfLine = staffType->lineDistance().val() * spatium * 0.5;
     const double left = measure->canvasPos().x();
@@ -63,18 +64,19 @@ std::optional<NoteInputOverlayGeometry> NoteInputCursor::overlayGeometry(const I
     }
     const double staffTop = cursor.top() + 0.75 * spatium; // Mirrors the native cursor skyline margin.
     const int cLine = relStep(absStep(60), staff->clef(state.tick()));
-    return NoteInputOverlayGeometry{cursor, left, measure->width(), spatium, staffTop + cLine * halfLine, halfLine};
+    const double reference = staffTop + cLine * halfLine;
+    if (!qIsFinite(left) || !qIsFinite(left + measure->width()) || !qIsFinite(cursor.center().x())
+        || !qIsFinite(cursor.bottom()) || !qIsFinite(reference) || !qIsFinite(halfLine)
+        || !qIsFinite(32 * spatium) || spatium <= 0) return {};
+    return NoteInputOverlayGeometry{cursor, left, measure->width(), spatium, reference, halfLine};
 }
 
-bool NoteInputCursor::paintOverlay(muse::draw::Painter* painter, const QColor& accent, INotationViewInputHook& hook)
+bool NoteInputCursor::paintOverlay(muse::draw::Painter* painter, const NoteInputPresentation& presentation)
 {
-    const auto input = currentNoteInput();
-    const auto geometry = input && accent.isValid() ? overlayGeometry(*input) : std::nullopt;
-    if (!geometry) return false;
-    const auto marks = hook.noteInputOverlay(*geometry);
-    const Color ink = Color::fromQColor(accent);
-    for (const auto& mark : marks) painter->fillRect(mark, ink);
-    return !marks.empty();
+    if (presentation.marks.empty()) return false;
+    const Color ink = Color::fromQColor(presentation.accent);
+    for (const auto& mark : presentation.marks) painter->fillRect(mark, ink);
+    return true;
 }
 
 void NoteInputCursor::paint(muse::draw::Painter* painter)

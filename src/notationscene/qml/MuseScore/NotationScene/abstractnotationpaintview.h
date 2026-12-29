@@ -208,6 +208,7 @@ protected:
     muse::RectF notationContentRect() const override;
 
     // Draw
+    void updatePolish() override;
     void paint(QPainter* painter) override;
 
     virtual void onNotationSetup();
@@ -299,6 +300,13 @@ private:
     bool m_loadCalled = false;
     bool m_toolHoverTracking = false;
     std::unique_ptr<NotationViewInputController> m_inputController;
+    struct EditPresentation {
+        NoteInputPresentation input;
+        engraving::rendering::PaintOptions::DefaultItemColorOverride colors;
+        QColor accent;
+        std::vector<QRectF> selectedBounds;
+    };
+    EditPresentation m_presentation;
     std::unique_ptr<INotationViewInputHook> m_inputHook;
     QQuickItem* m_automationLinesContainer = nullptr;
     std::unique_ptr<NotationAutomationController> m_notationAutomationController;

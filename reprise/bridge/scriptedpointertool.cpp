@@ -10,6 +10,7 @@
 #include "staffnotationedits.h"
 #include "preparedurationtransition.h"
 #include <QJSEngine>
+#include <QThread>
 #include <unordered_map>
 #include <unordered_set>
 #include "trustedbundlepaths.h"
@@ -1854,6 +1855,7 @@ ScriptedPointerTool::ScriptedPointerTool(IControlledView& view, const INotationC
 
 bool ScriptedPointerTool::ensureSession()
 {
+    if (!QThread::isMainThread()) return false;
     if (m_loadFailed || !m_extensions->isEnabled(m_uri)) {
         return false;
     }
@@ -1967,6 +1969,7 @@ QString profileModifiers(Qt::KeyboardModifiers mods)
 // active score, selected entry and applicable operation.
 QJSValue ScriptedPointerTool::profileNoteInputPreviewChoice()
 {
+    if (!QThread::isMainThread()) return {};
 #ifdef MUE_INSTALL_REPRISE_SHORTCUT_PROFILE_REVIEW
     const auto notation = m_project->currentNotation();
     const auto interaction = m_view.notationInteraction();
@@ -3318,6 +3321,7 @@ void ScriptedPointerTool::sampleProfilePointer()
 
 std::vector<muse::RectF> ScriptedPointerTool::renderInputOverlay(const mu::notation::NoteInputOverlayGeometry& g)
 {
+    if (!QThread::isMainThread()) return {};
     if (!m_extensions->isEnabled(m_uri) || !m_view.isNoteEnterMode() || !m_session || m_loadFailed) return {};
     auto callback = m_callbacks.property(QStringLiteral("inputOverlay"));
     if (!callback.isCallable()) return {};

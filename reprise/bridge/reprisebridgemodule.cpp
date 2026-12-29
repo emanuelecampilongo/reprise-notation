@@ -204,7 +204,8 @@ public:
     }
     bool noteInputPreviewHeadOnly() override
     {
-        return !m_state->rhythmic && m_state->profile && m_state->profile->profileNoteInputPreviewHeadOnly();
+        const auto profile = m_state->profile;
+        return !m_state->rhythmic && profile && profile->profileNoteInputPreviewHeadOnly();
     }
     bool noteInputPreviewFollowsPointer() override
     {
@@ -961,7 +962,10 @@ private:
     {
         if (!m_activeUri.isValid()) { refreshViews(); return; }
         for (const auto& weak : m_views) {
-            if (const auto state = weak.lock()) state->setProfile(profilePointer(*state));
+            if (const auto state = weak.lock()) {
+                state->setProfile(profilePointer(*state));
+                state->view.scheduleRedraw();
+            }
         }
     }
 
@@ -1042,7 +1046,6 @@ private:
 
     void apply(ViewRouter::State& state)
     {
-        const bool hadMeasureCursor = state.customInputOverlay;
         state.rhythmic.reset();
         state.customInputOverlay = false;
         state.escape = {};
@@ -1106,7 +1109,7 @@ private:
             state.router.setTool(nullptr);
         }
         state.view.setToolHoverTracking(state.ordinaryPointer);
-        if (state.customInputOverlay != hadMeasureCursor) state.view.scheduleRedraw();
+        state.view.scheduleRedraw();
     }
 
     QHash<QString, std::shared_ptr<int>> m_preferenceLeases;

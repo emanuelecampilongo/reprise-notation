@@ -778,6 +778,37 @@ bool AbstractNotationPaintView::elementPopupIsOpen(const ElementType& elementTyp
     return m_currentElementPopupType == modelType;
 }
 
+void AbstractNotationPaintView::updatePolish()
+{
+    QuickPaintedView::updatePolish();
+    // Qt synchronizes QQuickPaintedItem with the GUI blocked. Prepare a complete
+    // replacement here, including an empty frame when the editor loses its lease.
+    m_presentation = {};
+    if (!m_inputHook || !isInited() || !isMainView() || readonly() || publishMode()
+        || m_inputController->readonly() || automationMode()) return;
+
+    EditPresentation next;
+    next.colors = m_inputHook->scoreDisplayColors();
+    next.accent = QColor(uiConfiguration()->currentTheme().values[muse::ui::ACCENT_COLOR].toString());
+    const auto input = notationNoteInput();
+    if (input && input->isNoteInputMode()) {
+        next.input = NoteInputPresentation::capture(m_inputHook.get(), next.accent, NoteInputCursor::overlayGeometry(*input));
+    }
+    const auto selection = notationSelection();
+    if (selection && !selection->isNone() && !selection->isRange() && next.accent.isValid()) {
+        if (const auto filter = m_inputHook->selectedItemOverlayFilter()) {
+            size_t visited = 0;
+            for (const auto* item : selection->elements()) {
+                if (++visited > 4096) break;
+                if (item && item->visible() && filter(*item)) {
+                    next.selectedBounds.push_back(item->canvasBoundingRect().toQRectF());
+                }
+            }
+        }
+    }
+    m_presentation = std::move(next);
+}
+
 void AbstractNotationPaintView::paint(QPainter* qp)
 {
     TRACEFUNC;
@@ -802,37 +833,26 @@ void AbstractNotationPaintView::paint(QPainter* qp)
 
     const bool isPrinting = publishMode() || m_inputController->readonly();
     const bool isAutomation = automationMode();
-    engraving::rendering::PaintOptions::DefaultItemColorOverride itemColors;
-    const bool editDecorations = m_inputHook && isMainView() && !readonly() && !isPrinting && !isAutomation;
-    if (editDecorations) {
-        itemColors = m_inputHook->scoreDisplayColors();
-    }
-    const bool headOnlyPreview = editDecorations && m_inputHook->noteInputPreviewHeadOnly();
-    notation()->painting()->paintView(painter, toLogical(rect), isPrinting, isAutomation, itemColors, headOnlyPreview);
+    const auto& frame = m_presentation;
+    const bool editDecorations = isMainView() && !readonly() && !isPrinting && !isAutomation;
+    const bool headOnlyPreview = editDecorations && frame.input.headOnly;
+    notation()->painting()->paintView(painter, toLogical(rect), isPrinting, isAutomation,
+                                      editDecorations ? frame.colors : decltype(frame.colors){}, headOnlyPreview);
 
     // Paint in view coordinates so tiny corner marks stay legible at any zoom.
     if (editDecorations) {
-        const auto selection = notationSelection();
-        const auto overlay = (selection && !selection->isNone() && !selection->isRange())
-                             ? m_inputHook->selectedItemOverlayFilter() : SelectedItemOverlayFilter{};
-        const QColor accent = overlay ? QColor(uiConfiguration()->currentTheme().values[muse::ui::ACCENT_COLOR].toString()) : QColor{};
-        if (overlay && accent.isValid()) {
+        const QColor& accent = frame.accent;
+        if (!frame.selectedBounds.empty()) {
             const QTransform scoreToView = qp->worldTransform();
             const QRectF viewRect = rect.toQRectF();
             qp->save();
             qp->resetTransform();
             qp->setRenderHint(QPainter::Antialiasing);
             qp->setPen(QPen(accent, 1.25, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            std::size_t visited = 0;
             std::size_t painted = 0;
-            for (const auto* item : selection->elements()) {
-                if (++visited > 4096 || painted >= 256) {
-                    break;
-                }
-                if (!item || !item->visible() || !overlay(*item)) {
-                    continue;
-                }
-                const QRectF bounds = scoreToView.mapRect(item->canvasBoundingRect().toQRectF());
+            for (const auto& selected : frame.selectedBounds) {
+                if (painted >= 256) break;
+                const QRectF bounds = scoreToView.mapRect(selected);
                 if (!(qIsFinite(bounds.x()) && qIsFinite(bounds.y()) && qIsFinite(bounds.width())
                       && qIsFinite(bounds.height()) && !bounds.isEmpty()
                       && bounds.adjusted(-6, -6, 6, 6).intersects(viewRect))) {
@@ -865,8 +885,7 @@ void AbstractNotationPaintView::paint(QPainter* qp)
     const INotationNoteInputPtr noteInput = notationNoteInput();
     if (noteInput->isNoteInputMode() && !publishMode()) {
         const bool byDuration = noteInput->usingNoteInputMethod(NoteInputMethod::BY_DURATION);
-        if (!isPrinting && m_inputHook && m_noteInputCursor->paintOverlay(
-                painter, QColor(uiConfiguration()->currentTheme().values[muse::ui::ACCENT_COLOR].toString()), *m_inputHook)) {
+        if (editDecorations && NoteInputCursor::paintOverlay(painter, frame.input)) {
             // The lease chose an alternate presentation; do not paint both.
         } else if (byDuration && !notationConfiguration()->useNoteInputCursorInInputByDuration()) {
             m_ruler->paint(painter, noteInput->state());
@@ -1310,6 +1329,7 @@ void AbstractNotationPaintView::scheduleRedraw(const muse::RectF& rect)
     int bottom = ceil(redrawRect.bottom());
     QRect updateRect = QRect(left, top, right - left, bottom - top);
 
+    if (m_inputHook) polish();
     update(updateRect);
 }
 
@@ -1643,6 +1663,7 @@ void AbstractNotationPaintView::dropEvent(QDropEvent* event)
 void AbstractNotationPaintView::setNotation(INotationPtr notation)
 {
     if (m_inputHook && m_notation != notation) {
+        m_presentation = {};
         m_inputHook->cancelGesture();
     }
     m_notation = notation;
@@ -1673,6 +1694,7 @@ void AbstractNotationPaintView::setReadonly(bool readonly)
     m_readonly = readonly;
     if (m_inputController) {
         m_inputController->setReadonly(m_readonly);
+        scheduleRedraw();
     }
 
     emit readonlyChanged();
@@ -1680,6 +1702,7 @@ void AbstractNotationPaintView::setReadonly(bool readonly)
 
 void AbstractNotationPaintView::clear()
 {
+    m_presentation = {};
     Transform oldMatrix = m_matrix;
     m_matrix = Transform();
     m_previousHorizontalScrollPosition = 0;

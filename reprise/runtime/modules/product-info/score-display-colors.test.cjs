@@ -69,7 +69,9 @@ test("editing-only paint contract never replaces selection, literal colors or ex
     const painting = fs.readFileSync(path.join(root, "src/notation/internal/notationpainting.cpp"), "utf8");
     const prefs = fs.readFileSync(path.join(__dirname, "IntegratedPreferences.qml"), "utf8");
     assert.match(item, /if \(opt\.isPrinting\) \{[\s\S]*?return normalColor;[\s\S]*?if \(selected\(\) \|\| marked\)[\s\S]*?if \(!isVisible\)[\s\S]*?normalColor == configuration\(\)->defaultColor\(\)[\s\S]*?opt\.overrideDefaultItemColor\(/);
-    assert.match(view, /m_inputHook && isMainView\(\) && !readonly\(\) && !isPrinting && !isAutomation[\s\S]*?m_inputHook->scoreDisplayColors\(\)/);
+    const polish = view.slice(view.indexOf("void AbstractNotationPaintView::updatePolish()"), view.indexOf("void AbstractNotationPaintView::paint("));
+    assert.match(polish, /!isMainView.*readonly.*publishMode[\s\S]*automationMode[\s\S]*m_inputHook->scoreDisplayColors/);
+    assert.match(view, /editDecorations = isMainView\(\) && !readonly\(\) && !isPrinting && !isAutomation[\s\S]*editDecorations \? frame.colors/);
     assert.match(painting, /if \(!isPrinting && !isAutomation\) \{\s*opt\.overrideDefaultItemColor = itemColors;/);
     assert.match(prefs, /ScoreDisplayColors\.isEnabled\(scoreDisplayColors\)/);
     assert.match(prefs, /visible: root\.scoreDisplayColorsEnabled/);
