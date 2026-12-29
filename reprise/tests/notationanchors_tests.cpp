@@ -648,11 +648,12 @@ TEST_F(NotationAnchorsTests, StationaryCapturedChordMemberRemovalIsExactAndUndoa
     EXPECT_EQ(chord->durationType(), duration);
 }
 
-TEST(ExactHeadDurationTests, DisplacedSecondsRetimeWholeChordAtCapturedOnset)
+static void checkChordRetime(bool dotted)
 {
     const auto score = std::unique_ptr<MasterScore>(ScoreRW::readScore(
-        muse::String::fromUtf8(engraving_tests_DATA_ROOT "/../../../reprise/tests/fixtures/audition-multitrack.mscx"), true));
-    ASSERT_TRUE(score && score->nstaves() == 6);
+        muse::String::fromUtf8(dotted ? engraving_tests_DATA_ROOT "/../../../reprise/tests/fixtures/dotted-chord.mscx"
+                                     : engraving_tests_DATA_ROOT "/../../../reprise/tests/fixtures/audition-multitrack.mscx"), true));
+    ASSERT_TRUE(score && score->nstaves() == (dotted ? 2 : 6));
     auto* first = score->firstMeasure()->first(SegmentType::ChordRest);
     ASSERT_TRUE(first && first->element(0) && first->element(0)->isChord()
         && first->element(1) && first->element(VOICES));
@@ -687,16 +688,26 @@ TEST(ExactHeadDurationTests, DisplacedSecondsRetimeWholeChordAtCapturedOnset)
     const auto undo = notation->undoStack();
     ASSERT_TRUE(undo && notation->interaction());
     auto* low = chord->downNote();
-    auto* high = Factory::createNote(chord);
-    high->setTrack(chord->track());
-    high->setNval(NoteVal(low->pitch() + 2), chord->tick());
-    undo->transaction(muse::TranslatableString("undoableAction", "Fixture displaced second"), [&](Transaction&) {
-        score->undoAddElement(high);
-    });
+    auto* high = chord->upNote();
+    if (dotted) {
+        ASSERT_EQ(originalDuration.fraction(), Fraction(3, 8));
+        ASSERT_EQ(originalFollowing, Fraction(3, 8));
+        ASSERT_EQ(low->pitch(), 60);
+        ASSERT_EQ(high->pitch(), 67);
+    } else {
+        high = Factory::createNote(chord);
+        high->setTrack(chord->track());
+        high->setNval(NoteVal(low->pitch() + 2), chord->tick());
+        undo->transaction(muse::TranslatableString("undoableAction", "Fixture displaced second"), [&](Transaction&) {
+            score->undoAddElement(high);
+        });
+    }
     score->doLayout();
     ASSERT_EQ(chord->notes().size(), 2u);
     ASSERT_NE(low->line(), high->line());
-    ASSERT_GT(std::abs(low->canvasBoundingRect().center().x() - high->canvasBoundingRect().center().x()), chord->spatium() * 0.1);
+    if (!dotted) {
+        ASSERT_GT(std::abs(low->canvasBoundingRect().center().x() - high->canvasBoundingRect().center().x()), chord->spatium() * 0.1);
+    }
     const int lowPitch = low->pitch(), highPitch = high->pitch();
     const int lowTpc = low->tpc(), highTpc = high->tpc();
     const auto before = undo->currentStateIndex();
@@ -737,9 +748,21 @@ TEST(ExactHeadDurationTests, DisplacedSecondsRetimeWholeChordAtCapturedOnset)
         EXPECT_EQ(high->pitch(), highPitch);
         EXPECT_EQ(low->tpc(), lowTpc);
         EXPECT_EQ(high->tpc(), highTpc);
-        auto* gap = score->tick2segment(originalOnset + Fraction(1, 8), false, SegmentType::ChordRest);
-        ASSERT_TRUE(gap && gap->element(0) && gap->element(0)->isRest());
-        EXPECT_EQ(toChordRest(gap->element(0))->ticks(), Fraction(1, 8));
+        Fraction restTick = originalOnset + Fraction(1, 8);
+        while (restTick < originalFollowing) {
+            auto* segment = score->tick2segment(restTick, false, SegmentType::ChordRest);
+            ASSERT_TRUE(segment && segment->element(0) && segment->element(0)->isRest());
+            ASSERT_GT(segment->cr(0)->ticks(), Fraction(0, 1));
+            restTick += segment->cr(0)->ticks();
+        }
+        EXPECT_EQ(restTick, originalFollowing);
+        if (dotted) {
+            EXPECT_EQ(following->ticks(), Fraction(1, 2));
+            const auto* last = score->tick2segment(Fraction(7, 8), false, SegmentType::ChordRest);
+            ASSERT_TRUE(last && last->element(0) && last->element(0)->isChord());
+            EXPECT_EQ(toChord(last->element(0))->upNote()->pitch(), 65);
+            EXPECT_EQ(toChord(last->element(0))->ticks(), Fraction(1, 8));
+        }
         EXPECT_EQ(following->tick(), originalFollowing);
         EXPECT_EQ(toChord(following)->upNote()->pitch(), followingPitch);
         EXPECT_EQ(otherVoice->durationType(), otherVoiceDuration);
@@ -763,11 +786,30 @@ TEST(ExactHeadDurationTests, DisplacedSecondsRetimeWholeChordAtCapturedOnset)
     cursor.setTrack(chord->track());
     cursor.setSegment(chord->segment());
     cursor.setDuration(originalDuration);
+    if (dotted) {
+        cursor.setDuration(TDuration(DurationType::V_EIGHTH));
+        const auto middle = (low->canvasBoundingRect().center() + high->canvasBoundingRect().center()) * 0.5;
+        EXPECT_EQ(NotationAnchors::findExactNotehead(*score, middle, notation->interaction()->hitElements(middle, 0.5f),
+                                                     cursor.voice()), nullptr);
+        host.open(notation);
+        EXPECT_FALSE(host.beginVerticalNoteDrag(middle.x() * 2.0, middle.y() * 2.0));
+        EXPECT_EQ(undo->currentStateIndex(), before);
+    }
     const auto point = muse::PointF(chord->segment()->canvasPos().x(), high->canvasBoundingRect().center().y() - chord->spatium() * 2.0);
     EXPECT_EQ(NotationAnchors::findExactNotehead(*score, point, notation->interaction()->hitElements(point, 0.5f), cursor.voice()), nullptr);
     host.open(notation);
     EXPECT_FALSE(host.beginVerticalNoteDrag(point.x() * 2.0, point.y() * 2.0));
     EXPECT_EQ(undo->currentStateIndex(), before);
+}
+
+TEST(ExactHeadDurationTests, DisplacedSecondsRetimeWholeChordAtCapturedOnset)
+{
+    checkChordRetime(false);
+}
+
+TEST(ExactHeadDurationTests, DottedQuarterToEighthPreservesHalfAndEighthOnsets)
+{
+    checkChordRetime(true);
 }
 
 TEST_F(NotationAnchorsTests, DurationHandoffSwitchesInputMethodWithoutEditingSelectedNote)
