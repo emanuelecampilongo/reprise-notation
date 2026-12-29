@@ -159,13 +159,19 @@ public:
         setClip(true);
         setZ(20);
         setVisible(false);
-        const auto resize = [this]() { setSize(QSizeF(m_view.width(), m_view.height())); };
+        const auto resize = [this]() {
+            setSize(QSizeF(m_view.width(), m_view.height()));
+            if (isVisible()) refreshGeometry();
+        };
+        connect(this, &QQuickItem::visibleChanged, this, [this]() {
+            if (isVisible()) refreshGeometry();
+        });
         connect(parentItem(), &QQuickItem::widthChanged, this, resize);
         connect(parentItem(), &QQuickItem::heightChanged, this, resize);
         if (auto* notationView = qobject_cast<mu::notation::AbstractNotationPaintView*>(parentItem())) {
             connect(notationView, &mu::notation::AbstractNotationPaintView::matrixChanged, this, [this]() {
                 if (isVisible()) {
-                    update();
+                    refreshGeometry();
                 }
             });
         }
@@ -179,8 +185,8 @@ public:
         m_start = start;
         m_end = end;
         m_crossSystem = crossSystem;
-        setVisible(true);
-        update();
+        if (isVisible()) refreshGeometry();
+        else setVisible(true);
     }
 
     void showRectangle(const muse::PointF& start, const muse::PointF& end)
@@ -188,14 +194,15 @@ public:
         m_rectangle = true;
         m_start = start;
         m_end = end;
-        setVisible(true);
-        update();
+        if (isVisible()) refreshGeometry();
+        else setVisible(true);
     }
 
     void paint(QPainter* painter) override
     {
-        const QPointF start = m_view.fromLogical(m_start).toQPointF();
-        const QPointF end = m_view.fromLogical(m_end).toQPointF();
+        const QPointF start = m_viewStart;
+        const QPointF end = m_viewEnd;
+        if (!qIsFinite(start.x()) || !qIsFinite(start.y()) || !qIsFinite(end.x()) || !qIsFinite(end.y())) return;
         if (m_rectangle) {
             const QRectF box = QRectF(start, end).normalized();
             painter->setPen(QPen(QColor(33, 120, 210, 220), 1));
@@ -242,7 +249,7 @@ public:
             }
         };
         if (m_crossSystem) {
-            appendSpan(start, QPointF(qMin(width() - 12, start.x() + 72), start.y()), true, false);
+            appendSpan(start, QPointF(qMin(m_viewWidth - 12, start.x() + 72), start.y()), true, false);
             appendSpan(QPointF(qMax(12.0, end.x() - 72), end.y()), end, false, true);
         } else {
             appendSpan(start, end, true, true);
@@ -253,6 +260,18 @@ public:
     }
 
 private:
+    // Only the GUI reads the owning view, including on zoom or scroll.
+    void refreshGeometry()
+    {
+        m_viewStart = m_view.fromLogical(m_start).toQPointF();
+        m_viewEnd = m_view.fromLogical(m_end).toQPointF();
+        m_viewWidth = width();
+        update();
+    }
+
+    QPointF m_viewStart;
+    QPointF m_viewEnd;
+    qreal m_viewWidth = 0;
     NotationAnchors::SpanKind m_kind = NotationAnchors::SpanKind::Slur;
     bool m_crossSystem = false;
     bool m_rectangle = false;

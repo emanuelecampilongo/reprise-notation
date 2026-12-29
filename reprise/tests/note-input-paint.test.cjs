@@ -24,3 +24,12 @@ test("both custom cursor names use the same validated overlay and native remains
     assert.match(bridge, /cursorPresentation != QStringLiteral\("native"\) && !customInputOverlay/);
     assert.match(bridge, /tool && m_state->customInputOverlay \? tool->renderInputOverlay/);
 });
+
+test("span and rectangle paint consume GUI-mapped endpoints after a view transform", () => {
+    const source = read("reprise/bridge/scriptedpointertool.cpp");
+    const span = source.slice(source.indexOf("class SpanPreview final"), source.indexOf("GestureHost::GestureHost"));
+    const paint = span.slice(span.indexOf("void paint("), span.indexOf("private:"));
+    assert.match(span, /matrixChanged[\s\S]*refreshGeometry/);
+    assert.match(paint, /m_viewStart[\s\S]*m_viewEnd/);
+    assert.doesNotMatch(paint, /m_view\.|width\(\)|QJS/);
+});
