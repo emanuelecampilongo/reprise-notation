@@ -256,8 +256,21 @@ The plugin can choose what a **scoped rhythmic input lease** means. Three layers
 | Layer | Example | Outcome |
 | --- | --- | --- |
 | Importable API action | `toggleRhythmicToolWithCursor(script, source, option, "plugin-overlay")` | Arms/toggles an authorized tool. Opening an action is not a score edit. |
-| Injected gesture callbacks | `begin(host, x, y, doublePress, option)`, `inputOverlay(geometry)`, `noteInputPointerPolicy: "cursor-only"` | Plug-in code interprets authorized pointer events and draws its own overlay. The `host` exists only for callbacks of the active lease. |
+| Injected gesture callbacks | `begin(host, x, y, doublePress, option)`, `inputOverlay(geometry)`, `noteInputPointerPolicy: "cursor-only"` | The plugin interprets authorized pointer events and returns rectangles for the host to draw. The `host` exists only for callbacks of the active lease. |
 | Internal notation service | `INotationNoteInput::prepareDuration(duration)`, `setTabInputString(visualLine)` | Host-validated native pending state. Neither is a public method on `MuseApi.NotationGestures`. |
+
+### Note-input presentation
+
+Use `native` for the standard cursor. Both `plugin-overlay` and the compatibility name `measure-frame` request an overlay on an eligible standard staff. The active tool can return up to 32 rectangles in score coordinates, each written as `[left, top, width, height]`. The host checks finite coordinates, positive dimensions and bounds within 32 staff spaces of the measure horizontally and the entry vertically. An empty array, invalid geometry or a rejected rectangle leaves the native cursor or ruler in place.
+
+```js
+function inputOverlay(g) {
+    const width = 0.1 * g.staffSpace;
+    return [[g.entryX - width / 2, g.entryTop, width, g.entryHeight]];
+}
+```
+
+Keep `inputOverlay` and `profileNoteInputPreview` free of edits and side effects. The host can request presentation data repeatedly on the GUI thread. It prepares the current view before painting, so drawing needs no JavaScript session and creates no Undo entry. When checking a new tool, change staves, disable its overlay and leave note input. Verify that the previous marks disappear and that a native cursor returns when appropriate.
 
 ### Scoped previous/next entry navigation
 
