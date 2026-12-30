@@ -1425,6 +1425,7 @@ TEST_F(NotationAnchorsTests, LinkedPartMarkSelectionUsesTheActiveScoreAndNativeU
         const auto logical = target->canvasBoundingRect().center();
         const auto x = logical.x() * 2.0;
         const auto y = logical.y() * 2.0;
+        EXPECT_CALL(*interaction, hitElement(logical, 1.5f)).WillOnce(Return(target));
         EXPECT_CALL(*interaction, hitElement(logical, 2.0f)).WillOnce(Return(target));
         EXPECT_CALL(*interaction, select(std::vector<EngravingItem*>{target}, SelectType::REPLACE, target->staffIdx()))
         .WillOnce(Return(muse::make_ok()));
@@ -1458,6 +1459,76 @@ TEST_F(NotationAnchorsTests, LinkedPartMarkSelectionUsesTheActiveScoreAndNativeU
         EXPECT_EQ(end->chord()->articulations().size(), masterMarks);
         EXPECT_EQ(partEnd->chord()->articulations().size(), partMarks);
     }
+    ASSERT_TRUE(testing::Mock::VerifyAndClearExpectations(interaction.get()));
+    // The held-key rectangle path selects the two entries, adds the mark
+    // through the native palette operation, and records a single linked edit.
+    auto* thirdSegment = end->chord()->segment()->next(SegmentType::ChordRest);
+    ASSERT_TRUE(thirdSegment && thirdSegment->element(end->track()));
+    ASSERT_TRUE(thirdSegment->element(end->track())->isChord());
+    auto* third = toChord(thirdSegment->element(end->track()))->upNote();
+    auto* partThirdSegment = partScore->tick2segment(third->chord()->tick(), false, SegmentType::ChordRest);
+    ASSERT_TRUE(partThirdSegment && partThirdSegment->element(third->track()));
+    ASSERT_TRUE(partThirdSegment->element(third->track())->isChord());
+    auto* partThird = toChord(partThirdSegment->element(third->track()))->upNote();
+    ASSERT_TRUE(third && partThird);
+    const auto thirdCount = third->chord()->articulations().size();
+    const auto partThirdCount = partThird->chord()->articulations().size();
+
+    source.value = partScore;
+    ON_CALL(*elements, msScore()).WillByDefault(Return(partScore));
+    auto selection = std::make_shared<NiceMock<NotationSelectionMock>>();
+    std::vector<EngravingItem*> selected;
+    ON_CALL(*interaction, selection()).WillByDefault(Return(selection));
+    ON_CALL(*selection, elements()).WillByDefault(::testing::ReturnRef(selected));
+    ON_CALL(*selection, isRange()).WillByDefault(Return(false));
+    EXPECT_CALL(*interaction, hitElement(::testing::_, 1.5f)).WillOnce(Return(nullptr));
+    EXPECT_CALL(*interaction, select(::testing::_, SelectType::REPLACE, 0))
+    .Times(3).WillRepeatedly([&](const std::vector<EngravingItem*>& targets, SelectType, staff_idx_t) {
+        selected = targets;
+        return muse::make_ok();
+    });
+    EXPECT_CALL(*interaction, applyPaletteElement(::testing::_, Qt::KeyboardModifiers(Qt::NoModifier)))
+    .WillOnce([&](EngravingItem* marking, Qt::KeyboardModifiers) {
+        EXPECT_THAT(selected, ::testing::UnorderedElementsAre(partEnd, partThird));
+        undo->transaction(muse::TranslatableString("undoableAction", "Fixture MetaTool group"), [&](Transaction& tx) {
+            for (auto* item : selected) {
+                ASSERT_TRUE(item->isNote());
+                EditData drop;
+                drop.dropElement = marking;
+                drop.track = item->track();
+                ASSERT_TRUE(item->acceptDrop(drop));
+                drop.dropElement = marking->clone();
+                item->drop(tx, drop);
+            }
+        });
+        return true;
+    });
+    const auto box1 = partEnd->canvasBoundingRect();
+    const auto box2 = partThird->canvasBoundingRect();
+    const auto left = (std::min(box1.left(), box2.left()) - 0.1) * 2.0;
+    const auto top = (std::min(box1.top(), box2.top()) - 0.1) * 2.0;
+    const auto right = (std::max(box1.right(), box2.right()) + 0.1) * 2.0;
+    const auto bottom = (std::max(box1.bottom(), box2.bottom()) + 0.1) * 2.0;
+    {
+        GestureHost host(view, config);
+        host.open(notation);
+        ASSERT_TRUE(host.beginMarkMarquee(left, top, {QStringLiteral("articulation")}, false));
+        host.setReleasePhase();
+        ASSERT_EQ(host.selectMarkMarquee(right, bottom, true, true, false), QStringLiteral("entries"));
+        EXPECT_THAT(selected, ::testing::UnorderedElementsAre(partEnd, partThird));
+        ASSERT_TRUE(host.applyMarqueeMark(QStringLiteral("articulation"), QStringLiteral("articStaccatoAbove"), false));
+    }
+    EXPECT_EQ(undo->currentStateIndex(), revision + 1);
+    EXPECT_EQ(end->chord()->articulations().size(), masterMarks + 1);
+    EXPECT_EQ(partEnd->chord()->articulations().size(), partMarks + 1);
+    EXPECT_EQ(third->chord()->articulations().size(), thirdCount + 1);
+    EXPECT_EQ(partThird->chord()->articulations().size(), partThirdCount + 1);
+    undo->undo(nullptr);
+    EXPECT_EQ(undo->currentStateIndex(), revision);
+    EXPECT_EQ(end->chord()->articulations().size(), masterMarks);
+    EXPECT_EQ(partEnd->chord()->articulations().size(), partMarks);
+    EXPECT_EQ(third->chord()->articulations().size(), thirdCount);
+    EXPECT_EQ(partThird->chord()->articulations().size(), partThirdCount);
     source.value = score.get();
     ON_CALL(*elements, msScore()).WillByDefault(Return(score.get()));
     EXPECT_EQ(start->chord()->articulations().front(), a);
