@@ -16,3 +16,6 @@ buildscripts/packaging/Windows/PortableApps/**/*.ini eol=crlf
 buildscripts/packaging/Windows/PortableApps/**/*.txt eol=crlf
 buildscripts/packaging/Windows/PortableApps/**/*.ini.in eol=crlf
 buildscripts/packaging/Windows/PortableApps/**/*.html eol=crlf
+
+# Keep the release framework overlay byte-identical across checkouts
+buildscripts/packaging/Windows/muse-framework-overlay.patch text eol=lf
