@@ -511,6 +511,8 @@ bool NotationAnchors::addSpan(SpanKind kind, const RhythmAnchor& from, const Rhy
         if (!startNote || !endNote || startNote->track() != endNote->track()) return false;
         auto drop = std::unique_ptr<Glissando>(Factory::createGlissando(score->dummy()));
         drop->setGlissandoType(kind == SpanKind::Glissando ? GlissandoType::STRAIGHT : GlissandoType::WAVY);
+        // An explicitly requested line variant must survive style refreshes.
+        drop->setPropertyFlags(Pid::GLISS_TYPE, PropertyFlags::UNSTYLED);
         drop->setEndElement(endNote);
         drop->styleChanged();
         EditData data;

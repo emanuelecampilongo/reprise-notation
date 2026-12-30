@@ -21,6 +21,7 @@
 #include "engraving/dom/factory.h"
 #include "chordmarkings.h"
 #include "engraving/dom/hairpin.h"
+#include "engraving/dom/glissando.h"
 #include "engraving/dom/ottava.h"
 #include "engraving/dom/trill.h"
 #include "engraving/dom/masterscore.h"
@@ -1782,6 +1783,53 @@ TEST_F(NotationAnchorsTests, TypedHistoricalLineVariantsKeepNativeSubtypeEndpoin
         });
     }
 }
+TEST_F(NotationAnchorsTests, ExplicitGlissandoVariantsSurviveStyleRefreshUndoAndSave)
+{
+    using Kind = NotationAnchors::SpanKind;
+    for (const auto& value : { std::pair{Kind::Glissando, GlissandoType::STRAIGHT},
+                              std::pair{Kind::WavyGlissando, GlissandoType::WAVY} }) {
+        SCOPED_TRACE(::testing::Message() << "Glissando subtype " << static_cast<int>(value.second));
+        const auto opposite = value.second == GlissandoType::STRAIGHT ? GlissandoType::WAVY : GlissandoType::STRAIGHT;
+        score->style().set(Sid::glissandoType, opposite);
+        anchors.begin(notation);
+        const auto from = hit(start, 100);
+        const auto to = hit(end, 200);
+        ASSERT_TRUE(from && to);
+        const auto initial = undo->currentStateIndex();
+        ASSERT_TRUE(anchors.addSpan(value.first, *from, *to));
+        EXPECT_EQ(initial + 1, undo->currentStateIndex());
+        ASSERT_EQ(1u, score->spanner().size());
+        auto* span = score->spanner().cbegin()->second;
+        ASSERT_TRUE(span->isGlissando());
+        auto* gliss = toGlissando(span);
+        EXPECT_EQ(value.second, gliss->glissandoType());
+        EXPECT_EQ(PropertyFlags::UNSTYLED, gliss->propertyFlags(Pid::GLISS_TYPE));
+        EXPECT_EQ(start, gliss->startElement());
+        EXPECT_EQ(end, gliss->endElement());
+        gliss->styleChanged();
+        EXPECT_EQ(value.second, gliss->glissandoType());
+        QTemporaryDir directory;
+        ASSERT_TRUE(directory.isValid());
+        const auto filename = muse::String::fromQString(directory.filePath(QStringLiteral("glissando.mscx")));
+        ASSERT_TRUE(ScoreRW::saveScore(score.get(), filename));
+        const std::unique_ptr<MasterScore> reloaded(ScoreRW::readScore(filename, true));
+        ASSERT_TRUE(reloaded);
+        ASSERT_EQ(1u, reloaded->spanner().size());
+        const auto* restored = reloaded->spanner().cbegin()->second;
+        ASSERT_TRUE(restored->isGlissando());
+        EXPECT_EQ(value.second, toGlissando(restored)->glissandoType());
+        EXPECT_EQ(PropertyFlags::UNSTYLED, restored->propertyFlags(Pid::GLISS_TYPE));
+        undo->undo(nullptr);
+        EXPECT_EQ(initial, undo->currentStateIndex());
+        EXPECT_TRUE(score->spanner().empty());
+        undo->redo(nullptr);
+        ASSERT_EQ(1u, score->spanner().size());
+        EXPECT_EQ(value.second, toGlissando(score->spanner().cbegin()->second)->glissandoType());
+        undo->undo(nullptr);
+        EXPECT_TRUE(score->spanner().empty());
+    }
+}
+
 TEST_F(NotationAnchorsTests, OrdinaryRestIsOnlyReturnedWhenRequested)
 {
     EngravingItem* rest = nullptr;
