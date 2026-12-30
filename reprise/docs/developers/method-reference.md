@@ -975,6 +975,8 @@ Q_INVOKABLE bool commitSpan(const QString& kind)
 
 Boolean request/operation result. False means not handled or not available; for an action opener, true is not evidence that the score changed.
 
+For the generic span kinds `glissando` and `wavy-glissando`, supply two valid pitched-note anchors in temporal order on the same track. The requested straight or wavy form is an explicit unstyled property, preserved through style refresh, Undo/Redo and score save/reload; native staff restrictions still apply. The call does not support a free-floating graphical glissando.
+
 [Installed use: gesture.js line 79](../../runtime/modules/smart-slur/gesture.js)
 
 ```js
