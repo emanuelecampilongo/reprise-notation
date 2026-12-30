@@ -667,7 +667,7 @@ intent = filter;
 
 ### GestureHost selection, marquees, and follow-up actions
 
-These methods operate only on the current gesture or authorized tool callback. A point is in view pixels unless specified. The host resolves locations and validates the current score, interaction state, hit type and, where required, score revision. Do not retain a host or its captured target across unrelated gestures.
+These methods operate only on the current gesture or authorized tool callback. A point is in view pixels unless specified. The host resolves locations and validates the current score, interaction state, hit type and, where required, score revision. Do not retain a host or its captured target across unrelated gestures. Type-filtered marking selection and its native mark edits are permitted in the active editable master score even when it contains linked parts, and in an active editable excerpt. The selected elements must belong to that view; native editing maintains links and Undo. Unrelated bounded structural operations keep their own restrictions.
 
 | Binding | Contract |
 | --- | --- |
