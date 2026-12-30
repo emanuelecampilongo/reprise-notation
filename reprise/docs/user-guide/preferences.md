@@ -6,6 +6,8 @@
 
 Open **Edit > Preferences > Reprise Notation**. The four tabs stay at the top. An orange underline marks the active tab; the heading below names the page you are viewing. Choosing another tab replaces the whole page beneath the line, not just one group. **Tools** is the first page. All four tabs share the same Preferences draft: switch freely, then use **OK** to save or **Cancel** to discard changes in the main dialog. If the sidebar entry is absent, check the plugin under **Extensions**.
 
+![The Tools tab in Reprise preferences.](images/12-preferences-tools.png)
+
 | Tab | What you can change |
 | --- | --- |
 | **Tools** | Reprise toolbar and its visible buttons, Speed Entry, and the Repeats context menu. |
