@@ -119,7 +119,7 @@ QByteArray readFile(const QString& path)
 }
 }
 
-TEST(RepriseDesktopShortcut, RepairsOnlyInstallerShortcutAndDoesNotRecreateAfterDeletion)
+TEST(RepriseDesktopShortcut, ExplicitActionCreatesAndRepairsOwnStoreShortcut)
 {
     QTemporaryDir temp;
     ASSERT_TRUE(temp.isValid());
@@ -132,42 +132,29 @@ TEST(RepriseDesktopShortcut, RepairsOnlyInstallerShortcutAndDoesNotRecreateAfter
     ASSERT_TRUE(directory.mkdir(QStringLiteral("Desktop")));
     const auto exe = QDir::toNativeSeparators(package + QStringLiteral("/bin/RepriseNotation5.exe"));
     const auto icon = QDir::toNativeSeparators(package + QStringLiteral("/Assets/RepriseAppIcon.ico"));
-    const auto customIcon = QDir::toNativeSeparators(package + QStringLiteral("/Assets/Custom.ico"));
     const auto identity = QDir::toNativeSeparators(directory.filePath(family + QStringLiteral("!RepriseNotation")));
     ASSERT_TRUE(writeFile(exe, QByteArray("synthetic package target")));
     ASSERT_TRUE(writeFile(icon, QByteArray("synthetic installer icon")));
-    ASSERT_TRUE(writeFile(customIcon, QByteArray("synthetic customized icon")));
     ASSERT_TRUE(writeFile(identity, QByteArray("synthetic stable PIDL target")));
     const auto desktop = directory.filePath(QStringLiteral("Desktop"));
     const auto link = QDir::toNativeSeparators(QDir(desktop).filePath(QStringLiteral("Reprise Notation.lnk")));
 
-    EXPECT_EQ(save(desktop, identity, {}, packageRoot, true), DesktopShortcutStatus::NoRepairNeeded);
+    // Only the explicit preference action calls save, including creation on a missing link.
     EXPECT_FALSE(QFile::exists(link));
-    ASSERT_TRUE(writeInstallerLink(link, exe, customIcon));
-    const auto customized = readFile(link);
-    ASSERT_FALSE(customized.isEmpty());
-    EXPECT_EQ(save(desktop, identity, {}, packageRoot, true), DesktopShortcutStatus::NameConflict);
-    EXPECT_EQ(readFile(link), customized);
+    EXPECT_EQ(save(desktop, identity, {}, packageRoot), DesktopShortcutStatus::Created);
+    EXPECT_EQ(save(desktop, identity, {}, packageRoot), DesktopShortcutStatus::AlreadyPresent);
 
     ASSERT_TRUE(writeInstallerLink(link, exe, icon, QStringLiteral("--custom")));
     const auto protectedArgs = readFile(link);
-    EXPECT_EQ(save(desktop, identity, {}, packageRoot, true), DesktopShortcutStatus::NameConflict);
+    EXPECT_EQ(save(desktop, identity, {}, packageRoot), DesktopShortcutStatus::NameConflict);
     EXPECT_EQ(readFile(link), protectedArgs);
 
     ASSERT_TRUE(writeInstallerLink(link, exe, icon));
-    EXPECT_EQ(save(desktop, identity, {}, packageRoot, true), DesktopShortcutStatus::Updated);
-    EXPECT_EQ(save(desktop, identity, {}, packageRoot, true), DesktopShortcutStatus::AlreadyPresent);
-    ASSERT_TRUE(QFile::remove(link)); // simulated user deletion, confined to the temporary QA folder
-    EXPECT_EQ(save(desktop, identity, {}, packageRoot, true), DesktopShortcutStatus::NoRepairNeeded);
+    EXPECT_EQ(save(desktop, identity, {}, packageRoot), DesktopShortcutStatus::Updated);
+    EXPECT_EQ(save(desktop, identity, {}, packageRoot), DesktopShortcutStatus::AlreadyPresent);
+    // Explicit invocation can recreate a shortcut after the user removes it.
+    ASSERT_TRUE(QFile::remove(link)); // confined to the temporary QA folder
     EXPECT_FALSE(QFile::exists(link));
-}
-
-TEST(RepriseDesktopShortcut, StartupRepairNeverCreatesPortableShortcut)
-{
-    QTemporaryDir temp;
-    ASSERT_TRUE(temp.isValid());
-    const auto exe = QDir::toNativeSeparators(QDir(temp.path()).filePath(QStringLiteral("RepriseNotation5.exe")));
-    ASSERT_TRUE(writeFile(exe, QByteArray("portable target")));
-    EXPECT_EQ(save(temp.path(), exe, exe, {}, true), DesktopShortcutStatus::NoRepairNeeded);
-    EXPECT_FALSE(QFile::exists(QDir(temp.path()).filePath(QStringLiteral("Reprise Notation.lnk"))));
+    EXPECT_EQ(save(desktop, identity, {}, packageRoot), DesktopShortcutStatus::Created);
+    EXPECT_EQ(save(desktop, identity, {}, packageRoot), DesktopShortcutStatus::AlreadyPresent);
 }
