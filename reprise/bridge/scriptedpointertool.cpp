@@ -757,10 +757,13 @@ bool matchesRectangleType(const EngravingItem* item, const QStringList& types)
 
 mu::engraving::Score* liveSelectionScore(const mu::notation::INotationPtr& notation, IControlledView& view)
 {
+    // Filtering and selecting marks is local to the active notation. Native
+    // undoable mark edits handle linked elements; do not reject a whole score
+    // merely because it has excerpts, or reject an active excerpt itself.
     auto* score = notation && notation->elements() ? notation->elements()->msScore() : nullptr;
     const auto interaction = notation ? notation->interaction() : nullptr;
     if (!interaction || view.notationInteraction() != interaction || view.isNoteEnterMode()
-        || !score || !score->isMaster() || score->readOnly() || !score->masterScore()->excerpts().empty()
+        || !score || !score->masterScore() || score->readOnly()
         || !score->undoStack() || score->undoStack()->isLocked() || score->undoStack()->hasActiveTransaction()
         || score->selection().isLocked() || interaction->isTextEditingStarted() || interaction->isEditingElement()
         || interaction->isGripEditStarted() || interaction->isDragStarted()) return nullptr;
@@ -1189,7 +1192,7 @@ bool GestureHost::selectRectangleElements(const muse::PointF& end)
         const auto local = canvas.translated(-page->pos());
         if (!local.intersects(page->ldata()->bbox())) continue;
         for (auto* item : page->items(local)) {
-            if (matchesRectangleType(item, m_rectangleTypes)
+            if (item && item->score() == score && matchesRectangleType(item, m_rectangleTypes)
                 && local.contains(item->pageBoundingRect())
                 && seen.insert(item).second) {
                 if (marks.size() == 4096) return false;
@@ -1216,11 +1219,12 @@ bool projectMarkSelection(const mu::notation::INotationPtr& notation, const QStr
 {
     const auto interaction = notation->interaction();
     const auto selection = interaction->selection();
-    if (!selection) return false;
+    const auto* score = notation->elements()->msScore();
+    if (!selection || !score) return false;
     std::vector<EngravingItem*> marks;
     const auto range = selection->isRange() ? selection->range() : nullptr;
     for (auto* item : selection->elements()) {
-        if (!matchesRectangleType(item, types)) continue;
+        if (!item || item->score() != score || !matchesRectangleType(item, types)) continue;
         if (range && item->isSpannerSegment()) {
             using namespace mu::engraving;
             const auto* span = toSpannerSegment(item)->spanner();
@@ -1244,9 +1248,11 @@ bool GestureHost::selectMarkMarqueeClick(qreal x, qreal y, bool additive)
 {
     if (m_phase != Phase::Release || !rectangleTypesValid(m_rectangleTypes) || !qIsFinite(x) || !qIsFinite(y)) return false;
     const auto notation = m_notation.lock();
-    if (!liveSelectionScore(notation, m_view)) return false;
+    const auto* score = liveSelectionScore(notation, m_view);
+    if (!score) return false;
     const auto interaction = notation->interaction();
     auto* hit = interaction->hitElement(m_view.toLogical(QPointF(x, y)), float(3 / m_view.currentScaling()));
+    if (hit && hit->score() != score) return false;
     const bool isMark = matchesRectangleType(hit, m_rectangleTypes);
     if (additive) {
         // Modified clicks add a tool-owned mark, never a note or rest.
@@ -1256,7 +1262,7 @@ bool GestureHost::selectMarkMarqueeClick(qreal x, qreal y, bool additive)
         std::vector<EngravingItem*> marks;
         if (selection && !selection->isRange()) {
             for (auto* item : selection->elements()) {
-                if (matchesRectangleType(item, m_rectangleTypes) && item != hit) {
+                if (item && item->score() == score && matchesRectangleType(item, m_rectangleTypes) && item != hit) {
                     if (marks.size() == 4095) return true;
                     marks.push_back(item);
                 }

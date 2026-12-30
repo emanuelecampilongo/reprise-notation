@@ -24,6 +24,7 @@
 #include "engraving/dom/ottava.h"
 #include "engraving/dom/trill.h"
 #include "engraving/dom/masterscore.h"
+#include "engraving/dom/excerpt.h"
 #include "engraving/dom/inputposition.h"
 #include "engraving/dom/measure.h"
 #include "engraving/dom/note.h"
@@ -1331,6 +1332,138 @@ TEST_F(NotationAnchorsTests, ScopedMetaToolsQtShiftClicksAccumulateOnlyExistingM
     EXPECT_EQ(start->pitch(), pitchA);
     EXPECT_EQ(end->pitch(), pitchB);
     EXPECT_EQ(undo->currentStateIndex(), undoIndex);
+}
+
+TEST_F(NotationAnchorsTests, LinkedPartMarkSelectionUsesTheActiveScoreAndNativeUndo)
+{
+    // Build the same linked master/excerpt configuration that exists in a
+    // normal project once the user has opened the Parts dialog.
+    auto* a = Factory::createArticulation(score->dummy());
+    a->setSymId(SymId::articStaccatoAbove);
+    a->setOwnershipParent(start->chord());
+    a->setTrack(start->track());
+    auto* d = Factory::createDynamic(score->dummy());
+    d->setDynamicType(DynamicType::F);
+    d->setOwnershipParent(start->chord()->segment());
+    d->setTrack(start->track());
+    undo->prepareChanges(muse::TranslatableString("undoableAction", "Fixture markings"));
+    score->undoAddElement(a);
+    score->undoAddElement(d);
+    undo->commitChanges();
+    score->deselectAll();
+    score->doLayout();
+
+    auto excerpt = std::make_unique<Excerpt>(score.get());
+    auto* partScore = score->createScore();
+    ASSERT_NE(partScore, nullptr);
+    excerpt->setExcerptScore(partScore);
+    excerpt->setParts({score->parts().front()});
+    excerpt->setName(u"Linked instrument");
+    Excerpt::createExcerpt(excerpt.get());
+    score->excerpts().push_back(excerpt.release());
+    score->setExcerptsChanged(true);
+    ASSERT_FALSE(partScore->isMaster());
+    ASSERT_FALSE(score->excerpts().empty());
+    partScore->deselectAll();
+    partScore->doLayout();
+
+    auto* partSegment = partScore->tick2segment(start->chord()->tick(), false, SegmentType::ChordRest);
+    ASSERT_NE(partSegment, nullptr);
+    ASSERT_NE(partSegment->element(start->track()), nullptr);
+    auto* partChord = toChord(partSegment->element(start->track()));
+    ASSERT_TRUE(partChord);
+    ASSERT_FALSE(partChord->articulations().empty());
+    auto* partA = partChord->articulations().front();
+    auto* partD = partSegment->findAnnotation(ElementType::DYNAMIC, start->track(), start->track());
+    ASSERT_TRUE(partD);
+    ASSERT_NE(partA, a);
+    ASSERT_NE(partD, d);
+
+    const auto revision = undo->currentStateIndex();
+    for (auto* active : {static_cast<Score*>(score.get()), partScore}) {
+        source.value = active;
+        ON_CALL(*elements, msScore()).WillByDefault(Return(active));
+        auto* localA = active == score.get() ? a : partA;
+        auto* localD = active == score.get() ? static_cast<EngravingItem*>(d) : partD;
+        for (const auto& pair : {std::pair<EngravingItem*, QString>{localA, QStringLiteral("articulation")},
+                                 std::pair<EngravingItem*, QString>{localD, QStringLiteral("dynamic")}}) {
+            auto* mark = pair.first;
+            ASSERT_EQ(mark->score(), active);
+            const auto box = mark->canvasBoundingRect();
+            const auto x1 = (box.left() - 0.25) * 2.0;
+            const auto y1 = (box.top() - 0.25) * 2.0;
+            const auto x2 = (box.right() + 0.25) * 2.0;
+            const auto y2 = (box.bottom() + 0.25) * 2.0;
+            GestureHost host(view, config);
+            host.open(notation);
+            ASSERT_TRUE(host.beginMarkMarquee(x1, y1, {pair.second}, false));
+            host.setReleasePhase();
+            EXPECT_CALL(*interaction, select(std::vector<EngravingItem*>{mark}, SelectType::REPLACE, 0))
+            .WillOnce(Return(muse::make_ok()));
+            EXPECT_EQ(host.selectMarkMarquee(x2, y2, false, false, false), QStringLiteral("marks"));
+        }
+        // Selected marks must not be modified by selecting in either view.
+        EXPECT_EQ(undo->currentStateIndex(), revision);
+    }
+    // Exercise the held-key release port used by the MetaTool: the ordinary
+    // palette drop must change the linked chord in both views, with one Undo.
+    auto* partEndSegment = partScore->tick2segment(end->chord()->tick(), false, SegmentType::ChordRest);
+    ASSERT_TRUE(partEndSegment && partEndSegment->element(end->track()));
+    ASSERT_TRUE(partEndSegment->element(end->track())->isChord());
+    auto* partEnd = toChord(partEndSegment->element(end->track()))->upNote();
+    ASSERT_NE(partEnd, nullptr);
+    const auto masterMarks = end->chord()->articulations().size();
+    const auto partMarks = partEnd->chord()->articulations().size();
+    const auto masterPitch = end->pitch();
+    const auto partPitch = partEnd->pitch();
+    const auto masterTicks = end->chord()->ticks();
+    const auto partTicks = partEnd->chord()->ticks();
+    for (auto* active : {static_cast<Score*>(score.get()), partScore}) {
+        source.value = active;
+        ON_CALL(*elements, msScore()).WillByDefault(Return(active));
+        auto* target = active == score.get() ? end : partEnd;
+        const auto logical = target->canvasBoundingRect().center();
+        const auto x = logical.x() * 2.0;
+        const auto y = logical.y() * 2.0;
+        EXPECT_CALL(*interaction, hitElement(logical, 2.0f)).WillOnce(Return(target));
+        EXPECT_CALL(*interaction, select(std::vector<EngravingItem*>{target}, SelectType::REPLACE, target->staffIdx()))
+        .WillOnce(Return(muse::make_ok()));
+        EXPECT_CALL(*interaction, applyPaletteElement(::testing::_, Qt::KeyboardModifiers(Qt::NoModifier)))
+        .WillOnce([&](EngravingItem* marking, Qt::KeyboardModifiers) {
+            if (!marking || !marking->isArticulation()) return false;
+            EditData drop;
+            drop.dropElement = marking;
+            drop.track = target->track();
+            if (!target->acceptDrop(drop)) return false;
+            drop.dropElement = marking->clone();
+            undo->transaction(muse::TranslatableString("undoableAction", "Fixture MetaTool drop"), [&](Transaction& tx) {
+                target->drop(tx, drop);
+            });
+            return true;
+        });
+        GestureHost host(view, config);
+        host.open(notation);
+        ASSERT_TRUE(host.beginMarkMarquee(x, y, {QStringLiteral("articulation")}, false));
+        host.setReleasePhase();
+        ASSERT_TRUE(host.applyMarkAt(x, y, QStringLiteral("articulation"), QStringLiteral("articStaccatoAbove")));
+        EXPECT_EQ(undo->currentStateIndex(), revision + 1);
+        EXPECT_EQ(end->chord()->articulations().size(), masterMarks + 1);
+        EXPECT_EQ(partEnd->chord()->articulations().size(), partMarks + 1);
+        EXPECT_EQ(end->pitch(), masterPitch);
+        EXPECT_EQ(partEnd->pitch(), partPitch);
+        EXPECT_EQ(end->chord()->ticks(), masterTicks);
+        EXPECT_EQ(partEnd->chord()->ticks(), partTicks);
+        undo->undo(nullptr);
+        EXPECT_EQ(undo->currentStateIndex(), revision);
+        EXPECT_EQ(end->chord()->articulations().size(), masterMarks);
+        EXPECT_EQ(partEnd->chord()->articulations().size(), partMarks);
+    }
+    source.value = score.get();
+    ON_CALL(*elements, msScore()).WillByDefault(Return(score.get()));
+    EXPECT_EQ(start->chord()->articulations().front(), a);
+    EXPECT_EQ(partChord->articulations().front(), partA);
+    EXPECT_EQ(start->chord()->segment()->findAnnotation(ElementType::DYNAMIC, start->track(), start->track()), d);
+    EXPECT_EQ(partSegment->findAnnotation(ElementType::DYNAMIC, start->track(), start->track()), partD);
 }
 
 TEST_F(NotationAnchorsTests, DeleteFromRangeProjectsToRequestedMarksBeforeNativeEdit)
