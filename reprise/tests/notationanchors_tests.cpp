@@ -1798,8 +1798,8 @@ TEST_F(NotationAnchorsTests, ExplicitGlissandoVariantsSurviveStyleRefreshUndoAnd
         const auto initial = undo->currentStateIndex();
         ASSERT_TRUE(anchors.addSpan(value.first, *from, *to));
         EXPECT_EQ(initial + 1, undo->currentStateIndex());
-        ASSERT_EQ(1u, score->spanner().size());
-        auto* span = score->spanner().cbegin()->second;
+        ASSERT_EQ(1u, start->spannerFor().size());
+        auto* span = start->spannerFor().front();
         ASSERT_TRUE(span->isGlissando());
         auto* gliss = toGlissando(span);
         EXPECT_EQ(value.second, gliss->glissandoType());
@@ -1814,19 +1814,20 @@ TEST_F(NotationAnchorsTests, ExplicitGlissandoVariantsSurviveStyleRefreshUndoAnd
         ASSERT_TRUE(ScoreRW::saveScore(score.get(), filename));
         const std::unique_ptr<MasterScore> reloaded(ScoreRW::readScore(filename, true));
         ASSERT_TRUE(reloaded);
-        ASSERT_EQ(1u, reloaded->spanner().size());
-        const auto* restored = reloaded->spanner().cbegin()->second;
+        const auto* restoredStart = toChord(reloaded->firstMeasure()->first(SegmentType::ChordRest)->element(0))->upNote();
+        ASSERT_EQ(1u, restoredStart->spannerFor().size());
+        const auto* restored = restoredStart->spannerFor().front();
         ASSERT_TRUE(restored->isGlissando());
         EXPECT_EQ(value.second, toGlissando(restored)->glissandoType());
         EXPECT_EQ(PropertyFlags::UNSTYLED, restored->propertyFlags(Pid::GLISS_TYPE));
         undo->undo(nullptr);
         EXPECT_EQ(initial, undo->currentStateIndex());
-        EXPECT_TRUE(score->spanner().empty());
+        EXPECT_TRUE(start->spannerFor().empty());
         undo->redo(nullptr);
-        ASSERT_EQ(1u, score->spanner().size());
-        EXPECT_EQ(value.second, toGlissando(score->spanner().cbegin()->second)->glissandoType());
+        ASSERT_EQ(1u, start->spannerFor().size());
+        EXPECT_EQ(value.second, toGlissando(start->spannerFor().front())->glissandoType());
         undo->undo(nullptr);
-        EXPECT_TRUE(score->spanner().empty());
+        EXPECT_TRUE(start->spannerFor().empty());
     }
 }
 
