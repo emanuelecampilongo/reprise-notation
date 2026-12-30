@@ -124,6 +124,10 @@ For copy tests, write different pitches in compatible measures, then select the 
 
 For native `.musx` opening and MusicXML fallback, see [Import a Finale score](finale-import.md).
 
+## Report a crash or recurring problem
+
+After restarting Reprise, open **Help > MuseScore > Save diagnostic files**. Confirm and save the ZIP file when prompted. It contains diagnostic logs from available sessions and may include plugin files, workspaces, keyboard and MIDI mappings, and audio-plugin information. Review the archive before sharing it; logs can contain local paths. Include the Reprise version, the steps immediately before the crash, and the approximate time it happened. Share a score only if you have permission to do so.
+
 ## Practice lab: learn the tools on one score
 
 Create a scratch score called **Reprise Practice**. Use Piano to obtain two staves, 4/4, C major, and six measures. Keep measures 1 and 6 empty. In the upper staff, write four quarter notes C–D–E–F in measure 2 and G–F–E–D in measure 3; in the lower staff, write four quarter notes C–G–C–G in each of those two measures. Leave measures 4 and 5 available for experiments. Save a clean copy before lesson 1. This is a practice fixture, not a required score template.
