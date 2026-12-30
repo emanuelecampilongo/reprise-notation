@@ -86,3 +86,11 @@ Keep the desktop shortcut ICO (Assets/RepriseAppIcon.ico) in the final package, 
 ## Current extension policy overlay (1.3.214)
 The 1.3.211 values above identify the historical build. The current overlay extends the settings API with a read-only stored-value query and leaves policy choices to the extension. A new build requires the bridge and consolidated bundle explicitly.
 Current framework overlay SHA-256: 4F884CF550D87F20C08EAD0457BCFEAF33B2D6A92B3721C1E31D1C9177ADC362. Verified framework tree: b8ad05e5b78dd63613eea5b018ae2ee2377ee318.
+
+## Windows Store candidate 1.3.239
+
+The compiled application code is commit `af80dd07bbbad05395b79de67ff5f9b4910abfac`; subsequent documentation and corresponding-source changes do not alter the executable. The candidate uses MuseScore revision `f9d465aa806cb800fea5d2540886e43576e16c59`, framework `ec2eb0d5cb70a889fbd530856f4bfc3cca1b7aef`, muse_deps `4dc7c4db3a6156cbf09738815b5768e77f0cc603`, Qt 6.10.2 MSVC x64 and the complete matching [framework overlay](muse-framework-overlay.patch). Apply this overlay once to the pinned framework; its SHA-256 is `76377318CD56C695C59479B63B4F21A87BC073528AFB05763F9C639A4D58D568`. It includes the fresh-install extension activation changes; do not stack the earlier historical overlays.
+
+The build uses `REPRISE_PRODUCT_VERSION=1.3.239`, `CMAKE_BUILD_TYPE=Release`, `MUSE_APP_BUILD_MODE=release`, `REPRISE_WINDOWS_STORE=ON` and `MUE_BUILD_REPRISE_BRIDGE=ON`. The rest of the bundle, reader and dependency pins are as described above; the staged consolidated extension is byte-identical to the previous candidate.
+
+The verified executable SHA-256 is `7830A4C6A4EDD0BB31DB827001F533D85475B8ADD4EFF6C0BFB68C942932F67A`. Local QA: 282 JavaScript tests, 213 native bridge tests (4 skipped), 43 audio and 6 extension tests passed. A synthetic score was tested in the Windows VM using the threaded renderer, including chord duration changes, Undo and repitching on two staves. This does not certify every crash scenario or a signed Store installation and upgrade.

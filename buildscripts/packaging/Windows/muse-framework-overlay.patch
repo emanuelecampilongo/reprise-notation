@@ -512,6 +512,232 @@ index d21bef0..618e8d1 100644
  {
      m_engine.setScriptPath(scriptPath);
  
+diff --git a/framework/extensions/internal/extensionsloader.cpp b/framework/extensions/internal/extensionsloader.cpp
+index cdd8443..124cf7c 100644
+--- a/framework/extensions/internal/extensionsloader.cpp
++++ b/framework/extensions/internal/extensionsloader.cpp
+@@ -225,6 +225,11 @@ RetVal<Manifest> ExtensionsLoader::parseManifest(const ByteArray& data) const
+                     contribution.push_back(jsonMap(item.toObject()));
+                 }
+             }
++            // This policy must contain exactly the rows declared in the manifest;
++            // dropping a malformed row must never turn it into a valid default.
++            if (name == "initialActivation" && contribution.size() != items.size()) {
++                continue;
++            }
+             m.contributes.emplace(name, std::move(contribution));
+         }
+     }
+diff --git a/framework/extensions/internal/extensionsregister.cpp b/framework/extensions/internal/extensionsregister.cpp
+index 36eb926..c3f10da 100644
+--- a/framework/extensions/internal/extensionsregister.cpp
++++ b/framework/extensions/internal/extensionsregister.cpp
+@@ -22,6 +22,8 @@
+ 
+ #include "extensionsregister.h"
+ 
++#include <algorithm>
++
+ #include "extensionsloader.h"
+ #include "legacy/extpluginsloader.h"
+ 
+@@ -45,6 +47,33 @@ void ExtensionsRegister::reload()
+ 
+     m_configs = configuration()->extensionConfigs();
+ 
++    // Only the installed extension directory can declare an initial activation
++    // policy. Keep any explicit stored choice (including disabled) unchanged.
++    // Do not write defaults to the user configuration during discovery.
++    for (const Manifest& m : m_manifests) {
++        if (m.isRemovable || m.legacyPlugin || m_configs.find(m.uri) != m_configs.end()) {
++            continue;
++        }
++        const auto initial = m.contributes.find("initialActivation");
++        if (initial == m.contributes.end() || initial->second.size() != 1) {
++            continue;
++        }
++        const auto& row = initial->second.front();
++        const auto enabled = row.find("enabled");
++        if (row.size() != 1 || enabled == row.end()
++            || enabled->second.type() != Val::Type::Bool || !enabled->second.toBool()) {
++            continue;
++        }
++
++        // A URI is the configuration identity, so fail closed if an external
++        // or other installed manifest also claims it.
++        const auto sameIdentity = [&m](const Manifest& candidate) { return candidate.uri == m.uri; };
++        if (std::count_if(m_manifests.begin(), m_manifests.end(), sameIdentity) != 1) {
++            continue;
++        }
++        m_configs.emplace(m.uri, ExtensionConfig{ true });
++    }
++
+     m_manifestListChanged.notify();
+ }
+ 
+diff --git a/framework/extensions/tests/extensionsloader_tests.cpp b/framework/extensions/tests/extensionsloader_tests.cpp
+index d30f7ad..9719dfd 100644
+--- a/framework/extensions/tests/extensionsloader_tests.cpp
++++ b/framework/extensions/tests/extensionsloader_tests.cpp
+@@ -26,6 +26,10 @@
+ 
+ #include "extensions/extensionbundle.h"
+ #include "extensions/internal/extensionsloader.h"
++#include "extensions/internal/extensionsregister.h"
++#include "extensions/iextensionsconfiguration.h"
++#include "modularity/ioc.h"
++#include <memory>
+ #include "extensions/internal/legacy/extpluginsloader.h"
+ 
+ using namespace muse;
+@@ -109,3 +113,147 @@ TEST(ExtensionsLoaderTests, ParsesContributions) {
+     EXPECT_EQ(choices[1].toString(), "high");
+     EXPECT_EQ(effect.at("metadata").toMap().at("vendor").toString(), "Audacity");
+ }
++
++
++namespace {
++class TestActivationConfiguration : public IExtensionsConfiguration
++{
++public:
++    io::path_t bundled;
++    io::path_t user;
++    io::path_t legacy;
++    std::map<Uri, ExtensionConfig> saved;
++    int writes = 0;
++
++    io::path_t defaultPath() const override { return bundled; }
++    io::path_t userPath() const override { return user; }
++    io::path_t pluginsDefaultPath() const override { return legacy; }
++    io::path_t pluginsUserPath() const override { return legacy; }
++    void setUserPluginsPath(const io::path_t&) override {}
++    muse::async::Channel<io::path_t> pluginsUserPathChanged() const override { return {}; }
++
++    Ret setExtensionConfigs(const std::map<Uri, ExtensionConfig>& configs) override
++    {
++        saved = configs;
++        ++writes;
++        return muse::make_ok();
++    }
++
++    std::map<Uri, ExtensionConfig> extensionConfigs() const override { return saved; }
++};
++
++class ExtensionInitialActivationTests : public ::testing::Test
++{
++protected:
++    QTemporaryDir directory;
++    std::shared_ptr<TestActivationConfiguration> configuration;
++
++    void SetUp() override
++    {
++        ASSERT_TRUE(directory.isValid());
++        ASSERT_TRUE(QDir().mkpath(directory.filePath("bundled")));
++        ASSERT_TRUE(QDir().mkpath(directory.filePath("user")));
++        ASSERT_TRUE(QDir().mkpath(directory.filePath("legacy")));
++        configuration = std::make_shared<TestActivationConfiguration>();
++        configuration->bundled = io::path_t(directory.filePath("bundled"));
++        configuration->user = io::path_t(directory.filePath("user"));
++        configuration->legacy = io::path_t(directory.filePath("legacy"));
++        muse::modularity::globalIoc()->registerExport<IExtensionsConfiguration>("utests", configuration);
++    }
++
++    void TearDown() override
++    {
++        muse::modularity::globalIoc()->unregister<IExtensionsConfiguration>("utests");
++    }
++
++    void addManifest(const QString& folder, const QByteArray& name, const QByteArray& declaration)
++    {
++        const QString path = directory.filePath(folder + "/" + QString::fromUtf8(name));
++        ASSERT_TRUE(QDir().mkpath(path));
++        QFile manifest(path + "/manifest.json");
++        ASSERT_TRUE(manifest.open(QIODevice::WriteOnly));
++        const QByteArray json = QByteArray("{\"uri\":\"extension://fixture/") + name
++                                + "\",\"type\":\"macros\",\"title\":\"Fixture\","
++                                  "\"actions\":[{\"code\":\"test\",\"path\":\"test.js\"}]"
++                                + declaration + "}";
++        ASSERT_EQ(manifest.write(json), json.size());
++        manifest.close();
++    }
++};
++}
++
++TEST_F(ExtensionInitialActivationTests, InstalledDefaultWithPersistentExplicitOptOut)
++{
++    const Uri selected("extension://fixture/default");
++    const Uri ordinary("extension://fixture/ordinary");
++    addManifest("bundled", "default", ",\"contributes\":{\"initialActivation\":[{\"enabled\":true}]}");
++    addManifest("bundled", "ordinary", "");
++
++    ExtensionsRegister registry;
++    registry.reload();
++    ASSERT_EQ(registry.manifestList(Filter::All).size(), 2u);
++    EXPECT_TRUE(registry.isEnabled(selected));
++    EXPECT_FALSE(registry.isEnabled(ordinary));
++    ASSERT_EQ(registry.manifestList(Filter::Enabled).size(), 1u);
++    EXPECT_TRUE(registry.manifestList(Filter::Enabled).front().uri == selected);
++    EXPECT_EQ(configuration->writes, 0);
++    EXPECT_TRUE(configuration->saved.empty());
++
++    registry.setEnabled(selected, false);
++    ASSERT_EQ(configuration->writes, 1);
++    ASSERT_NE(configuration->saved.find(selected), configuration->saved.end());
++    EXPECT_FALSE(configuration->saved.at(selected).enabled);
++    registry.reload();
++    EXPECT_FALSE(registry.isEnabled(selected));
++    EXPECT_TRUE(registry.manifestList(Filter::Enabled).empty());
++
++    // A new registry (next application launch) honors the stored opt-out.
++    ExtensionsRegister reopened;
++    reopened.reload();
++    EXPECT_FALSE(reopened.isEnabled(selected));
++    EXPECT_EQ(configuration->writes, 1);
++
++    reopened.setEnabled(selected, true);
++    ASSERT_TRUE(configuration->saved.at(selected).enabled);
++    reopened.reload();
++    EXPECT_TRUE(reopened.isEnabled(selected));
++    EXPECT_FALSE(reopened.isEnabled(ordinary));
++}
++
++TEST_F(ExtensionInitialActivationTests, UntrustedMalformedAndAmbiguousDeclarationsStayDisabled)
++{
++    const QByteArray optIn = ",\"contributes\":{\"initialActivation\":[{\"enabled\":true}]}";
++    addManifest("user", "external", optIn);
++    addManifest("bundled", "duplicate", optIn);
++    addManifest("user", "duplicate", "");
++    addManifest("bundled", "false", ",\"contributes\":{\"initialActivation\":[{\"enabled\":false}]}");
++    addManifest("bundled", "string", ",\"contributes\":{\"initialActivation\":[{\"enabled\":\"true\"}]}");
++    addManifest("bundled", "extra", ",\"contributes\":{\"initialActivation\":[{\"enabled\":true,\"other\":true}]}");
++    addManifest("bundled", "mixed", ",\"contributes\":{\"initialActivation\":[null,{\"enabled\":true}]}");
++    addManifest("bundled", "double", ",\"contributes\":{\"initialActivation\":[{\"enabled\":true},{\"enabled\":true}]}");
++
++    ExtensionsRegister registry;
++    registry.reload();
++    ASSERT_EQ(registry.manifestList(Filter::All).size(), 8u);
++    EXPECT_TRUE(registry.manifestList(Filter::Enabled).empty());
++    EXPECT_EQ(configuration->writes, 0);
++    EXPECT_TRUE(configuration->saved.empty());
++}
++
++TEST_F(ExtensionInitialActivationTests, StoredChoicesForOtherExtensionsAreUnchanged)
++{
++    const Uri selected("extension://fixture/default");
++    const Uri ordinary("extension://fixture/ordinary");
++    addManifest("bundled", "default", ",\"contributes\":{\"initialActivation\":[{\"enabled\":true}]}");
++    addManifest("bundled", "ordinary", "");
++    configuration->saved.emplace(selected, ExtensionConfig{ false });
++    configuration->saved.emplace(ordinary, ExtensionConfig{ true });
++
++    ExtensionsRegister registry;
++    registry.reload();
++    EXPECT_FALSE(registry.isEnabled(selected));
++    EXPECT_TRUE(registry.isEnabled(ordinary));
++    ASSERT_EQ(registry.manifestList(Filter::Enabled).size(), 1u);
++    EXPECT_TRUE(registry.manifestList(Filter::Enabled).front().uri == ordinary);
++    EXPECT_EQ(configuration->writes, 0);
++}
 diff --git a/framework/global/api/iapiengine.h b/framework/global/api/iapiengine.h
 index b211295..16400a3 100644
 --- a/framework/global/api/iapiengine.h
@@ -1623,229 +1849,3 @@ index 0e68ac4..1e8c39a 100644
      bool m_hasUnsavedChanges = false;
      std::map<rcommand::Command, Shortcut> m_modifiedShortcuts;
  };
-diff --git a/framework/extensions/internal/extensionsloader.cpp b/framework/extensions/internal/extensionsloader.cpp
-index cdd8443..124cf7c 100644
---- a/framework/extensions/internal/extensionsloader.cpp
-+++ b/framework/extensions/internal/extensionsloader.cpp
-@@ -225,6 +225,11 @@ RetVal<Manifest> ExtensionsLoader::parseManifest(const ByteArray& data) const
-                     contribution.push_back(jsonMap(item.toObject()));
-                 }
-             }
-+            // This policy must contain exactly the rows declared in the manifest;
-+            // dropping a malformed row must never turn it into a valid default.
-+            if (name == "initialActivation" && contribution.size() != items.size()) {
-+                continue;
-+            }
-             m.contributes.emplace(name, std::move(contribution));
-         }
-     }
-diff --git a/framework/extensions/internal/extensionsregister.cpp b/framework/extensions/internal/extensionsregister.cpp
-index 36eb926..c3f10da 100644
---- a/framework/extensions/internal/extensionsregister.cpp
-+++ b/framework/extensions/internal/extensionsregister.cpp
-@@ -22,6 +22,8 @@
-
- #include "extensionsregister.h"
-
-+#include <algorithm>
-+
- #include "extensionsloader.h"
- #include "legacy/extpluginsloader.h"
-
-@@ -45,6 +47,33 @@ void ExtensionsRegister::reload()
-
-     m_configs = configuration()->extensionConfigs();
-
-+    // Only the installed extension directory can declare an initial activation
-+    // policy. Keep any explicit stored choice (including disabled) unchanged.
-+    // Do not write defaults to the user configuration during discovery.
-+    for (const Manifest& m : m_manifests) {
-+        if (m.isRemovable || m.legacyPlugin || m_configs.find(m.uri) != m_configs.end()) {
-+            continue;
-+        }
-+        const auto initial = m.contributes.find("initialActivation");
-+        if (initial == m.contributes.end() || initial->second.size() != 1) {
-+            continue;
-+        }
-+        const auto& row = initial->second.front();
-+        const auto enabled = row.find("enabled");
-+        if (row.size() != 1 || enabled == row.end()
-+            || enabled->second.type() != Val::Type::Bool || !enabled->second.toBool()) {
-+            continue;
-+        }
-+
-+        // A URI is the configuration identity, so fail closed if an external
-+        // or other installed manifest also claims it.
-+        const auto sameIdentity = [&m](const Manifest& candidate) { return candidate.uri == m.uri; };
-+        if (std::count_if(m_manifests.begin(), m_manifests.end(), sameIdentity) != 1) {
-+            continue;
-+        }
-+        m_configs.emplace(m.uri, ExtensionConfig{ true });
-+    }
-+
-     m_manifestListChanged.notify();
- }
-
-diff --git a/framework/extensions/tests/extensionsloader_tests.cpp b/framework/extensions/tests/extensionsloader_tests.cpp
-index d30f7ad..9719dfd 100644
---- a/framework/extensions/tests/extensionsloader_tests.cpp
-+++ b/framework/extensions/tests/extensionsloader_tests.cpp
-@@ -26,6 +26,10 @@
-
- #include "extensions/extensionbundle.h"
- #include "extensions/internal/extensionsloader.h"
-+#include "extensions/internal/extensionsregister.h"
-+#include "extensions/iextensionsconfiguration.h"
-+#include "modularity/ioc.h"
-+#include <memory>
- #include "extensions/internal/legacy/extpluginsloader.h"
-
- using namespace muse;
-@@ -109,3 +113,147 @@ TEST(ExtensionsLoaderTests, ParsesContributions) {
-     EXPECT_EQ(choices[1].toString(), "high");
-     EXPECT_EQ(effect.at("metadata").toMap().at("vendor").toString(), "Audacity");
- }
-+
-+
-+namespace {
-+class TestActivationConfiguration : public IExtensionsConfiguration
-+{
-+public:
-+    io::path_t bundled;
-+    io::path_t user;
-+    io::path_t legacy;
-+    std::map<Uri, ExtensionConfig> saved;
-+    int writes = 0;
-+
-+    io::path_t defaultPath() const override { return bundled; }
-+    io::path_t userPath() const override { return user; }
-+    io::path_t pluginsDefaultPath() const override { return legacy; }
-+    io::path_t pluginsUserPath() const override { return legacy; }
-+    void setUserPluginsPath(const io::path_t&) override {}
-+    muse::async::Channel<io::path_t> pluginsUserPathChanged() const override { return {}; }
-+
-+    Ret setExtensionConfigs(const std::map<Uri, ExtensionConfig>& configs) override
-+    {
-+        saved = configs;
-+        ++writes;
-+        return muse::make_ok();
-+    }
-+
-+    std::map<Uri, ExtensionConfig> extensionConfigs() const override { return saved; }
-+};
-+
-+class ExtensionInitialActivationTests : public ::testing::Test
-+{
-+protected:
-+    QTemporaryDir directory;
-+    std::shared_ptr<TestActivationConfiguration> configuration;
-+
-+    void SetUp() override
-+    {
-+        ASSERT_TRUE(directory.isValid());
-+        ASSERT_TRUE(QDir().mkpath(directory.filePath("bundled")));
-+        ASSERT_TRUE(QDir().mkpath(directory.filePath("user")));
-+        ASSERT_TRUE(QDir().mkpath(directory.filePath("legacy")));
-+        configuration = std::make_shared<TestActivationConfiguration>();
-+        configuration->bundled = io::path_t(directory.filePath("bundled"));
-+        configuration->user = io::path_t(directory.filePath("user"));
-+        configuration->legacy = io::path_t(directory.filePath("legacy"));
-+        muse::modularity::globalIoc()->registerExport<IExtensionsConfiguration>("utests", configuration);
-+    }
-+
-+    void TearDown() override
-+    {
-+        muse::modularity::globalIoc()->unregister<IExtensionsConfiguration>("utests");
-+    }
-+
-+    void addManifest(const QString& folder, const QByteArray& name, const QByteArray& declaration)
-+    {
-+        const QString path = directory.filePath(folder + "/" + QString::fromUtf8(name));
-+        ASSERT_TRUE(QDir().mkpath(path));
-+        QFile manifest(path + "/manifest.json");
-+        ASSERT_TRUE(manifest.open(QIODevice::WriteOnly));
-+        const QByteArray json = QByteArray("{\"uri\":\"extension://fixture/") + name
-+                                + "\",\"type\":\"macros\",\"title\":\"Fixture\","
-+                                  "\"actions\":[{\"code\":\"test\",\"path\":\"test.js\"}]"
-+                                + declaration + "}";
-+        ASSERT_EQ(manifest.write(json), json.size());
-+        manifest.close();
-+    }
-+};
-+}
-+
-+TEST_F(ExtensionInitialActivationTests, InstalledDefaultWithPersistentExplicitOptOut)
-+{
-+    const Uri selected("extension://fixture/default");
-+    const Uri ordinary("extension://fixture/ordinary");
-+    addManifest("bundled", "default", ",\"contributes\":{\"initialActivation\":[{\"enabled\":true}]}");
-+    addManifest("bundled", "ordinary", "");
-+
-+    ExtensionsRegister registry;
-+    registry.reload();
-+    ASSERT_EQ(registry.manifestList(Filter::All).size(), 2u);
-+    EXPECT_TRUE(registry.isEnabled(selected));
-+    EXPECT_FALSE(registry.isEnabled(ordinary));
-+    ASSERT_EQ(registry.manifestList(Filter::Enabled).size(), 1u);
-+    EXPECT_TRUE(registry.manifestList(Filter::Enabled).front().uri == selected);
-+    EXPECT_EQ(configuration->writes, 0);
-+    EXPECT_TRUE(configuration->saved.empty());
-+
-+    registry.setEnabled(selected, false);
-+    ASSERT_EQ(configuration->writes, 1);
-+    ASSERT_NE(configuration->saved.find(selected), configuration->saved.end());
-+    EXPECT_FALSE(configuration->saved.at(selected).enabled);
-+    registry.reload();
-+    EXPECT_FALSE(registry.isEnabled(selected));
-+    EXPECT_TRUE(registry.manifestList(Filter::Enabled).empty());
-+
-+    // A new registry (next application launch) honors the stored opt-out.
-+    ExtensionsRegister reopened;
-+    reopened.reload();
-+    EXPECT_FALSE(reopened.isEnabled(selected));
-+    EXPECT_EQ(configuration->writes, 1);
-+
-+    reopened.setEnabled(selected, true);
-+    ASSERT_TRUE(configuration->saved.at(selected).enabled);
-+    reopened.reload();
-+    EXPECT_TRUE(reopened.isEnabled(selected));
-+    EXPECT_FALSE(reopened.isEnabled(ordinary));
-+}
-+
-+TEST_F(ExtensionInitialActivationTests, UntrustedMalformedAndAmbiguousDeclarationsStayDisabled)
-+{
-+    const QByteArray optIn = ",\"contributes\":{\"initialActivation\":[{\"enabled\":true}]}";
-+    addManifest("user", "external", optIn);
-+    addManifest("bundled", "duplicate", optIn);
-+    addManifest("user", "duplicate", "");
-+    addManifest("bundled", "false", ",\"contributes\":{\"initialActivation\":[{\"enabled\":false}]}");
-+    addManifest("bundled", "string", ",\"contributes\":{\"initialActivation\":[{\"enabled\":\"true\"}]}");
-+    addManifest("bundled", "extra", ",\"contributes\":{\"initialActivation\":[{\"enabled\":true,\"other\":true}]}");
-+    addManifest("bundled", "mixed", ",\"contributes\":{\"initialActivation\":[null,{\"enabled\":true}]}");
-+    addManifest("bundled", "double", ",\"contributes\":{\"initialActivation\":[{\"enabled\":true},{\"enabled\":true}]}");
-+
-+    ExtensionsRegister registry;
-+    registry.reload();
-+    ASSERT_EQ(registry.manifestList(Filter::All).size(), 8u);
-+    EXPECT_TRUE(registry.manifestList(Filter::Enabled).empty());
-+    EXPECT_EQ(configuration->writes, 0);
-+    EXPECT_TRUE(configuration->saved.empty());
-+}
-+
-+TEST_F(ExtensionInitialActivationTests, StoredChoicesForOtherExtensionsAreUnchanged)
-+{
-+    const Uri selected("extension://fixture/default");
-+    const Uri ordinary("extension://fixture/ordinary");
-+    addManifest("bundled", "default", ",\"contributes\":{\"initialActivation\":[{\"enabled\":true}]}");
-+    addManifest("bundled", "ordinary", "");
-+    configuration->saved.emplace(selected, ExtensionConfig{ false });
-+    configuration->saved.emplace(ordinary, ExtensionConfig{ true });
-+
-+    ExtensionsRegister registry;
-+    registry.reload();
-+    EXPECT_FALSE(registry.isEnabled(selected));
-+    EXPECT_TRUE(registry.isEnabled(ordinary));
-+    ASSERT_EQ(registry.manifestList(Filter::Enabled).size(), 1u);
-+    EXPECT_TRUE(registry.manifestList(Filter::Enabled).front().uri == ordinary);
-+    EXPECT_EQ(configuration->writes, 0);
-+}
